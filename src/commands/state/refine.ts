@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
-import {Loop, refine, refineTree} from '../../refine.js'
+import {Loop, refine, refineTree, spentText} from '../../refine.js'
 
 export default class PremiseRefine extends ReplyCommand {
   static description =
@@ -39,12 +39,12 @@ export default class PremiseRefine extends ReplyCommand {
     if (!(depth === Number.POSITIVE_INFINITY || (Number.isInteger(depth) && depth >= 1))) {
       this.error('--depth is a whole number from 1, or all for no limit')
     }
-    const before = flags.recursive ? await balance(client) : undefined
+    // Both paths say what they spent: how far the balance moved.
+    const before = await balance(client)
     try {
       if (flags.recursive) {
         const got = await refineTree(L, args.key, depth, (l) => steps.push(l))
-        const after = await balance(client)
-        const spent = before !== undefined && after !== undefined ? `$${(before - after).toFixed(4)} spent` : 'spend unknown'
+        const spent = spentText(before, await balance(client))
         const waits = got.awaits.length ? ' (' + got.awaits.map((k) => `"${k}"`).join(', ') + ')' : ''
         lines = [`Refined ${got.refined.length} premise(s): ${L.calls} billed call(s), ${spent}, ${got.awaits.length} branch(es) stopped on an await${waits}.`]
         if (got.beyond.length) {
@@ -65,9 +65,10 @@ export default class PremiseRefine extends ReplyCommand {
     }
     const got = await client.stateReply('GET', this.statePath(id, '/premise'), {params: {key: args.key}})
     const view = typeof got.data.text === 'string' ? got.data.text : ''
+    const spent = flags.recursive ? undefined : spentText(before, await balance(client))
     const text = flags.recursive
       ? [...steps, '', view, '', ...lines].join('\n')
-      : [...steps, ...lines, `${L.calls} billed call(s) (${L.usage.input_tokens} in, ${L.usage.output_tokens} out).`, '', view].join('\n')
+      : [...steps, ...lines, `${L.calls} billed call(s) (${L.usage.input_tokens} in, ${L.usage.output_tokens} out), ${spent}.`, '', view].join('\n')
     if (!this.jsonEnabled()) this.log(text)
     return {steps, result: lines, calls: L.calls, usage: L.usage, text}
   }

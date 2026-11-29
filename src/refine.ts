@@ -673,3 +673,12 @@ export async function refineTree(L: Loop, root: string, depth: number, log: (lin
 function stops(n: Premise): boolean {
   return n.role === 'test' || (n.role === null && n.origin === 'human') || Boolean(n.await)
 }
+
+/**
+ * What a refine spent, from the balance before and after it: how far the
+ * balance moved, or "spend unknown" when either could not be read. A plan's
+ * allowance is not the balance, so calls it covers spend $0 here.
+ */
+export function spentText(before: number | undefined, after: number | undefined): string {
+  return before !== undefined && after !== undefined ? `$${(before - after).toFixed(4)} spent` : 'spend unknown'
+}

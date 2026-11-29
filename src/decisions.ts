@@ -183,7 +183,9 @@ export function decisionLines(answers: Record<string, unknown>, barWidth = 20): 
     const confidence = typeof a.confidence === 'number' ? `, confidence ${a.confidence.toFixed(2)}` : ''
 
     if (a.type === 'noul' && typeof a.noul === 'number') {
-      lines.push(`${id}: yes ${(a.noul * 100).toFixed(1)}%`)
+      // The answer is the likelier side, with its own probability: a 3% yes is a 97% no.
+      const yes = a.noul >= 0.5
+      lines.push(`${id}: ${yes ? 'yes' : 'no'} ${((yes ? a.noul : 1 - a.noul) * 100).toFixed(1)}%`)
       lines.push(...probabilityLines({yes: a.noul, no: 1 - a.noul}, (k) => k, barWidth))
       continue
     }

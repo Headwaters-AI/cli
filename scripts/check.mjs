@@ -67,6 +67,8 @@ import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, clientItems, conversationLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
+import {spentText} from '../dist/refine.js'
+import {compileHint, hintFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
 import {parseModel, modelProblem, asFace, maestroModel} from '../dist/model.js'
 import {chatPayload, replyText} from '../dist/chat.js'
@@ -355,6 +357,11 @@ eq(
   'decision lines: noul',
   decisionLines({irked: {type: 'noul', noul: 0.75}}, 4),
   ['irked: yes 75.0%', '  yes   75.0%  ###', '  no    25.0%  #'],
+)
+eq(
+  'decision lines: a noul that is likely no says no (audit 2026-11-29)',
+  decisionLines({irked: {type: 'noul', noul: 0.03}}, 4),
+  ['irked: no 97.0%', '  no    97.0%  ####', '  yes    3.0%'],
 )
 eq(
   'decision lines: score labelled from the legend',
@@ -1707,6 +1714,23 @@ eq('choices lines: the question it would ask', choicesLines({object: 'choices.qu
   '@alice would ask: Why?', '', 'Or:', '  - How?', '', 'Ask it with --question to get the options.'])
 eq('choices hint: a long situation goes in a state', /hwai state:create --use[\s\S]*hwai state:choices/.test(choicesHint(422, 'This description is 5201 tokens; version 23 reads prose of at most 3,000.', '@alice:maestro-1')), true)
 eq('choices hint: nothing compiled names the upload', choicesHint(409, '@alice has nothing compiled, so ...', '@alice:maestro-1'), 'Give it a first source: hwai face:compile alice --file <file>.')
+// Audit 2026-11-29: an empty intersection is not "compile each face", and the face keeps its one form.
+eq('choices hint: an empty intersection says it holds nothing in common',
+  choicesHint(409, '(@head~leonardo & @head~sherlock-holmes) has nothing compiled in common: ...', '(@head~leonardo & @head~sherlock-holmes):maestro-1'),
+  'Nothing compiled is left in (@head~leonardo & @head~sherlock-holmes): its faces share nothing compiled, or have nothing compiled. ' +
+    'Try a formula that keeps more (| keeps what either face holds), or compile more on each: hwai face:compile <alias> --file <file>.')
+eq('choices hint: a formula never mixes : and ~', /@head:/.test(choicesHint(409, 'x has nothing compiled in common', '(@head~a & @head~b):maestro-1') ?? ''), false)
+eq('choices hint: a union says each face needs a source', choicesHint(409, 'x has nothing compiled', '(@a | @b):maestro-1'),
+  'Every face in (@a | @b) needs something compiled: hwai face:compile <alias> --file <file> for each.')
+eq('hint face: every ~ of one face becomes :', hintFace('@dana~alice'), 'dana:alice')
+eq('hint face: a formula is as written', hintFace('(@a~x & @b~y)'), '(@a~x & @b~y)')
+eq('decide 409 on an intersection', faceRefusalHint(new HwAPIError(409, 'nothing compiled in common'), '(@a & @b):maestro-1/x'),
+  compileHint('(@a & @b)', false))
+eq('402 key budget: not a top-up', /account:topup/.test(refusalGuidance(402, undefined, 'API key budget exhausted ($0.0102 / $0.0100 USD).') ?? ''), false)
+eq('402 key budget: names key:edit', /hwai key:edit <key_id> --budget <usd>[\s\S]*--reset-spent/.test(refusalGuidance(402, undefined, 'API key budget exhausted ($0.0102 / $0.0100 USD).') ?? ''), true)
+eq('402 no credit still says top up', refusalGuidance(402, undefined, 'Insufficient credit'), 'Add credit with: hwai account:topup --amount <usd>')
+eq('refine spend: dollars', spentText(1.5, 1.4987), '$0.0013 spent')
+eq('refine spend: unknown', spentText(undefined, 1), 'spend unknown')
 eq('choices hint: an unknown depends_on names the listing', choicesHint(422, '`depends_on` names no premise or decision (or choices option) in this conversation: x', '@alice:maestro-1'), 'Name premise keys, decision ids and choices ids already in the state (hwai state:items).')
 eq('choices hint: another 422 adds nothing', choicesHint(422, '`model` is required', '@alice:maestro-1'), undefined)
 eq('conversation hint: a new premise names the flag to add',

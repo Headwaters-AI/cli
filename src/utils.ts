@@ -454,6 +454,21 @@ export function sayWarmUp(seconds: number): void {
   process.stderr.write(`Not ready yet. Asking again in ${seconds}s.\n`)
 }
 
+/** A composite written as a formula, `(@a & @b)`, rather than one face. */
+export function isFormula(face: string): boolean {
+  return /[|&^()]/.test(face) || /\S\s+\S/.test(face)
+}
+
+/**
+ * A face as the hints name it: one face bare, with another account's as
+ * `owner:alias` (every `~`, not the first); a formula exactly as written, so
+ * a hint never mixes the two forms in one formula.
+ */
+export function hintFace(face: string): string {
+  const f = face.trim()
+  return isFormula(f) ? f : f.replace(/^@/, '').replaceAll('~', ':')
+}
+
 /**
  * What a face that cannot reason yet needs, by the kind of face it is: a
  * formula has no sources of its own, so it is the faces in it that need them.
@@ -461,10 +476,16 @@ export function sayWarmUp(seconds: number): void {
  * nothing compiled.
  */
 export function compileHint(face: string, recompile: boolean, verb = 'answer'): string {
-  if (/[|&^()]/.test(face) || /\S\s+\S/.test(face)) {
-    return recompile
-      ? `Every face in ${face} needs recompiling before it can ${verb}: compile one of each one's sources again.`
-      : `Every face in ${face} needs something compiled: hwai face:compile <alias> --file <file> for each.`
+  if (isFormula(face)) {
+    // An intersection of two compiled faces that share nothing is empty too,
+    // so "compile each face" alone would send someone to pay for nothing.
+    if (recompile) return `Every face in ${face} needs recompiling before it can ${verb}: compile one of each one's sources again.`
+    // & keeps what both hold and ^ what one holds alone, so compiled faces can still leave nothing.
+    if (/[&^]/.test(face)) {
+      return `Nothing compiled is left in ${face}: its faces share nothing compiled, or have nothing compiled. ` +
+        'Try a formula that keeps more (| keeps what either face holds), or compile more on each: hwai face:compile <alias> --file <file>.'
+    }
+    return `Every face in ${face} needs something compiled: hwai face:compile <alias> --file <file> for each.`
   }
   if (face.includes(':')) {
     return recompile ? `${face} needs recompiling by its owner before it can ${verb}.` : `${face} has nothing compiled yet; that is for its owner to do.`
@@ -486,7 +507,7 @@ export function compileHint(face: string, recompile: boolean, verb = 'answer'): 
 export function faceRefusalHint(err: HwAPIError, model: string): string | undefined {
   // `alice` from `@alice:maestro-1/gpt-5.4`; `dana:alice` for another account's.
   const slash = model.indexOf('/')
-  const face = (slash >= 0 ? model.slice(0, slash) : model).replace(/:\s*maestro-[^:]*$/i, '').replace(/^@/, '').replace('~', ':')
+  const face = hintFace((slash >= 0 ? model.slice(0, slash) : model).replace(/:\s*maestro-[^:]*$/i, ''))
   if (err.statusCode === 409) return compileHint(face, !/nothing compiled/i.test(err.message))
   // Every account has a `me` face; a missing one is the server's fault.
   if (err.statusCode === 404 && isMeAlias(face)) return ME_MISSING

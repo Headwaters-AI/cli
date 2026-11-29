@@ -16,7 +16,7 @@ import {
   readQuestionFlags,
   warmUpWait,
 } from '../../decisions.js'
-import {compileHint, sayWarmUp} from '../../utils.js'
+import {compileHint, hintFace, sayWarmUp} from '../../utils.js'
 import {maestroModel, parseModel} from '../../model.js'
 
 /** What /v1/decisions answers with `weigh`. */
@@ -291,7 +291,7 @@ export default class MaestroDecide extends BaseCommand {
     switch (err.statusCode) {
       case 409: {
         // Nothing compiled at all wants a first source, not a recompile.
-        return `${head}\n${compileHint(face.replace(/^@/, '').replace('~', ':'), !/nothing compiled/i.test(err.message), 'decide')}`
+        return `${head}\n${compileHint(hintFace(face), !/nothing compiled/i.test(err.message), 'decide')}`
       }
 
       case 503: {
