@@ -14,7 +14,7 @@ export default class KeysCreate extends BaseCommand {
     'expires-days': Flags.integer({description: 'Expiry in days, 1 to 36500 (omit for no expiry)', min: 1, max: 36500}),
     budget: Flags.string({description: 'Lifetime spend cap in USD, e.g. 5 or 0.50 (omit for no cap)'}),
     face: Flags.string({
-      description: 'Only chat with this face alias (repeatable). Other faces are refused for chat; their details can still be read.',
+      description: 'Limit the key to this face alias (repeatable). It can use, read and delete only the faces it lists; anyone you give the key to can delete them.',
       multiple: true,
     }),
     model: Flags.string({description: 'Only use this model (repeatable)', multiple: true}),
