@@ -2118,6 +2118,10 @@ async function conversationsOverHttp() {
     await runIn(dir, ['state:edit', 'the menu', '--key', 'what we serve', '--value', '"x"', '--await', 'none', '--on', ''])
     eq('premise:edit: rename, value, await, inputs cleared', last('/v1/states/fs_1/premises'),
       {key: 'the menu', value: 'x', to: 'what we serve', await: 'none', on: []})
+    await runIn(dir, ['state:edit', 'the dinner is planned', '--op', 'and'])
+    eq('premise:edit: --op switches the split', last('/v1/states/fs_1/premises'), {key: 'the dinner is planned', op: 'and'})
+    await runIn(dir, ['state:edit', 'the wine', '--or', 'the menu'])
+    eq('premise:edit: --or moves it', last('/v1/states/fs_1/premises'), {key: 'the wine', or: 'the menu'})
     await runIn(dir, ['state:delete', 'old', '--as', 'b1'])
     eq('state:delete', [seen.at(-1).method, seen.at(-1).url], ['DELETE', '/v1/states/fs_1/premises?key=old&as=b1'])
     await runIn(dir, ['state:claim', 'the menu', 'builder-A', '--ttl', '600'])
