@@ -599,8 +599,8 @@ async function warmUp() {
 }
 await warmUp()
 
-eq('409 hint: recompile', /hwai face:sources alice/.test(faceRefusalHint(new HwAPIError(409, 'm'), '@alice:maestro-1/gpt-5.4')), true)
-eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'm'), '@head~socrates:maestro-1/x'), 'head:socrates needs recompiling by its owner before it can answer.')
+eq('409 hint: recompile', /hwai face:sources alice/.test(faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@alice:maestro-1/gpt-5.4')), true)
+eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@head~socrates:maestro-1/x'), 'head:socrates needs recompiling by its owner before it can answer.')
 eq('faceStyles reads styles', faceStyles({styles: ['email', 'essay']}), ['email', 'essay'])
 eq('faceStyles: none', [faceStyles({styles: []}), faceStyles({}), faceStyles({styles: null})], [[], [], []])
 eq('503 hint: try again', faceRefusalHint(new HwAPIError(503, 'm'), '@alice:maestro-1/x'), 'Try again.')
@@ -609,6 +609,10 @@ eq('503 hint: no warm-up', /warm/i.test(faceRefusalHint(new HwAPIError(503, 'm',
 eq('504 hint: ask again', faceRefusalHint(new HwAPIError(504, 'm'), '@alice:maestro-1/x'), 'The face did not finish within 300 seconds. Ask again.')
 eq('409 nothing compiled: a first source', /^Give it a first source: hwai face:compile testo --file <file>\./.test(faceRefusalHint(new HwAPIError(409, 'this face has nothing compiled'), '@testo:maestro-1/x') ?? ''), true)
 eq('409 nothing compiled on a formula: each face', faceRefusalHint(new HwAPIError(409, 'this face has nothing compiled'), '(@a | @b):maestro-1/x'), 'Every face in (@a | @b) needs something compiled: hwai face:compile <alias> --file <file> for each.')
+eq('409 not about compiling: no compile hint on a face', faceRefusalHint(new HwAPIError(409, 'version 15 has no ranking for a composite'), '@you~alice:maestro-1/x'), undefined)
+eq('409 not about compiling: no compile hint on a formula (choices)', choicesHint(409, 'version 15 has no ranking for a composite', '(@you~a | @you~b):maestro-1/choices'), undefined)
+eq('409 empty intersection on a formula (choices): keep more, no recompile', /Try a formula that keeps more/.test(choicesHint(409, 'the intersection between these two faces is null', '(@you~a & @you~b):maestro-1/choices') ?? ''), true)
+eq('409 compiled before on a formula (choices): recompile each', /needs recompiling/.test(choicesHint(409, 'compiled before the current version', '(@you~a | @you~b):maestro-1/choices') ?? ''), true)
 eq('409 recompile on a formula: no face:sources of a formula', /face:sources/.test(faceRefusalHint(new HwAPIError(409, 'compiled before the current version'), '(@a & @b):maestro-1/x') ?? ''), false)
 eq('422 empty_composite: says the result is empty', /Nothing is left once the formula is applied/.test(refusalGuidance(422, 'empty_composite', 'the intersection between these two faces is null') ?? ''), true)
 eq('422 no hint', faceRefusalHint(new HwAPIError(422, 'm'), '@alice:maestro-1/x'), undefined)
