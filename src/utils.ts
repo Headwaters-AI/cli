@@ -475,6 +475,15 @@ export function hintFace(face: string): string {
  * `recompile` is a face compiled before causes launched, not one with
  * nothing compiled.
  */
+/**
+ * Is a 409 about what a face has compiled? Only then does a compile or recompile
+ * hint help; any other 409 (a version that cannot serve this face, a session
+ * already running) must not send someone to pay for a compile.
+ */
+export function isCompileRefusal(message: string): boolean {
+  return /nothing compiled|compiled before|is null|holds nothing/i.test(message)
+}
+
 export function compileHint(face: string, recompile: boolean, verb = 'answer'): string {
   if (isFormula(face)) {
     // An intersection of two compiled faces that share nothing is empty too,
@@ -508,7 +517,7 @@ export function faceRefusalHint(err: HwAPIError, model: string): string | undefi
   // `alice` from `@alice:maestro-1/gpt-5.4`; `dana:alice` for another account's.
   const slash = model.indexOf('/')
   const face = hintFace((slash >= 0 ? model.slice(0, slash) : model).replace(/:\s*maestro-[^:]*$/i, ''))
-  if (err.statusCode === 409) return compileHint(face, !/nothing compiled/i.test(err.message))
+  if (err.statusCode === 409) return isCompileRefusal(err.message) ? compileHint(face, /compiled before/i.test(err.message)) : undefined
   // Every account has a `me` face; a missing one is the server's fault.
   if (err.statusCode === 404 && isMeAlias(face)) return ME_MISSING
   if (err.statusCode === 504) return 'The face did not finish within 300 seconds. Ask again.'

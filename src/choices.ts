@@ -1,5 +1,5 @@
 import {parseModel} from './model.js'
-import {compileHint, hintFace, isFormula} from './utils.js'
+import {compileHint, hintFace, isCompileRefusal, isFormula} from './utils.js'
 
 /** POST /v1/choices: a face proposes the options it would weigh, or the question it would ask. */
 
@@ -78,7 +78,7 @@ export function choicesHint(status: number, message: string, model: string): str
     return 'Put the situation in a state, one premise per fact (hwai state:create --use, then hwai state:add), and ask with hwai state:choices.'
   }
   // A formula has no sources of its own: the hint is about its faces.
-  if (status === 409 && isFormula(face)) return compileHint(face, !/nothing compiled/i.test(message), 'propose')
+  if (status === 409 && isFormula(face)) return isCompileRefusal(message) ? compileHint(face, /compiled before/i.test(message), 'propose') : undefined
   if (status === 409 && /nothing compiled/i.test(message)) return `Give it a first source: hwai face:compile ${face} --file <file>.`
   if (status === 409 && /compiled before/i.test(message)) return `Recompile one of its sources (list them with: hwai face:sources ${face}).`
   if (status === 422 && /depends_on` names no premise or decision/.test(message)) {
