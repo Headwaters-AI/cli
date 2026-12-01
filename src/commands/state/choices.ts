@@ -11,8 +11,8 @@ export default class PremiseChoices extends ReplyCommand {
     'duplicate check. A test or the human\'s fact has no candidates. Billed per call.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> "the menu" --face @home-cook',
-    '<%= config.bin %> <%= command.id %> "the menu" --face @home-cook --question "Which three menus suit these guests?"',
+    '<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook',
+    '<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook --question "Which three menus suit these guests?"',
   ]
 
   static flags = {

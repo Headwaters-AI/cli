@@ -13,8 +13,8 @@ export default class PremiseRefine extends ReplyCommand {
     'model call; prints how many it made.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @home-cook',
-    '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @home-cook -r --depth 2',
+    '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @you~home-cook',
+    '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @you~home-cook -r --depth 2',
   ]
 
   static flags = {

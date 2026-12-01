@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {HwAPIError, HwClient, heldChatError, type ResponseWithHeaders} from './client.js'
 import {MAX_WARM_UP_WAIT_S} from './decisions.js'
+import {cachedUsername} from './me.js'
 
 /** Max length of a face's profile_addendum (per-face system prompt). Mirrors the backend. */
 export const PROFILE_ADDENDUM_MAX_CHARS = 100_000
@@ -466,7 +467,11 @@ export function isFormula(face: string): boolean {
  */
 export function hintFace(face: string): string {
   const f = face.trim()
-  return isFormula(f) ? f : f.replace(/^@/, '').replaceAll('~', ':')
+  if (isFormula(f)) return f
+  const plain = f.replace(/^@/, '').replaceAll('~', ':')
+  // your own face, written with its owner (@you~alice), is yours to fix: hint it as `alice`
+  const me = cachedUsername()
+  return me && plain.toLowerCase().startsWith(me.toLowerCase() + ':') ? plain.slice(me.length + 1) : plain
 }
 
 /**

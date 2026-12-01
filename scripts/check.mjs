@@ -71,6 +71,7 @@ import {spentText} from '../dist/refine.js'
 import {compileHint, hintFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
 import {parseModel, modelProblem, asFace, maestroModel} from '../dist/model.js'
+import {withOwner} from '../dist/me.js'
 import {chatPayload, replyText} from '../dist/chat.js'
 
 let failed = 0
@@ -1692,8 +1693,10 @@ eq('model: the downstream id is verbatim after the first /', parseModel('@alice:
 eq('model: a downstream with its own @', parseModel('@dana~alice:maestro-1-fast/glm-5.3@rev2'), {upstream: '@dana~alice:maestro-1-fast', faces: '@dana~alice', maestro: 'maestro-1-fast', downstream: 'glm-5.3@rev2'})
 eq('model: a composite', parseModel('(@a | @b) - @c:maestro-1/gpt-5.4').faces, '(@a | @b) - @c')
 eq('model: no maestro is not ours', parseModel('@cf/meta/llama'), {downstream: '@cf/meta/llama'})
-eq('model problem: face@model shows the new form', modelProblem('alice@gpt-5.4', 'both'), 'face@model is gone: write @alice:maestro-1/gpt-5.4')
-eq('model problem: no maestro', modelProblem('@alice/gpt-5.4', 'both'), 'Name the maestro after the face: @alice:maestro-1/gpt-5.4')
+eq('model problem: face@model shows the new form', modelProblem('alice@gpt-5.4', 'both'), 'face@model is gone: write @<you>~alice:maestro-1/gpt-5.4')
+eq('model problem: no maestro', modelProblem('@alice/gpt-5.4', 'both'), 'Name the maestro after the face: @<you>~alice:maestro-1/gpt-5.4')
+eq('withOwner: bare faces get the owner, owned faces keep theirs', [withOwner('@alice', 'you'), withOwner('(@alice | @dana~bob)', 'you'), withOwner('@dana~bob', 'you')], ['@you~alice', '(@you~alice | @dana~bob)', '@dana~bob'])
+eq('model problem: face@model with an owner keeps it', modelProblem('dana:alice@gpt-5.4', 'both'), 'face@model is gone: write @dana~alice:maestro-1/gpt-5.4')
 eq('model problem: a plain model', modelProblem('gpt-5.4', 'both'), 'Add a face: @<owner>~<face>:maestro-1/gpt-5.4')
 eq('model problem: a bare name may be a face', modelProblem('alice', 'both'), 'Add a face: @<owner>~<face>:maestro-1/alice, or, if alice is your face, @<you>~alice:maestro-1/<model>')
 eq('model problem: chat needs a downstream', /@alice:maestro-1\/<model>/.test(modelProblem('@alice:maestro-1', 'both') ?? ''), true)
@@ -1948,6 +1951,7 @@ async function conversationsOverHttp() {
       if (req.url === '/v1/systemone') return send(200, {model: '@alice:maestro-1/jev-latest', answers: {move: {probability: 0.6}}, decision_ids: {move: 'dec_9'}})
       if (req.url === '/v1/media') return send(200, {object: 'list', data: [{object: 'medium', name: 'speech', description: 'Spoken to an audience.', subcategories: ['keynote']}]})
       if (req.url.startsWith('/v1/models')) return send(200, {data: []})
+      if (req.url === '/auth/me') return send(200, {username: 'you'})
       if (req.url === '/v1/chat/completions') return send(200, {object: 'chat.completion', choices: [{message: {content: 'ok'}}]})
       send(404, {detail: 'not here'})
     })
@@ -2002,12 +2006,13 @@ async function conversationsOverHttp() {
     eq('thread: started with its name', JSON.parse(t.out).thread, 'offer')
     await run(['maestro:chat', '--thread', 'offer', '-m', 'second', '--json'])
     const sent = last('/v1/chat/completions')
-    eq('thread: going on sends the whole thread, with its model', [sent.messages.map((m) => m.content), sent.model], [['first', 'ok', 'second'], '@alice:maestro-1/gpt-x'])
+    eq('thread: a thread saved with a bare face goes on with its owner written in', [sent.messages.map((m) => m.content), sent.model], [['first', 'ok', 'second'], '@you~alice:maestro-1/gpt-x'])
+    eq('thread: the owner is saved with the thread', JSON.parse(fs.readFileSync(path.join(home, '.headwaters', 'threads', 'offer.json'), 'utf8')).model, '@you~alice:maestro-1/gpt-x')
     seen.length = 0
     t = await run(['maestro:chat', '--thread', 'new-one', '-m', 'hi'])
     eq('thread: a new one needs --face, refused before sending', [t.code !== 0, /--face and --decoder/.test(t.out), seen.length], [true, true, 0])
     t = await run(['maestro:chat', '--threads'])
-    eq('thread: --threads lists it', /offer\s+@alice:maestro-1\/gpt-x\s+\(4 turns/.test(t.out), true)
+    eq('thread: --threads lists it', /offer\s+@you~alice:maestro-1\/gpt-x\s+\(4 turns/.test(t.out), true)
     t = await run(['maestro:chat', '--thread', 'offer', '--show'])
     eq('thread: --show', [/Thread offer/.test(t.out), /second/.test(t.out)], [true, true])
     t = await run(['maestro:chat', '--show'])

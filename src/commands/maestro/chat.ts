@@ -4,6 +4,7 @@ import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {MESSAGES_ENDPOINT, RESPONSES_ENDPOINT, chatModelProblem, chatPayload, sendChat} from '../../chat.js'
 import {ChatCommand, chatRefusal, statelessChatFlags} from '../../chat-command.js'
+import {withOwner, myUsername} from '../../me.js'
 import {maestroModel, parseModel} from '../../model.js'
 import {resolveEndpoint} from '../../routing.js'
 import {type Thread, listThreads, loadThread, saveThread, threadPath} from '../../thread.js'
@@ -95,6 +96,17 @@ export default class MaestroChat extends ChatCommand {
     if (problem) this.error(problem)
 
     const client = this.makeClient(flags)
+    // A thread saved before every face carried its owner names your own face bare
+    // (@alice), which the server now refuses: write your username in, once.
+    const p = parseModel(thread.model)
+    if (saved && p.faces && p.upstream && withOwner(p.faces, '\u0000') !== p.faces) {
+      const me = await myUsername(client)
+      if (!me) this.error(`Thread "${name}" names its face without an owner (${p.faces}), and your username could not be read. Check: hwai account:whoami`)
+      const faces = withOwner(p.faces, me)
+      thread.model = `${faces}:${p.maestro}${p.downstream ? `/${p.downstream}` : ''}`
+      saveThread(thread)
+      this.warn(`Thread "${name}" now names its face with its owner: ${faces}.`)
+    }
     if (!thread.endpoint) {
       thread.endpoint = this.forcedEndpoint(flags) ?? (await resolveEndpoint(client, parseModel(thread.model).downstream as string)).endpoint
     }

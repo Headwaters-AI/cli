@@ -20,6 +20,8 @@
  * person needs before anything is sent.
  */
 
+import {withOwner} from './me.js'
+
 /** The maestros, the default first. */
 export const MAESTROS = ['maestro-1', 'maestro-1-fast'] as const
 export const DEFAULT_MAESTRO = MAESTROS[0]
@@ -76,12 +78,12 @@ export function modelProblem(raw: string, needs: 'upstream' | 'both', example = 
     if (at > 0 && !s.startsWith('(')) {
       const face = s.slice(0, at)
       const down = s.slice(at + 1)
-      return `face@model is gone: write ${asFace(face)}:${DEFAULT_MAESTRO}${needs === 'both' ? `/${down}` : ''}`
+      return `face@model is gone: write ${withOwner(asFace(face.replace(':', '~')), '<you>')}:${DEFAULT_MAESTRO}${needs === 'both' ? `/${down}` : ''}`
     }
     if (/^[@(]/.test(s)) {
       const faces = s.split('/')[0].trim()
       const rest = s.includes('/') ? s.slice(s.indexOf('/') + 1) : needs === 'both' ? '<model>' : ''
-      return `Name the maestro after the face: ${faces}:${DEFAULT_MAESTRO}${rest ? `/${rest}` : ''}`
+      return `Name the maestro after the face: ${withOwner(faces, '<you>')}:${DEFAULT_MAESTRO}${rest ? `/${rest}` : ''}`
     }
     if (/^[a-z0-9][a-z0-9~:-]*$/i.test(s) && !/^maestro-/i.test(s) && needs === 'upstream') {
       const face = s.replace(':', '~')
