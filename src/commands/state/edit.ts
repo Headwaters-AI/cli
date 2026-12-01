@@ -6,13 +6,17 @@ export default class PremiseEdit extends ReplyCommand {
   static description =
     'Change a premise; fails if the key does not exist. Only what you give changes. A test run is an edit: ' +
     '--status verified|invalidated --tested <candidate> --evidence "<what the run showed>". Filling a premise is ' +
-    '--value with --await none. A goal\'s new value sets its refinement back to incomplete. Free.'
+    '--value with --await none. A goal\'s new value sets its refinement back to incomplete. The tree is yours to ' +
+    'shape: --op switches all of a premise\'s children between AND and OR, and --and or --or moves a premise ' +
+    'under another parent, keeping its own children. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "each guest can eat each dish" --status verified --tested "the vegan menu" --evidence "every dish checked"',
     '<%= config.bin %> <%= command.id %> "the budget" --value "60 euros" --await none --said "Sixty euros."',
     '<%= config.bin %> <%= command.id %> "the menu" --key "what we serve"',
     '<%= config.bin %> <%= command.id %> "the menu" --note "ask about allergies too"',
+    '<%= config.bin %> <%= command.id %> "the dinner is planned" --op and',
+    '<%= config.bin %> <%= command.id %> "the wine" --and "the menu"',
   ]
 
   static flags = {
@@ -30,6 +34,9 @@ export default class PremiseEdit extends ReplyCommand {
     on: Flags.string({description: 'Replace the inputs it reads: premise keys, comma separated (repeatable).', multiple: true}),
     refinement: Flags.string({description: 'complete or incomplete: whether its refinement is sufficient (what state:refine records).', options: ['complete', 'incomplete']}),
     said: Flags.string({description: 'The human\'s words behind this change.'}),
+    op: Flags.string({description: 'Switch all its children to sub-goals that are all needed (and) or alternatives, one of which settles it (or).', options: ['and', 'or']}),
+    and: Flags.string({description: 'Move it under this parent as a sub-goal (AND), off the parent it had.', exclusive: ['or']}),
+    or: Flags.string({description: 'Move it under this parent as an alternative (OR), off the parent it had.', exclusive: ['and']}),
   }
 
   static args = {key: Args.string({description: 'The premise to change.', required: true})}
@@ -50,6 +57,9 @@ export default class PremiseEdit extends ReplyCommand {
       on: flags.on === undefined ? undefined : (keyList(flags.on, '--on') ?? []),
       refinement: flags.refinement,
       said: flags.said,
+      op: flags.op,
+      and: flags.and,
+      or: flags.or,
       as: flags.as,
     })
     return this.reply(client, 'PATCH', this.statePath(this.stateId(flags), '/premises'), {body})

@@ -73,7 +73,9 @@ export function chatModelProblem(model: string): string | undefined {
 export function chatPayload(endpoint: string, model: string, turns: Turn[], o: ChatOptions): Record<string, unknown> {
   let payload: Record<string, unknown>
   if (endpoint === MESSAGES_ENDPOINT) {
-    payload = {model, messages: turns.map((t) => ({role: t.role, content: t.content})), max_tokens: o.maxTokens ?? 1024, stream: o.stream}
+    // With no --max-tokens the server sets the cap Anthropic requires, so it is not chosen here.
+    payload = {model, messages: turns.map((t) => ({role: t.role, content: t.content})), stream: o.stream}
+    if (o.maxTokens !== undefined) payload.max_tokens = o.maxTokens
     if (o.system) payload.system = o.system
   } else if (endpoint === RESPONSES_ENDPOINT) {
     payload = {model, input: turns.map((t) => ({role: t.role, content: t.content})), stream: o.stream}

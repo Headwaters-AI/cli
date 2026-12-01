@@ -171,6 +171,12 @@ export function refusalGuidance(status: number, errorCode: string | undefined, m
   if (status === 402 && errorCode === 'insufficient_credit_for_rush') {
     return 'Add credit with: hwai account:topup --amount <usd>, or run make again without --rush to start at the scheduled time.'
   }
+  // A key over its own budget: credit does not lift it, only the key's owner
+  // changing the key does.
+  if (status === 402 && /key budget/i.test(message)) {
+    return 'Adding credit does not lift a key\'s budget. Signed in as the account that owns the key: ' +
+      'hwai key:edit <key_id> --budget <usd> to raise it, or --reset-spent to count from zero again (ids: hwai key:list).'
+  }
   if (status === 402) return 'Add credit with: hwai account:topup --amount <usd>'
   // The ChatGPT route cannot serve this request: on Free there is none, and on
   // Connect or Pro the model or the link may not allow it. The server says

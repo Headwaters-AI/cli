@@ -45,7 +45,10 @@ const SYSTEM_OWNER = 'head'
 export default class FaceList extends BaseCommand {
   static description =
     'List faces. By default lists owned faces, newest first; use --public to include published faces ' +
-    'from other accounts, --search to match on text, and --sort/--order to change the ordering.'
+    'from other accounts, --search to match on text, and --sort/--order to change the ordering. ' +
+    'A face from another account (public, or shared with you) is listed as owner:alias and tagged ' +
+    '[public] or [shared with you]: name it with its owner, as @owner~alias, in --face or a model ' +
+    '(e.g. @head~socrates:maestro-1/<model>). Your own faces are listed by alias alone (@alias).'
 
   static flags = {
     ...BaseCommand.baseFlags,
@@ -235,9 +238,9 @@ export default class FaceList extends BaseCommand {
             const how = f.via.includes('shared') && f.via.includes('workspace')
               ? 'shared with you, and via a workspace'
               : f.via.includes('workspace') ? 'via a workspace' : 'shared with you'
-            suffix += `  [${how} · requires @model]`
+            suffix += `  [${how}]`
           }
-          if (f.published) suffix += '  [public · requires @model]'
+          if (f.published) suffix += '  [public]'
           if (f.read_only) suffix += '  [read only]'
           // The help promises the specialty beside the name.
           const spec = f.specialty ? `  (${f.specialty})` : ''
