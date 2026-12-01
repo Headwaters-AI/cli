@@ -60,21 +60,21 @@ export default class MaestroDecide extends BaseCommand {
     'something compiled.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @alice --state "A colleague asks you to sign a grant proposal you have not read, due in an hour." ' +
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state "A colleague asks you to sign a grant proposal you have not read, due in an hour." ' +
       '--question "Does the speaker sign?" --option yes="signs it as asked" --option no="declines to sign" ' +
       '--option later="asks for time to read it first"',
-    '<%= config.bin %> <%= command.id %> --face @alice --state-file situation.txt --question "Is the speaker irritated?"',
-    '<%= config.bin %> <%= command.id %> --face @alice --fast --decoder clef --state-file situation.txt --question "How firm is the reply?" ' +
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state-file situation.txt --question "Is the speaker irritated?"',
+    '<%= config.bin %> <%= command.id %> --face @you~alice --fast --decoder clef --state-file situation.txt --question "How firm is the reply?" ' +
       '--level yields --level hedges --level firm',
-    '<%= config.bin %> <%= command.id %> --face "(@alice | @bob)" --state-file situation.json --questions-file questions.json --json',
-    '<%= config.bin %> <%= command.id %> --face @alice:maestro-1/gpt-6-luna --state-file situation.txt --questions-file questions.json',
+    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --state-file situation.json --questions-file questions.json --json',
+    '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/gpt-6-luna --state-file situation.txt --questions-file questions.json',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face: @alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
+        'The face: @you~alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
         'The full model, @owner~face:maestro-1/jev-latest, is accepted too.',
       required: true,
     }),

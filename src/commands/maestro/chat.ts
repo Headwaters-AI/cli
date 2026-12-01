@@ -20,10 +20,10 @@ export default class MaestroChat extends ChatCommand {
     '(hwai models:list --kind upstream), and the decoder at its listed price.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @socrates --decoder gpt-5.4 -m "What is virtue?"',
+    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 -m "What is virtue?"',
     '<%= config.bin %> <%= command.id %> --face @head~socrates --fast --decoder claude-sonnet-4-6 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face "(@socrates | @nietzsche)" --decoder gpt-5.4 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face @socrates --decoder gpt-5.4 --thread justice -m "What is justice?"',
+    '<%= config.bin %> <%= command.id %> --face "(@head~socrates | @head~nietzsche)" --decoder gpt-5.4 -m "What is virtue?"',
+    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 --thread justice -m "What is justice?"',
     '<%= config.bin %> <%= command.id %> --thread justice -m "Say more about that"',
     '<%= config.bin %> <%= command.id %> --threads',
     '<%= config.bin %> <%= command.id %> --thread justice --show',
@@ -85,7 +85,7 @@ export default class MaestroChat extends ChatCommand {
       }
       if (flags.system) this.warn('--system is ignored when going on with a thread.')
     } else {
-      if (!flags.face) this.error(`No thread "${name}" yet. Start it with --face and --decoder, e.g. hwai maestro:chat --thread ${name} --face @alice --decoder gpt-5.4 -m "..."`)
+      if (!flags.face) this.error(`No thread "${name}" yet. Start it with --face and --decoder, e.g. hwai maestro:chat --thread ${name} --face @you~alice --decoder gpt-5.4 -m "..."`)
       const named = maestroModel(flags.face, {fast: flags.fast, decoder: flags.decoder, needsDecoder: true})
       if (named.problem || !named.model) this.error(named.problem ?? 'Name the face.')
       const now = new Date().toISOString()

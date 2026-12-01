@@ -622,7 +622,7 @@ eq('422 no hint', faceRefusalHint(new HwAPIError(422, 'm'), '@alice:maestro-1/x'
 
 
 // --- a chat aimed at a decision model ------------------------------------------
-eq('decision model refused for chat', decisionModelError('jev-latest'), 'jev-latest is a decision model, not a chat model; use `hwai maestro:decide --face @<face> --decoder jev-latest`')
+eq('decision model refused for chat', decisionModelError('jev-latest'), 'jev-latest is a decision model, not a chat model; use `hwai maestro:decide --face @<owner>~<face> --decoder jev-latest`')
 eq('decision model match ignores case', /decision model/.test(decisionModelError('Clef-Flash') || ''), true)
 eq('chat model passes', decisionModelError('gpt-5.4'), undefined)
 eq('no model passes', decisionModelError(undefined), undefined)
@@ -1694,13 +1694,13 @@ eq('model: a composite', parseModel('(@a | @b) - @c:maestro-1/gpt-5.4').faces, '
 eq('model: no maestro is not ours', parseModel('@cf/meta/llama'), {downstream: '@cf/meta/llama'})
 eq('model problem: face@model shows the new form', modelProblem('alice@gpt-5.4', 'both'), 'face@model is gone: write @alice:maestro-1/gpt-5.4')
 eq('model problem: no maestro', modelProblem('@alice/gpt-5.4', 'both'), 'Name the maestro after the face: @alice:maestro-1/gpt-5.4')
-eq('model problem: a plain model', modelProblem('gpt-5.4', 'both'), 'Add a face: @<face>:maestro-1/gpt-5.4')
-eq('model problem: a bare name may be a face', modelProblem('alice', 'both'), 'Add a face: @<face>:maestro-1/alice, or, if alice is a face, @alice:maestro-1/<model>')
+eq('model problem: a plain model', modelProblem('gpt-5.4', 'both'), 'Add a face: @<owner>~<face>:maestro-1/gpt-5.4')
+eq('model problem: a bare name may be a face', modelProblem('alice', 'both'), 'Add a face: @<owner>~<face>:maestro-1/alice, or, if alice is your face, @<you>~alice:maestro-1/<model>')
 eq('model problem: chat needs a downstream', /@alice:maestro-1\/<model>/.test(modelProblem('@alice:maestro-1', 'both') ?? ''), true)
 eq('model problem: choices takes the choices decoder', modelProblem('@alice:maestro-1/gpt-5.4', 'upstream'), 'maestro:choices takes the choices decoder after the maestro: @alice:maestro-1/choices')
 eq('model problem: the choices decoder is fine', modelProblem('@alice:maestro-1/choices', 'upstream'), undefined)
 eq('maestro model: choices sends /choices', [maestroModel('@alice', {decoder: 'choices', needsDecoder: true}).model, maestroModel('@alice', {fast: true, decoder: 'choices', needsDecoder: true}).model, maestroModel('@alice:maestro-1', {decoder: 'choices', needsDecoder: true}).model, maestroModel('(@a | @b):maestro-1/choices', {needsDecoder: true}).model], ['@alice:maestro-1/choices', '@alice:maestro-1-fast/choices', '@alice:maestro-1/choices', '(@a | @b):maestro-1/choices'])
-eq('model problem: a bare face on choices', modelProblem('alice', 'upstream'), 'Write the face as @alice:maestro-1')
+eq('model problem: a bare face on choices', modelProblem('alice', 'upstream'), 'Write the face with its owner: @<you>~alice:maestro-1')
 eq('model problem: fine', [modelProblem('@alice:maestro-1', 'upstream'), modelProblem('(@a|@b):maestro-1-fast/jev-latest', 'both')], [undefined, undefined])
 eq('face: @ added once', [asFace('alice'), asFace('@alice'), asFace('(@a | @b)')], ['@alice', '@alice', '(@a | @b)'])
 eq('chat payload: messages', chatPayload('/v1/messages', 'm', [{role: 'user', content: 'hi'}], {stream: false, system: 's'}), {model: 'm', messages: [{role: 'user', content: 'hi'}], stream: false, system: 's'})

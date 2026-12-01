@@ -11,23 +11,23 @@ export default class MaestroChoices extends BaseCommand {
     'Ask a face what it would do (POST /v1/choices). Stateless: describe the situation with --state (prose, at ' +
     'most 3,000 tokens) or --state-file, ask with --question, and the face proposes the options it would weigh, ' +
     'strongest first. Leave --question out and it proposes the question it would ask. --face names the face ' +
-    '(@alice, @owner~alice for one shared with you, or a composite such as "(@alice | @bob)"); it runs on ' +
+    '(@you~alice, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
     'maestro-1, or maestro-1-fast with --fast, which answers sooner and costs 10 times more. ' +
     'In a state, use state:choices. Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
     'Takes about 10 to 30 seconds.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"',
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"',
     '<%= config.bin %> <%= command.id %> --face @head~socrates --state "A chain bakery opened across the street."',
-    '<%= config.bin %> <%= command.id %> --face "(@alice | @bob)" --fast --state-file situation.txt -q "What next?" --json',
-    '<%= config.bin %> <%= command.id %> --face @alice:maestro-1/choices --state "The lease is up in March." --max-choices 3',
+    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?" --json',
+    '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/choices --state "The lease is up in March." --max-choices 3',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face: @alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
+        'The face: @you~alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
         'The full model, @owner~face:maestro-1/choices, is accepted too.',
       required: true,
     }),
@@ -42,7 +42,7 @@ export default class MaestroChoices extends BaseCommand {
     const {flags} = await this.parse(MaestroChoices)
     const client = this.makeClient(flags)
     const json = this.jsonEnabled()
-    // The model string names the face, the encoder and the decoder: `@alice:maestro-1/choices`
+    // The model string names the face, the encoder and the decoder: `@you~alice:maestro-1/choices`
     const named = parseModel(flags.face)
     if (named.upstream && named.downstream && named.downstream.toLowerCase() !== CHOICES_DECODER) {
       this.error(`maestro:choices runs the ${CHOICES_DECODER} decoder: --face ${named.upstream}/${CHOICES_DECODER}, or the face alone.`)
