@@ -11,7 +11,7 @@ export default class MaestroChoices extends BaseCommand {
     'Ask a face what it would do (POST /v1/choices). Stateless: describe the situation with --state (prose, at ' +
     'most 3,000 tokens) or --state-file, ask with --question, and the face proposes the options it would weigh, ' +
     'strongest first. Leave --question out and it proposes the question it would ask. --face names the face ' +
-    '(@you~alice, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
+    '(@you~alice for your own, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
     'maestro-1, or maestro-1-fast with --fast, which answers sooner and costs 10 times more. ' +
     'In a state, use state:choices. Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
     'Takes about 10 to 30 seconds.'
@@ -27,7 +27,7 @@ export default class MaestroChoices extends BaseCommand {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face: @you~alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
+        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, or a composite such as "(@you~a | @owner~b)" (operators | & - ^). ' +
         'The full model, @owner~face:maestro-1/choices, is accepted too.',
       required: true,
     }),
