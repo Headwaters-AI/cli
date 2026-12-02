@@ -1739,6 +1739,11 @@ eq('402 key budget: names key:edit', /hwai key:edit <key_id> --budget <usd>[\s\S
 eq('402 no credit still says top up', refusalGuidance(402, undefined, 'Insufficient credit'), 'Add credit with: hwai account:topup --amount <usd>')
 eq('refine spend: dollars', spentText(1.5, 1.4987), '$0.0013 spent')
 eq('refine spend: unknown', spentText(undefined, 1), 'spend unknown')
+eq('refine spend: covered by the allowance', spentText(1.5, 1.5, 1000, 401000), "covered by 400k tokens of your plan's allowance, no credit spent")
+eq('refine spend: dollars plus allowance', spentText(1.5, 1.4, 0, 2000000), "$0.1000 spent, plus 2M tokens of your plan's allowance")
+eq('refine spend: Free, nothing moved', spentText(1.5, 1.5), '$0.0000 spent')
+eq('refine spend: balance unreadable, allowance moved', spentText(undefined, 1, 0, 5000), "covered by 5000 tokens of your plan's allowance")
+eq('refine spend: a new month never counts negative', spentText(1.5, 1.5, 900000, 1000), '$0.0000 spent')
 eq('choices hint: an unknown depends_on names the listing', choicesHint(422, '`depends_on` names no premise or decision (or choices option) in this conversation: x', '@alice:maestro-1'), 'Name premise keys, decision ids and choices ids already in the state (hwai state:items).')
 eq('choices hint: another 422 adds nothing', choicesHint(422, '`model` is required', '@alice:maestro-1'), undefined)
 eq('conversation hint: a new premise names the flag to add',
