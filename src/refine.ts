@@ -22,6 +22,7 @@
 import {HwAPIError, HwClient} from './client.js'
 import {CONVERSATIONS_PATH} from './conversation.js'
 import {seg} from './utils.js'
+import {tokens} from './billing.js'
 
 // ---- the texts ---------------------------------------------------
 
@@ -675,10 +676,17 @@ function stops(n: Premise): boolean {
 }
 
 /**
- * What a refine spent, from the balance before and after it: how far the
- * balance moved, or "spend unknown" when either could not be read. A plan's
- * allowance is not the balance, so calls it covers spend $0 here.
+ * What a refine spent: how far the balance moved, and how many tokens of the
+ * plan's allowance it used (`upstream_month` before and after; undefined on
+ * Free, which has none). Calls the allowance covered move no dollars, so they
+ * are named as covered rather than shown as "$0.0000 spent" (backend#2129).
  */
-export function spentText(before: number | undefined, after: number | undefined): string {
-  return before !== undefined && after !== undefined ? `$${(before - after).toFixed(4)} spent` : 'spend unknown'
+export function spentText(before: number | undefined, after: number | undefined,
+  usedBefore?: number, usedAfter?: number): string {
+  const covered = usedBefore !== undefined && usedAfter !== undefined ? Math.max(0, usedAfter - usedBefore) : 0
+  const plan = `${tokens(covered)} tokens of your plan's allowance`
+  if (before === undefined || after === undefined) return covered ? `covered by ${plan}` : 'spend unknown'
+  const usd = before - after
+  if (usd >= 0.00005) return covered ? `$${usd.toFixed(4)} spent, plus ${plan}` : `$${usd.toFixed(4)} spent`
+  return covered ? `covered by ${plan}, no credit spent` : `$${usd.toFixed(4)} spent`
 }

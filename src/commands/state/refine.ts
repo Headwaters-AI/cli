@@ -39,12 +39,14 @@ export default class PremiseRefine extends ReplyCommand {
     if (!(depth === Number.POSITIVE_INFINITY || (Number.isInteger(depth) && depth >= 1))) {
       this.error('--depth is a whole number from 1, or all for no limit')
     }
-    // Both paths say what they spent: how far the balance moved.
+    // Both paths say what they spent: how far the balance moved, and what the
+    // plan's allowance covered.
     const before = await balance(client)
+    const usedBefore = await allowanceUsed(client)
     try {
       if (flags.recursive) {
         const got = await refineTree(L, args.key, depth, (l) => steps.push(l))
-        const spent = spentText(before, await balance(client))
+        const spent = spentText(before, await balance(client), usedBefore, await allowanceUsed(client))
         const waits = got.awaits.length ? ' (' + got.awaits.map((k) => `"${k}"`).join(', ') + ')' : ''
         lines = [`Refined ${got.refined.length} premise(s): ${L.calls} billed call(s), ${spent}, ${got.awaits.length} branch(es) stopped on an await${waits}.`]
         if (got.beyond.length) {
@@ -65,7 +67,7 @@ export default class PremiseRefine extends ReplyCommand {
     }
     const got = await client.stateReply('GET', this.statePath(id, '/premise'), {params: {key: args.key}})
     const view = typeof got.data.text === 'string' ? got.data.text : ''
-    const spent = flags.recursive ? undefined : spentText(before, await balance(client))
+    const spent = flags.recursive ? undefined : spentText(before, await balance(client), usedBefore, await allowanceUsed(client))
     const text = flags.recursive
       ? [...steps, '', view, '', ...lines].join('\n')
       : [...steps, ...lines, `${L.calls} billed call(s) (${L.usage.input_tokens} in, ${L.usage.output_tokens} out), ${spent}.`, '', view].join('\n')
@@ -80,6 +82,18 @@ async function balance(client: {get: (p: string) => Promise<unknown>}): Promise<
   try {
     const d = (await client.get('/v1/billing/balance')) as {balance_usd?: number}
     return typeof d.balance_usd === 'number' ? d.balance_usd : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Tokens of the plan's `upstream_month` allowance used so far, or undefined when there is
+ * none (Free) or it cannot be read. Refine's calls count there. */
+async function allowanceUsed(client: {get: (p: string) => Promise<unknown>}): Promise<number | undefined> {
+  try {
+    const d = (await client.get('/v1/billing/subscription')) as {allowances?: Record<string, {used?: number}> | null}
+    const used = d.allowances?.upstream_month?.used
+    return typeof used === 'number' ? used : undefined
   } catch {
     return undefined
   }
