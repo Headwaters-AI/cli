@@ -48,7 +48,8 @@ export default class FaceList extends BaseCommand {
     'from other accounts, --search to match on text, and --sort/--order to change the ordering. ' +
     'A face from another account (public, or shared with you) is listed as owner:alias and tagged ' +
     '[public] or [shared with you]: name it with its owner, as @owner~alias, in --face or a model ' +
-    '(e.g. @head~socrates:maestro-1/<model>). Your own faces are listed by alias alone (@alias).'
+    '(e.g. @head~socrates:maestro-1/<model>). Your own faces are listed by alias alone; name them with your username too, ' +
+    'as @you~alias (hwai account:whoami gives your username).'
 
   static flags = {
     ...BaseCommand.baseFlags,

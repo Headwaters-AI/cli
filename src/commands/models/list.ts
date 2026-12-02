@@ -8,8 +8,8 @@ const KINDS = ['upstream', 'chat', 'decision', 'compile', 'image', 'transcriptio
 export default class ModelsList extends BaseCommand {
   static description =
     'List the models you can name, once each, with their kind, endpoint and price (GET /v1/models). ' +
-    'Upstream models are ours, the maestros, written after a face: @alice:maestro-1. Downstream models write ' +
-    'the answer, after the /: @alice:maestro-1/gpt-5.4. Each is priced on its own. Without --kind the maestros ' +
+    'Upstream models are ours, the maestros, written after a face: @you~alice:maestro-1. Downstream models write ' +
+    'the answer, after the /: @you~alice:maestro-1/gpt-5.4. Each is priced on its own. Without --kind the maestros ' +
     'and the chat models are listed; --kind decision lists the models hwai maestro:decide answers on. ' +
     'CHATGPT marks the Codex-eligible models, which can run on a linked ChatGPT plan (style builds, interviews). ' +
     'Prices are per million tokens. No login needed.'

@@ -10,7 +10,7 @@ export default class PremiseDecide extends ReplyCommand {
     'chooses or prunes: the top one is next to try, and its tests settle it; only a failed test run on a ' +
     'candidate, or the human, refutes one. Billed per call.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> "the menu" --face @home-cook']
+  static examples = ['<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook']
 
   static flags = {...BaseCommand.baseFlags, ...stateIdFlag, ...asFlag, ...faceFlag}
 

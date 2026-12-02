@@ -1,7 +1,7 @@
 /**
  * Chat with a face: POST /v1/chat/completions, /v1/responses or /v1/messages.
  *
- * `model` is the upstream model over the downstream one, `@alice:maestro-1/gpt-5.4`:
+ * `model` is the upstream model over the downstream one, `@you~alice:maestro-1/gpt-5.4`:
  * the face steers, and the downstream model writes the reply. The endpoint is
  * picked from the downstream model's entry in the catalog, unless the command
  * forces one. Used by maestro:chat (--messages, --responses, --thread).
@@ -44,8 +44,8 @@ export interface ChatOptions {
 }
 
 export const MODEL_ARG_DESCRIPTION =
-  'The upstream model over the downstream model: @<face>:<maestro>/<model>, e.g. @alice:maestro-1/gpt-5.4. ' +
-  'Another account\'s face is @owner~face; a composite is "(@a | @b):maestro-1/<model>" (operators | & - ^). ' +
+  'The upstream model over the downstream model: @<owner>~<face>:<maestro>/<model>, e.g. @you~alice:maestro-1/gpt-5.4. ' +
+  'Every face is written with its owner, your own too (@owner~face); a composite is "(@you~a | @owner~b):maestro-1/<model>" (operators | & - ^). ' +
   'maestro-1-fast steers sooner, at 10 times the steering price. The model after the / is any chat model ' +
   'in hwai models:list, written as it is listed.'
 
@@ -200,7 +200,7 @@ export async function sendChat(
   return {text: replyText(body, endpoint), body, headers: res.headers}
 }
 
-/** The face part of a chat model, for hints: `alice` from `@alice:maestro-1/gpt-5.4`. */
+/** The face part of a chat model, for hints: `alice` from `@you~alice:maestro-1/gpt-5.4`. */
 export function faceOfModel(model: string): string {
   const faces = parseModel(model).faces ?? model
   return faces.replace(/^@/, '').replace('~', ':')

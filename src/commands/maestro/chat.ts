@@ -4,6 +4,7 @@ import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {MESSAGES_ENDPOINT, RESPONSES_ENDPOINT, chatModelProblem, chatPayload, sendChat} from '../../chat.js'
 import {ChatCommand, chatRefusal, statelessChatFlags} from '../../chat-command.js'
+import {withOwner, myUsername} from '../../me.js'
 import {maestroModel, parseModel} from '../../model.js'
 import {resolveEndpoint} from '../../routing.js'
 import {type Thread, listThreads, loadThread, saveThread, threadPath} from '../../thread.js'
@@ -20,10 +21,10 @@ export default class MaestroChat extends ChatCommand {
     '(hwai models:list --kind upstream), and the decoder at its listed price.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @socrates --decoder gpt-5.4 -m "What is virtue?"',
+    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 -m "What is virtue?"',
     '<%= config.bin %> <%= command.id %> --face @head~socrates --fast --decoder claude-sonnet-4-6 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face "(@socrates | @nietzsche)" --decoder gpt-5.4 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face @socrates --decoder gpt-5.4 --thread justice -m "What is justice?"',
+    '<%= config.bin %> <%= command.id %> --face "(@head~socrates | @head~nietzsche)" --decoder gpt-5.4 -m "What is virtue?"',
+    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 --thread justice -m "What is justice?"',
     '<%= config.bin %> <%= command.id %> --thread justice -m "Say more about that"',
     '<%= config.bin %> <%= command.id %> --threads',
     '<%= config.bin %> <%= command.id %> --thread justice --show',
@@ -85,7 +86,7 @@ export default class MaestroChat extends ChatCommand {
       }
       if (flags.system) this.warn('--system is ignored when going on with a thread.')
     } else {
-      if (!flags.face) this.error(`No thread "${name}" yet. Start it with --face and --decoder, e.g. hwai maestro:chat --thread ${name} --face @alice --decoder gpt-5.4 -m "..."`)
+      if (!flags.face) this.error(`No thread "${name}" yet. Start it with --face and --decoder, e.g. hwai maestro:chat --thread ${name} --face @you~alice --decoder gpt-5.4 -m "..."`)
       const named = maestroModel(flags.face, {fast: flags.fast, decoder: flags.decoder, needsDecoder: true})
       if (named.problem || !named.model) this.error(named.problem ?? 'Name the face.')
       const now = new Date().toISOString()
@@ -95,6 +96,17 @@ export default class MaestroChat extends ChatCommand {
     if (problem) this.error(problem)
 
     const client = this.makeClient(flags)
+    // A thread saved before every face carried its owner names your own face bare
+    // (@alice), which the server now refuses: write your username in, once.
+    const p = parseModel(thread.model)
+    if (saved && p.faces && p.upstream && withOwner(p.faces, '\u0000') !== p.faces) {
+      const me = await myUsername(client)
+      if (!me) this.error(`Thread "${name}" names its face without an owner (${p.faces}), and your username could not be read. Check: hwai account:whoami`)
+      const faces = withOwner(p.faces, me)
+      thread.model = `${faces}:${p.maestro}${p.downstream ? `/${p.downstream}` : ''}`
+      saveThread(thread)
+      this.warn(`Thread "${name}" now names its face with its owner: ${faces}.`)
+    }
     if (!thread.endpoint) {
       thread.endpoint = this.forcedEndpoint(flags) ?? (await resolveEndpoint(client, parseModel(thread.model).downstream as string)).endpoint
     }

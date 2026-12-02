@@ -2,6 +2,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {saveCredentials, resolveBaseUrl} from '../../config.js'
+import {rememberUsername} from '../../me.js'
 
 export default class AuthRegister extends BaseCommand {
   static description = 'Create a new Headwaters account'
@@ -57,7 +58,10 @@ export default class AuthRegister extends BaseCommand {
     // Unwrap StandardResponse envelope if present
     const inner = (data.data ?? data) as Record<string, unknown>
     const token = (inner.access_token ?? inner.token) as string | undefined
-    if (token) saveCredentials({token}, baseUrl)
+    if (token) {
+      saveCredentials({token}, baseUrl)
+      rememberUsername(flags.username)
+    }
 
     const result: Record<string, unknown> = {
       status: 'registered',

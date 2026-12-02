@@ -1,7 +1,8 @@
 import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {HwAPIError} from '../../client.js'
+import {HwAPIError, HwClient} from '../../client.js'
 import {saveCredentials, resolveBaseUrl} from '../../config.js'
+import {myUsername} from '../../me.js'
 
 export default class AuthLogin extends BaseCommand {
   static description = 'Login and save JWT credentials'
@@ -41,6 +42,8 @@ export default class AuthLogin extends BaseCommand {
     if (!token) this.error(`Unexpected response: ${JSON.stringify(data)}`)
 
     saveCredentials({token, user_id: userId ? String(userId) : undefined}, baseUrl)
+    // your username, for writing your own faces with their owner (@you~alice)
+    await myUsername(new HwClient(baseUrl, token))
     const result = {status: 'logged_in', user_id: userId}
     if (!this.jsonEnabled()) this.printHuman(result)
     return result

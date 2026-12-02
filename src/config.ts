@@ -65,7 +65,8 @@ function backUpIfCorrupt(): void {
 
 /** Save a token or api_key, recording which API it belongs to. */
 export function saveCredentials(data: Pick<HwConfig, 'token' | 'api_key' | 'user_id'>, baseUrl: string): void {
-  saveConfig({...data, credentials_base_url: originOf(baseUrl)})
+  // new credentials may be another account: forget the username cached for the old ones
+  saveConfig({...data, credentials_base_url: originOf(baseUrl), username: undefined, username_for: undefined})
 }
 
 export function originOf(url: string): string {

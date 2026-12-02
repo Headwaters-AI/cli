@@ -116,13 +116,13 @@ export function decisionModelError(llm?: string): string | undefined {
   if (!llm) return undefined
   const want = llm.toLowerCase()
   if (!(DECISION_MODELS as readonly string[]).includes(want)) return undefined
-  return `${llm} is a decision model, not a chat model; use \`hwai maestro:decide --face @<face> --decoder ${llm}\``
+  return `${llm} is a decision model, not a chat model; use \`hwai maestro:decide --face @<owner>~<face> --decoder ${llm}\``
 }
 
 /**
  * Decide which API endpoint a chat request should be posted to, driven entirely
  * by the model catalog (GET /v1/models). `llm` is the downstream model, the part
- * of `model` after the first `/` (`gpt-5.4` in `@alice:maestro-1/gpt-5.4`).
+ * of `model` after the first `/` (`gpt-5.4` in `@you~alice:maestro-1/gpt-5.4`).
  */
 export async function resolveEndpoint(client: HwClient, llm: string): Promise<RouteInfo> {
   const notChat = decisionModelError(llm)

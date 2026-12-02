@@ -16,7 +16,7 @@ import {
   readQuestionFlags,
   warmUpWait,
 } from '../../decisions.js'
-import {compileHint, hintFace, sayWarmUp} from '../../utils.js'
+import {compileHint, hintFace, isCompileRefusal, sayWarmUp} from '../../utils.js'
 import {maestroModel, parseModel} from '../../model.js'
 
 /** What /v1/decisions answers with `weigh`. */
@@ -60,21 +60,21 @@ export default class MaestroDecide extends BaseCommand {
     'something compiled.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @alice --state "A colleague asks you to sign a grant proposal you have not read, due in an hour." ' +
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state "A colleague asks you to sign a grant proposal you have not read, due in an hour." ' +
       '--question "Does the speaker sign?" --option yes="signs it as asked" --option no="declines to sign" ' +
       '--option later="asks for time to read it first"',
-    '<%= config.bin %> <%= command.id %> --face @alice --state-file situation.txt --question "Is the speaker irritated?"',
-    '<%= config.bin %> <%= command.id %> --face @alice --fast --decoder clef --state-file situation.txt --question "How firm is the reply?" ' +
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state-file situation.txt --question "Is the speaker irritated?"',
+    '<%= config.bin %> <%= command.id %> --face @you~alice --fast --decoder clef --state-file situation.txt --question "How firm is the reply?" ' +
       '--level yields --level hedges --level firm',
-    '<%= config.bin %> <%= command.id %> --face "(@alice | @bob)" --state-file situation.json --questions-file questions.json --json',
-    '<%= config.bin %> <%= command.id %> --face @alice:maestro-1/gpt-6-luna --state-file situation.txt --questions-file questions.json',
+    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --state-file situation.json --questions-file questions.json --json',
+    '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/gpt-6-luna --state-file situation.txt --questions-file questions.json',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face: @alice, @owner~alice for one shared with you, or a composite such as "(@a | @b)" (operators | & - ^). ' +
+        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, or a composite such as "(@you~a | @owner~b)" (operators | & - ^). ' +
         'The full model, @owner~face:maestro-1/jev-latest, is accepted too.',
       required: true,
     }),
@@ -291,7 +291,9 @@ export default class MaestroDecide extends BaseCommand {
     switch (err.statusCode) {
       case 409: {
         // Nothing compiled at all wants a first source, not a recompile.
-        return `${head}\n${compileHint(hintFace(face), !/nothing compiled/i.test(err.message), 'decide')}`
+        // only a refusal about what the face has compiled gets a compile hint
+        if (!isCompileRefusal(err.message)) return head
+        return `${head}\n${compileHint(hintFace(face), /compiled before/i.test(err.message), 'decide')}`
       }
 
       case 503: {

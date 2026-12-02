@@ -16,7 +16,7 @@ export interface ThreadMessage extends Turn {
 export interface Thread {
   /** The name it was started with. */
   id: string
-  /** The whole model, `@alice:maestro-1/gpt-5.4`. */
+  /** The whole model, `@you~alice:maestro-1/gpt-5.4`. */
   model: string
   /** The endpoint the thread runs on, fixed when it starts. */
   endpoint?: string

@@ -132,7 +132,7 @@ export function formatOf(flags: {problog?: boolean; dot?: boolean}, json: boolea
 
 /** --face: the face whose calls these are (billed per call). */
 export const faceFlag = {
-  face: Flags.string({description: 'The face that does it: @alias (hwai face:list --for "<the task>" ranks them).', required: true}),
+  face: Flags.string({description: 'The face that does it: @owner~alias (hwai face:list --for "<the task>" ranks them).', required: true}),
 }
 
 export function faceRef(face: string): string {

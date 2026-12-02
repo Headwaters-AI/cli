@@ -16,7 +16,7 @@ export const MAX_STATE_TOKENS = 3000
 
 export interface ChoicesResponse {
   object?: string
-  /** The upstream model, `@alice:maestro-1`, as sent. */
+  /** The upstream model, `@you~alice:maestro-1`, as sent. */
   model?: string
   /** With `state_id` and a question, each option has an `id` (`opt_...`) to name in a `depends_on`. */
   choices?: Array<{id?: string; name?: string; description?: string; premise?: string}>
@@ -30,7 +30,7 @@ export interface ChoicesResponse {
   usage?: {input_tokens?: number; output_tokens?: number}
 }
 
-/** The face part of an upstream model: `@alice` from `@alice:maestro-1`. */
+/** The face part of an upstream model: `@you~alice` from `@you~alice:maestro-1`. */
 function faceOf(model?: string): string | undefined {
   return model ? parseModel(model).faces ?? model : undefined
 }
@@ -57,7 +57,7 @@ export function choicesLines(data: ChoicesResponse): string[] {
     if (data.into?.premise) {
       lines.push('', `Written into the state as premises that ${data.into.premise} rests on (${data.into.kind ?? 'or'} edges, ` +
         `side node ${data.into.side_node ?? '-'}). Weigh them: hwai state:decide ` +
-        `${JSON.stringify(data.into.premise)} --face @<face>`)
+        `${JSON.stringify(data.into.premise)} --face @<owner>~<face>`)
     } else if (data.choices_item) {
       lines.push('', `Added to the state as ${data.choices_item}. Name an option id (or ${data.choices_item} for all of them) ` +
         'in --premise-depends-on or decide --depends-on.')

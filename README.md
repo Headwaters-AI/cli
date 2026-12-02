@@ -31,16 +31,16 @@ hwai face:compile alice --file essay.txt --medium essay
 hwai face:compile alice --file interview.txt --kind thread --face-speaker Alice
 
 # Ask what it would do: the options it would weigh, strongest first
-hwai maestro:choices --face @alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
+hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
 
 # Or let it propose the question it would ask
-hwai maestro:choices --face @alice --state "A startup offers me a lead role at a lower salary."
+hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary."
 
 # Chat: the face steers, gpt-5.4 writes the reply
-hwai maestro:chat --face @alice --decoder gpt-5.4 -m "Should I take the offer?"
+hwai maestro:chat --face @you~alice --decoder gpt-5.4 -m "Should I take the offer?"
 
 # Decide: typed answers from a decision model, steered by the face
-hwai maestro:decide --face @alice --state "A colleague asks you to sign a proposal you have not read." \
+hwai maestro:decide --face @you~alice --state "A colleague asks you to sign a proposal you have not read." \
   --question "Does the speaker sign?"
 
 # Compare and compose
@@ -127,7 +127,7 @@ speakers included. `face:compile` warns when a text file reads as a transcript.
 ## Maestro
 
 `maestro:choices`, `maestro:decide` and `maestro:chat` are stateless: each call stands alone.
-`--face` names the face: your own is `@alice`, another account's is `@owner~alice` (a system face
+`--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a system face
 is `@head~socrates`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
 because the shell reads `|` and `&`.
 
@@ -138,11 +138,11 @@ model string is accepted in `--face` too:
 
 | `--face` | Command |
 |---|---|
-| `@alice:maestro-1/choices` | `hwai maestro:choices` (Maestro answers) |
-| `@alice:maestro-1/gpt-5.4` | `hwai maestro:chat` |
-| `@alice:maestro-1/jev-latest` | `hwai maestro:decide` |
+| `@you~alice:maestro-1/choices` | `hwai maestro:choices` (Maestro answers) |
+| `@you~alice:maestro-1/gpt-5.4` | `hwai maestro:chat` |
+| `@you~alice:maestro-1/jev-latest` | `hwai maestro:decide` |
 | `@dana~alice:maestro-1/gpt-5.4` | another account's face, published or shared with you |
-| `(@alice \| @bob):maestro-1-fast/gpt-5.4` | a composite |
+| `(@you~alice \| @you~bob):maestro-1-fast/gpt-5.4` | a composite |
 
 The decoder's id is written as `hwai models:list` lists it.
 
@@ -152,9 +152,9 @@ The decoder's id is written as `hwai models:list` lists it.
 with `--state` (prose, at most 3,000 tokens) or `--state-file`, and ask with `--question`:
 
 ```bash
-hwai maestro:choices --face @alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
+hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
 hwai maestro:choices --face @head~socrates --state "A chain bakery opened across the street." --max-choices 3
-hwai maestro:choices --face "(@alice | @bob)" --fast --state-file situation.txt -q "What next?"
+hwai maestro:choices --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?"
 ```
 
 The face proposes the options it would weigh, strongest first. Leave `--question` out and it
@@ -167,9 +167,9 @@ state instead. Prices: `hwai models:list --kind upstream`.
 place on a graded scale, as numbers.
 
 ```bash
-hwai maestro:decide --face @alice --state "A colleague asks you to sign a proposal you have not read." \
+hwai maestro:decide --face @you~alice --state "A colleague asks you to sign a proposal you have not read." \
   --question "Does the speaker sign?" --option yes="signs it as asked" --option no="declines to sign"
-hwai maestro:decide --face @alice --decoder clef --state-file situation.txt --questions-file questions.json
+hwai maestro:decide --face @you~alice --decoder clef --state-file situation.txt --questions-file questions.json
 ```
 
 ### Chat
@@ -181,9 +181,9 @@ under `~/.headwaters/threads`: the first call starts it with `--face` and `--dec
 go on with it (`--threads` lists them, `--show` and `--delete` act on one).
 
 ```bash
-hwai maestro:chat --face @alice --decoder gpt-5.4 -m "What matters most to you in your work?"
-hwai maestro:chat --face "(@socrates | @nietzsche)" --decoder claude-sonnet-4-6 -m "What is virtue?"
-hwai maestro:chat --face @alice --decoder gpt-5.4 --thread offer -m "Should I take the offer?"
+hwai maestro:chat --face @you~alice --decoder gpt-5.4 -m "What matters most to you in your work?"
+hwai maestro:chat --face "(@head~socrates | @head~nietzsche)" --decoder claude-sonnet-4-6 -m "What is virtue?"
+hwai maestro:chat --face @you~alice --decoder gpt-5.4 --thread offer -m "Should I take the offer?"
 hwai maestro:chat --thread offer -m "And if they raise the salary?"
 ```
 
