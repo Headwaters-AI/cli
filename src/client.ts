@@ -166,7 +166,7 @@ export function refusalGuidance(status: number, errorCode: string | undefined, m
   }
   // A top-up refused for want of a card would otherwise be told to top up.
   if (status === 402 && /card/i.test(message)) return 'Add a card with: hwai account:card-add'
-  if (status === 401) return 'Check what you are signed in with: hwai account:whoami. To sign in again: hwai account:login'
+  if (status === 401) return 'Check what you are signed in with: hwai account:whoami. To sign in again: hwai account:login <username>'
   // A rush the plan's allowance covers still pays its premium from credit.
   if (status === 402 && errorCode === 'insufficient_credit_for_rush') {
     return 'Add credit with: hwai account:topup --amount <usd>, or run make again without --rush to start at the scheduled time.'
@@ -290,7 +290,7 @@ export class HwClient {
   authHeader(requireJwt = false): Record<string, string> {
     if (requireJwt) {
       if (!this.token) {
-        throw new Error(this.withheld ?? 'JWT login required. Run: hwai account:login')
+        throw new Error(this.withheld ?? 'JWT login required. Run: hwai account:login <username>')
       }
 
       return {Authorization: `Bearer ${this.token}`}
@@ -300,7 +300,7 @@ export class HwClient {
     if (this.apiKey) return {Authorization: `Bearer ${this.apiKey}`}
     if (this.token) return {Authorization: `Bearer ${this.token}`}
     // Thrown rather than exiting here, so --json still answers in JSON.
-    throw new Error(this.withheld ?? 'Authentication required. Run: hwai account:login or set HEADWATERS_API_KEY')
+    throw new Error(this.withheld ?? 'Authentication required. Run: hwai account:login <username> or set HEADWATERS_API_KEY')
   }
 
   private wrapNetworkError(err: unknown, path: string): never {
