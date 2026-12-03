@@ -7,7 +7,7 @@ export default class FaceLock extends BaseCommand {
   static description =
     'Lock a face (read-only). A locked face still reads and chats normally, but it, and everything it owns (documents, threads, built styles), cannot be changed until unlocked.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> socrates']
+  static examples = ['<%= config.bin %> <%= command.id %> editor']
 
   static flags = {
     ...BaseCommand.baseFlags,

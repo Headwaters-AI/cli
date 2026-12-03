@@ -601,7 +601,7 @@ async function warmUp() {
 await warmUp()
 
 eq('409 hint: recompile', /hwai face:sources alice/.test(faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@alice:maestro-1/gpt-5.4')), true)
-eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@head~socrates:maestro-1/x'), 'head:socrates needs recompiling by its owner before it can answer.')
+eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@seed~editor:maestro-1/x'), 'seed:editor needs recompiling by its owner before it can answer.')
 eq('faceStyles reads styles', faceStyles({styles: ['email', 'essay']}), ['email', 'essay'])
 eq('faceStyles: none', [faceStyles({styles: []}), faceStyles({}), faceStyles({styles: null})], [[], [], []])
 eq('503 hint: try again', faceRefusalHint(new HwAPIError(503, 'm'), '@alice:maestro-1/x'), 'Try again.')
@@ -774,7 +774,7 @@ await polling()
 // A raw id could climb out of its route: `../../faces/x` turned a document
 // delete into a face delete.
 eq('seg: a slash stays inside the segment', seg('../../faces/x'), '..%2F..%2Ffaces%2Fx')
-eq('seg: owner:alias', seg('head:socrates'), 'head%3Asocrates')
+eq('seg: owner:alias', seg('seed:editor'), 'seed%3Aeditor')
 eq('seg: query and fragment characters', seg('a?b#c&d'), 'a%3Fb%23c%26d')
 for (const bad of ['', '.', '..']) {
   let threw = false
@@ -1724,10 +1724,10 @@ eq('choices hint: a long situation goes in a state', /hwai state:create --use[\s
 eq('choices hint: nothing compiled names the upload', choicesHint(409, '@alice has nothing compiled, so ...', '@alice:maestro-1'), 'Give it a first source: hwai face:compile alice --file <file>.')
 // Audit 2026-11-29: an empty intersection is not "compile each face", and the face keeps its one form.
 eq('choices hint: an empty intersection says it holds nothing in common',
-  choicesHint(409, '(@head~leonardo & @head~sherlock-holmes) has nothing compiled in common: ...', '(@head~leonardo & @head~sherlock-holmes):maestro-1'),
-  'Nothing compiled is left in (@head~leonardo & @head~sherlock-holmes): its faces share nothing compiled, or have nothing compiled. ' +
+  choicesHint(409, '(@seed~editor & @seed~physician) has nothing compiled in common: ...', '(@seed~editor & @seed~physician):maestro-1'),
+  'Nothing compiled is left in (@seed~editor & @seed~physician): its faces share nothing compiled, or have nothing compiled. ' +
     'Try a formula that keeps more (| keeps what either face holds), or compile more on each: hwai face:compile <alias> --file <file>.')
-eq('choices hint: a formula never mixes : and ~', /@head:/.test(choicesHint(409, 'x has nothing compiled in common', '(@head~a & @head~b):maestro-1') ?? ''), false)
+eq('choices hint: a formula never mixes : and ~', /@seed:/.test(choicesHint(409, 'x has nothing compiled in common', '(@seed~a & @seed~b):maestro-1') ?? ''), false)
 eq('choices hint: a union says each face needs a source', choicesHint(409, 'x has nothing compiled', '(@a | @b):maestro-1'),
   'Every face in (@a | @b) needs something compiled: hwai face:compile <alias> --file <file> for each.')
 eq('hint face: every ~ of one face becomes :', hintFace('@dana~alice'), 'dana:alice')
