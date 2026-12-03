@@ -127,8 +127,8 @@ speakers included. `face:compile` warns when a text file reads as a transcript.
 ## Maestro
 
 `maestro:choices`, `maestro:decide` and `maestro:chat` are stateless: each call stands alone.
-`--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a system face
-is `@head~socrates`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
+`--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a seed face
+is `@seed~editor`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
 because the shell reads `|` and `&`.
 
 The face runs on `maestro-1`; `--fast` picks `maestro-1-fast`, which answers sooner and costs 10
@@ -153,7 +153,7 @@ with `--state` (prose, at most 3,000 tokens) or `--state-file`, and ask with `--
 
 ```bash
 hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
-hwai maestro:choices --face @head~socrates --state "A chain bakery opened across the street." --max-choices 3
+hwai maestro:choices --face @seed~editor --state "A chain bakery opened across the street." --max-choices 3
 hwai maestro:choices --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?"
 ```
 
@@ -182,7 +182,7 @@ go on with it (`--threads` lists them, `--show` and `--delete` act on one).
 
 ```bash
 hwai maestro:chat --face @you~alice --decoder gpt-5.4 -m "What matters most to you in your work?"
-hwai maestro:chat --face "(@head~socrates | @head~nietzsche)" --decoder claude-sonnet-4-6 -m "What is virtue?"
+hwai maestro:chat --face "(@seed~editor | @seed~senior-software-engineer)" --decoder claude-sonnet-4-6 -m "What makes writing clear?"
 hwai maestro:chat --face @you~alice --decoder gpt-5.4 --thread offer -m "Should I take the offer?"
 hwai maestro:chat --thread offer -m "And if they raise the salary?"
 ```

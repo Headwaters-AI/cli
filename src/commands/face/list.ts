@@ -39,8 +39,8 @@ interface FaceObject {
   owner_followed?: boolean | null
 }
 
-/** Curated system faces are served under this owner account. */
-const SYSTEM_OWNER = 'head'
+/** The official seed faces are published under this owner account. */
+const SEED_OWNER = 'seed'
 
 export default class FaceList extends BaseCommand {
   static description =
@@ -48,7 +48,7 @@ export default class FaceList extends BaseCommand {
     'from other accounts, --search to match on text, and --sort/--order to change the ordering. ' +
     'A face from another account (public, or shared with you) is listed as owner:alias and tagged ' +
     '[public] or [shared with you]: name it with its owner, as @owner~alias, in --face or a model ' +
-    '(e.g. @head~socrates:maestro-1/<model>). Your own faces are listed by alias alone; name them with your username too, ' +
+    '(e.g. @seed~editor:maestro-1/<model>). Your own faces are listed by alias alone; name them with your username too, ' +
     'as @you~alias (hwai account:whoami gives your username).'
 
   static flags = {
@@ -70,7 +70,7 @@ export default class FaceList extends BaseCommand {
       default: false,
     }),
     shared: Flags.boolean({description: 'Include faces other accounts have shared with YOU in particular'}),
-    system: Flags.boolean({description: `Show only the curated system faces (published faces owned by '${SYSTEM_OWNER}')`}),
+    seed: Flags.boolean({description: `Show only the official seed faces (published faces owned by '${SEED_OWNER}')`}),
     'from-users': Flags.string({description: 'Only published faces from these owners (repeatable/comma-separated)', multiple: true}),
     'not-from-users': Flags.string({description: 'Exclude published faces from these owners (repeatable/comma-separated)', multiple: true}),
     // Passed through without a local enum, the same way --medium is: the route
@@ -116,7 +116,7 @@ export default class FaceList extends BaseCommand {
     const split = (vals?: string[]): string[] =>
       (vals ?? []).flatMap(v => v.split(',')).map(v => v.trim()).filter(Boolean)
     const fromUsers = split(flags['from-users'])
-    if (flags.system) fromUsers.push(SYSTEM_OWNER)
+    if (flags.seed) fromUsers.push(SEED_OWNER)
     const notFromUsers = split(flags['not-from-users'])
 
     if (fromUsers.length > 0 && notFromUsers.length > 0) {
@@ -131,7 +131,7 @@ export default class FaceList extends BaseCommand {
     }
 
     // Any cross-account owner filter implies we want published faces.
-    const includePublished = flags.public || flags.system || fromUsers.length > 0 || notFromUsers.length > 0
+    const includePublished = flags.public || flags.seed || fromUsers.length > 0 || notFromUsers.length > 0
 
     // Build query string manually for repeated params
     const parts: string[] = []
@@ -182,7 +182,7 @@ export default class FaceList extends BaseCommand {
     // The API's from_users/not_from_users used to constrain only the appended
     // published set, so the caller's own faces always came back. The server now
     // narrows both sets itself, so this removes nothing there. It stays as a guard against an older deployment,
-    // where --system / --from-users / --not-from-users would otherwise lie.
+    // where --seed / --from-users / --not-from-users would otherwise lie.
     let faces = raw as FaceObject[]
     if (flags['has-style']) faces = faces.filter(f => faceStyles(f).length > 0)
     if (fromUsers.length > 0) {

@@ -21,14 +21,14 @@ export default class MaestroChat extends ChatCommand {
     '(hwai models:list --kind upstream), and the decoder at its listed price.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face @head~socrates --fast --decoder claude-sonnet-4-6 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face "(@head~socrates | @head~nietzsche)" --decoder gpt-5.4 -m "What is virtue?"',
-    '<%= config.bin %> <%= command.id %> --face @head~socrates --decoder gpt-5.4 --thread justice -m "What is justice?"',
-    '<%= config.bin %> <%= command.id %> --thread justice -m "Say more about that"',
+    '<%= config.bin %> <%= command.id %> --face @seed~editor --decoder gpt-5.4 -m "What makes writing clear?"',
+    '<%= config.bin %> <%= command.id %> --face @seed~editor --fast --decoder claude-sonnet-4-6 -m "What makes writing clear?"',
+    '<%= config.bin %> <%= command.id %> --face "(@seed~editor | @seed~senior-software-engineer)" --decoder gpt-5.4 -m "What makes writing clear?"',
+    '<%= config.bin %> <%= command.id %> --face @seed~editor --decoder gpt-5.4 --thread clarity -m "What makes a paragraph clear?"',
+    '<%= config.bin %> <%= command.id %> --thread clarity -m "Say more about that"',
     '<%= config.bin %> <%= command.id %> --threads',
-    '<%= config.bin %> <%= command.id %> --thread justice --show',
-    '<%= config.bin %> <%= command.id %> --thread justice --delete',
+    '<%= config.bin %> <%= command.id %> --thread clarity --show',
+    '<%= config.bin %> <%= command.id %> --thread clarity --delete',
   ]
 
   static flags = {

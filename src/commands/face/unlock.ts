@@ -7,7 +7,7 @@ export default class FaceUnlock extends BaseCommand {
   static description =
     'Unlock a face (make it writable again). Thaws the face and everything it owns (documents, threads, built styles).'
 
-  static examples = ['<%= config.bin %> <%= command.id %> socrates']
+  static examples = ['<%= config.bin %> <%= command.id %> editor']
 
   static flags = {
     ...BaseCommand.baseFlags,

@@ -18,7 +18,7 @@ export default class MaestroChoices extends BaseCommand {
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"',
-    '<%= config.bin %> <%= command.id %> --face @head~socrates --state "A chain bakery opened across the street."',
+    '<%= config.bin %> <%= command.id %> --face @seed~editor --state "A chain bakery opened across the street."',
     '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?" --json',
     '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/choices --state "The lease is up in March." --max-choices 3',
   ]
