@@ -1,5 +1,6 @@
-# Changes to what protects this repo need both partners: the workflows, and what
-# the test check runs.
+# What can switch off the release gate needs both partners before it merges: the workflows
+# (they run the gate and the publish), and package.json (its dependencies run at install).
+# Everything else ships once the gate passes, and is reviewed after release: each release
+# opens a review issue in Headwaters-AI/release-gate, inside npm's 72-hour unpublish window.
 /.github/ @maestrouniverso
 /package.json @maestrouniverso
-/scripts/ @maestrouniverso
