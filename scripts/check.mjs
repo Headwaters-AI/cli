@@ -65,7 +65,7 @@ import {resultLines, benchmarkHint} from '../dist/benchmark.js'
 import {parseWeightedDependsOn, entryText} from '../dist/conversation.js'
 import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
-import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, clientItems, conversationLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
+import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, clientItems, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
 import {spentText} from '../dist/refine.js'
 import {compileHint, hintFace} from '../dist/utils.js'
@@ -1755,6 +1755,26 @@ eq('conversation hint: a new plain-text key is quoted for the shell',
 eq('conversation hint: a key with quotes and =',
   conversationHint(new HwAPIError(422, `premise "it's a=b" is new: give its \`description\``)),
   `Say what it means: --premise-description '"it'\\''s a=b"=what it means, in plain words'`)
+// state names, descriptions, list and search (#2216)
+eq('state text: only what is given; "" clears', [stateTextBody(), stateTextBody('  Dinner  '), stateTextBody(undefined, ''), stateTextBody('a', 'b')],
+  [{}, {name: 'Dinner'}, {description: null}, {name: 'a', description: 'b'}])
+eq('state text: 128 characters of name is fine, 129 is refused before sending', [stateTextBody('x'.repeat(128)).name.length,
+  (() => { try { stateTextBody('x'.repeat(129)); return 'sent' } catch (e) { return e.message } })()], [128, '--name is at most 128 characters; this one is 129.'])
+eq('state text: description is counted in characters, not bytes', stateTextBody(undefined, '\u00e9'.repeat(1024)).description.length, 1024)
+eq('state text: 1025 of description is refused', (() => { try { stateTextBody(undefined, 'x'.repeat(1025)); return 'sent' } catch (e) { return e.message } })(),
+  '--description is at most 1024 characters; this one is 1025.')
+eq('state search: spaces are folded', stateSearchText('  dinner   friday '), 'dinner friday')
+eq('state search: empty, 11 words and 201 characters are refused', ['', '   ', 'a b c d e f g h i j k', 'x'.repeat(201)].map((q) => { try { stateSearchText(q); return 'sent' } catch (e) { return e.message } }),
+  ['--search takes the words to look for: one or more.', '--search takes the words to look for: one or more.', '--search is at most 10 words; this one is 11.', '--search is at most 200 characters; this one is 201.'])
+eq('state search: 10 words is fine', stateSearchText('a b c d e f g h i j'), 'a b c d e f g h i j')
+eq('state list params: nothing, all, a bad limit', [stateListParams({}), stateListParams({search: 'a  b', limit: 20, after: 'fs_1'}),
+  (() => { try { stateListParams({limit: 101}); return 'sent' } catch (e) { return e.message } })()], [{}, {q: 'a b', limit: '20', after: 'fs_1'}, '--limit is from 1 to 100.'])
+eq('state list lines: none, none found', [stateListLines({data: []}), stateListLines({data: []}, true)], [['(no states)'], ['(no state matches)']])
+eq('state list lines: columns, then how to go on', stateListLines({data: [{id: 'fs_1', name: 'Dinner party', description: 'Planning\na dinner'}, {id: 'fs_22', name: null, description: null}], has_more: true, last_id: 'fs_22'}), [
+  'STATE  NAME          DESCRIPTION', 'fs_1   Dinner party  Planning a dinner', 'fs_22', '',
+  'More: hwai state:list --after fs_22, or --all for every page.'])
+eq('conversation lines: name and description come first', conversationLines({object: 'state', id: 'fs_1', name: 'Dinner', description: 'For six', status: 'open'}).slice(0, 3),
+  ['state:        fs_1', 'name:         Dinner', 'description:  For six'])
 eq('conversation hint: another 422 adds nothing', conversationHint(new HwAPIError(422, '`causes_visible` is true or false')), undefined)
 eq('stale decisions: none prints nothing', [staleDecisionLines([]), staleDecisionLines(undefined)], [[], []])
 eq('stale decisions: what changed under each', staleDecisionLines([{call_id: 'dec_1', question: {id: 'sign', instructions: 'Sign the contract?'}, choice: 'no', face: 'alice', changed: {vendor_certified: {was: true, now: false}}}]), [
@@ -1915,7 +1935,15 @@ async function conversationsOverHttp() {
       }
       if (body?.state_id === 'fs_r' || body?.conversation === 'fs_r') return refineStub(req, body, send)
       const conv = {object: 'conversation', id: 'fs_1', model: body?.model ?? null, turns: 0, items: body?.items?.length ?? 0, causes_visible: body?.causes_visible ?? true, status: 'open'}
-      if (req.url === '/v1/states' && req.method === 'POST') return send(200, conv)
+      if (req.url === '/v1/states' && req.method === 'POST') return send(200, {...conv, name: body?.name ?? null, description: body?.description ?? null})
+      if (req.url === '/v1/states/fs_1' && req.method === 'PATCH') return send(200, {...conv, ...body})
+      if (req.url.startsWith('/v1/states?') && req.method === 'GET') {
+        const u = new URL(req.url, 'http://x').searchParams
+        const rows = ['fs_a', 'fs_b', 'fs_c'].map((id) => ({object: 'state', id, name: `n ${id}`, description: null, status: 'open'}))
+        const from = u.get('after') ? rows.findIndex((r) => r.id === u.get('after')) + 1 : 0
+        const page = rows.slice(from, from + Number(u.get('limit') ?? 2))
+        return send(200, {object: 'list', data: page, first_id: page[0]?.id ?? null, last_id: page.at(-1)?.id ?? null, has_more: from + page.length < rows.length})
+      }
       if (req.url === '/v1/states/gone') return send(404, {detail: 'no such conversation, or it has expired'})
       if (req.url === '/v1/states/any/compact') {
         if (!body?.model) return send(422, {detail: 'this conversation takes any face: name the one to compact in `model`'})
@@ -2095,6 +2123,24 @@ async function conversationsOverHttp() {
     r = await runIn(dir2, ['state:create'])
     eq('state:create without --use: the id and how to use it, no file written', [r.code, /^Created an empty state, fs_1\. hwai state:use fs_1/.test(r.out),
       fs.existsSync(path.join(dir2, '.headwaters'))], [0, true, false])
+    seen.length = 0
+    r = await runIn(dir2, ['state:create', '--name', ' Dinner ', '--description', 'For six'])
+    eq('state:create --name --description: sent trimmed, and shown', [last('/v1/states'), r.code], [{name: 'Dinner', description: 'For six'}, 0])
+    seen.length = 0
+    r = await runIn(dir2, ['state:create', '--name', 'x'.repeat(129)])
+    eq('state:create: a name over 128 characters is refused before sending', [r.code !== 0, /at most 128 characters/.test(r.out), seen.length], [true, true, 0])
+    seen.length = 0
+    r = await runIn(dir2, ['state:rename', '--state-id', 'fs_1', '--name', 'Lease', '--description', ''])
+    eq('state:rename: PATCH with the name, and "" as a clear', [last('/v1/states/fs_1'), /name:\s+Lease/.test(r.out)], [{name: 'Lease', description: null}, true])
+    r = await runIn(dir2, ['state:rename', '--state-id', 'fs_1'])
+    eq('state:rename: nothing to change is refused', [r.code !== 0, /Give --name and\/or --description/.test(r.out)], [true, true])
+    seen.length = 0
+    r = await runIn(dir2, ['state:list', '--limit', '2', '--search', 'n  fs'])
+    eq('state:list: q folded, limit sent, the way on shown', [seen.at(-1).url, /More: hwai state:list --after fs_b/.test(r.out), /fs_a\s+n fs_a/.test(r.out)], ['/v1/states?q=n+fs&limit=2', true, true])
+    r = await runIn(dir2, ['state:list', '--limit', '2', '--all', '--json'])
+    eq('state:list --all: every page, joined', [JSON.parse(r.stdout).data.map((x) => x.id), JSON.parse(r.stdout).has_more], [['fs_a', 'fs_b', 'fs_c'], false])
+    r = await runIn(dir2, ['state:list', '--search', 'a b c d e f g h i j k'])
+    eq('state:list: 11 words are refused before sending', [r.code !== 0, /at most 10 words/.test(r.out)], [true, true])
     // in --jsonl, `on` is a JSON array or a comma list (read as --on reads it)
     const jl = path.join(dir, 'p.jsonl')
     fs.writeFileSync(jl, JSON.stringify({key: 'x', value: 'X', on: 'a, "b, c",d'}) + '\n' + JSON.stringify({key: 'y', value: 'Y', on: ['a', 'b, c']}) + '\n')

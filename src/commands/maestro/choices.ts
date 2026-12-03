@@ -27,7 +27,7 @@ export default class MaestroChoices extends BaseCommand {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, a composite such as "(@you~a | @owner~b)" (operators | & - ^), or @owner alone for every face of that account you may use. ' +
+        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, a composite such as "(@you~a | @owner~b)" (operators | & - ^), or @owner alone for every face of that account you may use. A composite has no name or personal facts: only what shapes the answer is combined. ' +
         'The full model, @owner~face:maestro-1/choices, is accepted too.',
       required: true,
     }),
