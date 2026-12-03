@@ -20,7 +20,7 @@ Requires Node.js >= 20.
 ```bash
 # Register or log in: you will be asked for your password
 hwai account:register --email you@example.com --username you
-hwai account:login --email you@example.com
+hwai account:login you            # or your email
 
 # Create a face
 hwai face:create --name "Alice" --alias alice --default-model gpt-5.4-mini \
@@ -128,8 +128,8 @@ speakers included. `face:compile` warns when a text file reads as a transcript.
 ## Maestro
 
 `maestro:choices`, `maestro:decide` and `maestro:chat` are stateless: each call stands alone.
-`--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a system face
-is `@head~socrates`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
+`--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a seed face
+is `@seed~editor`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
 because the shell reads `|` and `&`. A composite, `@owner` alone included, has no name or
 personal facts: only what shapes the answer is combined.
 
@@ -155,7 +155,7 @@ with `--state` (prose, at most 3,000 tokens) or `--state-file`, and ask with `--
 
 ```bash
 hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
-hwai maestro:choices --face @head~socrates --state "A chain bakery opened across the street." --max-choices 3
+hwai maestro:choices --face @seed~editor --state "A chain bakery opened across the street." --max-choices 3
 hwai maestro:choices --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?"
 ```
 
@@ -184,7 +184,7 @@ go on with it (`--threads` lists them, `--show` and `--delete` act on one).
 
 ```bash
 hwai maestro:chat --face @you~alice --decoder gpt-5.4 -m "What matters most to you in your work?"
-hwai maestro:chat --face "(@head~socrates | @head~nietzsche)" --decoder claude-sonnet-4-6 -m "What is virtue?"
+hwai maestro:chat --face "(@seed~editor | @seed~senior-software-engineer)" --decoder claude-sonnet-4-6 -m "What makes writing clear?"
 hwai maestro:chat --face @you~alice --decoder gpt-5.4 --thread offer -m "Should I take the offer?"
 hwai maestro:chat --thread offer -m "And if they raise the salary?"
 ```

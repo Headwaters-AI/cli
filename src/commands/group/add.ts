@@ -21,7 +21,7 @@ export default class GroupAdd extends BaseCommand {
 
   static examples = [
     '<%= config.bin %> <%= command.id %> GROUP_ID --face alice --face bob',
-    '<%= config.bin %> <%= command.id %> GROUP_ID --face head:socrates',
+    '<%= config.bin %> <%= command.id %> GROUP_ID --face seed:editor',
   ]
 
   async run(): Promise<unknown> {
