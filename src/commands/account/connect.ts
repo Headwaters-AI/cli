@@ -211,7 +211,7 @@ export default class AuthConnect extends BaseCommand {
   private handleStartError(err: unknown): never {
     if (err instanceof HwAPIError) {
       if (err.statusCode === 401) {
-        this.error('Your Headwaters session is missing or expired. Run `hwai account:login` and try again.')
+        this.error('Your Headwaters session is missing or expired. Run `hwai account:login <username>` and try again.')
       }
 
       if (err.statusCode === 403 || err.errorCode === 'connect_plan_required') {

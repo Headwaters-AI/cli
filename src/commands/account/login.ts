@@ -1,20 +1,29 @@
-import {Flags} from '@oclif/core'
+import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {saveCredentials, resolveBaseUrl} from '../../config.js'
 import {myUsername} from '../../me.js'
 
 export default class AuthLogin extends BaseCommand {
-  static description = 'Login and save JWT credentials'
+  static description = 'Sign in with your username or your email, and save the session. Asks for the password without showing it.'
+
+  static examples = [
+    '<%= config.bin %> <%= command.id %> alice',
+    '<%= config.bin %> <%= command.id %> alice@example.com',
+  ]
+
+  // a username never contains "@", so the server tells the two apart; both go in the one field
+  static args = {
+    account: Args.string({description: 'Your username, or your email', required: true}),
+  }
 
   static flags = {
     ...BaseCommand.baseFlags,
-    email: Flags.string({description: 'Account email', required: true}),
     password: Flags.string({description: 'Account password. Leave it out to be asked for it, without it showing as you type'}),
   }
 
   async run(): Promise<unknown> {
-    const {flags} = await this.parse(AuthLogin)
+    const {args, flags} = await this.parse(AuthLogin)
     const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
     const baseUrl = resolveBaseUrl(flags['base-url'])
     const {HwClient} = await import('../../client.js')
@@ -23,7 +32,7 @@ export default class AuthLogin extends BaseCommand {
     let data: Record<string, unknown>
     try {
       data = (await client.postNoAuth('/auth/login', {
-        email: flags.email,
+        email: args.account.trim(),
         password,
       })) as Record<string, unknown>
     } catch (err) {

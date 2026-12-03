@@ -20,7 +20,7 @@ Requires Node.js >= 20.
 ```bash
 # Register or log in: you will be asked for your password
 hwai account:register --email you@example.com --username you
-hwai account:login --email you@example.com
+hwai account:login you            # or your email
 
 # Create a face
 hwai face:create --name "Alice" --alias alice --default-model gpt-5.4-mini \
