@@ -74,7 +74,7 @@ export default class MaestroDecide extends BaseCommand {
     ...BaseCommand.baseFlags,
     face: Flags.string({
       description:
-        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, or a composite such as "(@you~a | @owner~b)" (operators | & - ^). ' +
+        'The face with its owner: @you~alice for your own (hwai account:whoami gives your username), @owner~alice for one shared with you, a composite such as "(@you~a | @owner~b)" (operators | & - ^), or @owner alone for every face of that account you may use. ' +
         'The full model, @owner~face:maestro-1/jev-latest, is accepted too.',
       required: true,
     }),
