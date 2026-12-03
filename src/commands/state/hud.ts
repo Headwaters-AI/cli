@@ -51,7 +51,8 @@ export default class StateHud extends ReplyCommand {
     'in .headwaters/hud next to the state file, with the pinned goal (auto, the default: when the directory has a ' +
     'state). --hook <event> reads a hook event on stdin and prints that ' +
     'hook\'s output (Claude Code and Codex): user-prompt each user message, post-tool after an hwai state: write or ' +
-    `every 15 tool calls, statusline one line for the status bar, and session-start, stop and session-end. A hook ` +
+    `every 15 tool calls, statusline one line for the status bar, and session-start, stop and session-end. The stop ` +
+    'hook is silent unless --stop on: harnesses show a stop hook\'s message as an alert. A hook ' +
     'never blocks and never fails: on any error it prints nothing and exits 0. Free.'
 
   static examples = [
@@ -61,6 +62,7 @@ export default class StateHud extends ReplyCommand {
     '<%= config.bin %> <%= command.id %> --goal ""',
     '<%= config.bin %> <%= command.id %> off',
     '<%= config.bin %> <%= command.id %> auto',
+    '<%= config.bin %> <%= command.id %> --stop on',
     '<%= config.bin %> <%= command.id %> --hook user-prompt < event.json',
   ]
 
@@ -69,6 +71,7 @@ export default class StateHud extends ReplyCommand {
     ...stateIdFlag,
     as: Flags.string({description: 'Whose claims to show as "you hold": the name their writes carry as --as.', env: 'HEADWATERS_AS'}),
     goal: Flags.string({description: 'Pin the root goal the HUD is about (a premise key), kept in .headwaters/hud; "" unpins it.'}),
+    stop: Flags.string({description: 'Whether the stop hook prints the state\'s last line when the agent stops, kept in .headwaters/hud. Off by default: harnesses show it as an alert ("Stop says: ...").', options: ['on', 'off']}),
     hook: Flags.string({description: 'Run as a hook: read the hook event on stdin and print the hook\'s output.', options: [...HOOKS]}),
     harness: Flags.string({description: 'With --hook: the harness, which names the session (claude-code:<id> or codex:<id>).', options: ['claude-code', 'codex'], default: 'claude-code'}),
   }
@@ -95,23 +98,29 @@ export default class StateHud extends ReplyCommand {
     }
 
     let settings = readHud(process.cwd())
-    if (args.mode || flags.goal !== undefined) {
+    if (args.mode || flags.goal !== undefined || flags.stop !== undefined) {
       const found = findStateFile()
       const dir = found ? path.dirname(found.file) : path.join(process.cwd(), STATE_DIR)
       fs.mkdirSync(dir, {recursive: true})
       const file = path.join(dir, HUD_FILE)
       const goal = flags.goal === undefined ? settings.goal : flags.goal.trim() || undefined
-      settings = {mode: (args.mode as HudMode | undefined) ?? settings.mode, goal}
+      const stop = flags.stop === undefined ? settings.stop : flags.stop === 'on'
+      settings = {mode: (args.mode as HudMode | undefined) ?? settings.mode, goal, ...(stop ? {stop} : {})}
       fs.writeFileSync(file, formatHud(settings))
       if (!this.jsonEnabled()) {
         if (args.mode) {
           const what = {on: 'the hooks always show it', off: 'the hooks never show it', auto: 'the hooks show it when this directory has a state'}[settings.mode]
           this.log(`HUD ${settings.mode}: ${what} (${file}).`)
         }
+        if (flags.stop !== undefined) {
+          this.log(settings.stop
+            ? `Stop message on: when the agent stops, the hook prints the state's last line. Harnesses show it as an alert ("Stop says: ...") (${file}).`
+            : `Stop message off: the stop hook prints nothing (${file}).`)
+        }
         if (flags.goal !== undefined) this.log(goal ? `HUD goal pinned: "${goal}" (${file}).` : `HUD goal unpinned (${file}).`)
       }
-      // setting the mode is all it does; pinning a goal alone then shows the HUD for it
-      if (args.mode) return {...settings, file}
+      // setting the mode or the stop message is all it does; pinning a goal alone then shows the HUD for it
+      if (args.mode || (flags.stop !== undefined && flags.goal === undefined)) return {...settings, file}
     }
 
     const id = this.stateId(flags)
@@ -168,6 +177,7 @@ export default class StateHud extends ReplyCommand {
       return
     }
     if (hook === 'stop') {
+      if (!readHud(cwd).stop) return
       const proof = await within(this.proof(client, id), NETWORK_MS)
       const last = (proof.summary ?? []).filter(Boolean).join(' ')
       if (last) out(JSON.stringify({systemMessage: `State ${shortId(id)}: ${last}`}))

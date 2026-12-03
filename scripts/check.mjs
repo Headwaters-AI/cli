@@ -2489,6 +2489,10 @@ await cleanStart()
   eq('hud: no em-dash in any line', [...hudLines(proof, id), ...hudLines(messy, id)].join('').includes('—'), false)
   eq('hud: the settings file', [parseHud('off\n'), parseHud('on\ngoal: the menu\n'), parseHud(''), formatHud({mode: 'auto', goal: 'g'}), formatHud({mode: 'off'})],
     [{mode: 'off'}, {mode: 'on', goal: 'the menu'}, {mode: 'auto'}, 'auto\ngoal: g\n', 'off\n'])
+  eq('hud: the stop message is off unless the file says stop: on', [parseHud('auto\n').stop, parseHud('auto\nstop: on\n').stop, parseHud('on\ngoal: g\nstop: on\n')],
+    [undefined, true, {mode: 'on', goal: 'g', stop: true}])
+  eq('hud: the stop setting is written back', [formatHud({mode: 'auto', stop: true}), formatHud({mode: 'off', goal: 'g', stop: true}), formatHud({mode: 'auto', stop: false})],
+    ['auto\nstop: on\n', 'off\ngoal: g\nstop: on\n', 'auto\n'])
 
   const bash = (command) => ({tool_name: 'Bash', tool_input: {command}})
   eq('hud: state writes', ['add', 'edit', 'delete', 'refine', 'choices', 'decide', 'claim'].map((v) => isStateWrite(bash(`hwai state:${v} "k"`))), [true, true, true, true, true, true, true])
