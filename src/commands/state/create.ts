@@ -1,7 +1,7 @@
 import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {CONVERSATIONS_PATH, Conversation, conversationHint} from '../../conversation.js'
+import {CONVERSATIONS_PATH, Conversation, conversationHint, stateTextBody} from '../../conversation.js'
 import {writeStateFile} from '../../foreman.js'
 import {seg} from '../../utils.js'
 
@@ -14,26 +14,36 @@ export default class StateCreate extends BaseCommand {
   static description =
     'Create a new, empty state: a proof in progress, built with state:add and read with state:get. ' +
     '--use makes this directory use it (.headwaters/state, read by every hwai call here or below). Free. ' +
+    '--name and --description (up to 128 and 1024 characters) let you find it again with state:list --search. ' +
     'A state expires 30 days after it was last used.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --use',
     '<%= config.bin %> <%= command.id %> --use --local',
+    '<%= config.bin %> <%= command.id %> --name "Dinner party" --description "Planning a dinner for six on Friday"',
     '<%= config.bin %> <%= command.id %>',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
+    name: Flags.string({description: 'Its name, up to 128 characters: state:list --search finds it by this.'}),
+    description: Flags.string({description: 'What it is for, up to 1024 characters: state:list --search finds it by this.'}),
     use: Flags.boolean({description: 'Use it in this directory: write .headwaters/state, which every hwai call here or below reads.', default: false}),
     local: Flags.boolean({description: 'With --use: write .headwaters/state.local instead (overrides .headwaters/state, for you alone).', default: false, dependsOn: ['use']}),
   }
 
   async run(): Promise<unknown> {
     const {flags} = await this.parse(StateCreate)
+    let body: Record<string, string | null>
+    try {
+      body = stateTextBody(flags.name, flags.description)
+    } catch (err) {
+      return this.error((err as Error).message)
+    }
     const client = this.makeClient(flags)
     let data: Conversation
     try {
-      data = (await client.post(CONVERSATIONS_PATH, {body: {}})) as Conversation
+      data = (await client.post(CONVERSATIONS_PATH, {body})) as Conversation
     } catch (err) {
       if (err instanceof HwAPIError) {
         const hint = conversationHint(err)

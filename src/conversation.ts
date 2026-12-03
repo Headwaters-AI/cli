@@ -1,5 +1,6 @@
 import {Flags} from '@oclif/core'
 import {HwAPIError} from './client.js'
+import {table} from './utils.js'
 
 /** States: the server keeps the situation your agent builds. `/v1/conversations` is the old name. */
 export const CONVERSATIONS_PATH = '/v1/states'
@@ -50,6 +51,10 @@ export interface Conversation {
   turns?: number
   items?: number
   causes_visible?: boolean
+  /** Up to 128 characters; null when unset. */
+  name?: string | null
+  /** Up to 1024 characters; null when unset. */
+  description?: string | null
   status?: string
   created_at?: string
   last_used_at?: string
@@ -171,6 +176,8 @@ export function conversationTurnFlags(opts: {suffix?: string; exclusive?: string
 export function conversationLines(c: Conversation): string[] {
   const pairs: Array<[string, unknown]> = [
     ['state', c.id],
+    ['name', c.name],
+    ['description', c.description],
     ['face', c.model ?? (c.object === 'conversation' || c.object === 'state' ? 'any of your faces' : undefined)],
     ['status', c.status],
     ['turns', c.turns],
@@ -181,6 +188,65 @@ export function conversationLines(c: Conversation): string[] {
     ['expires', c.expires_at],
   ]
   return pairs.filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => `${`${k}:`.padEnd(14)}${v}`)
+}
+
+/** The most characters a state's name and description have, as the API takes them. */
+export const MAX_STATE_NAME_CHARS = 128
+export const MAX_STATE_DESCRIPTION_CHARS = 1024
+/** The most characters and words a search takes. */
+export const MAX_STATE_SEARCH_CHARS = 200
+export const MAX_STATE_SEARCH_WORDS = 10
+/** The most states one page of the list holds. */
+export const MAX_STATE_PAGE = 100
+
+/**
+ * The name and description of a state, as a request sends them: only what is given, and
+ * an empty text clears (null). Throws when one is too long, before anything is sent.
+ */
+export function stateTextBody(name?: string, description?: string): Record<string, string | null> {
+  const out: Record<string, string | null> = {}
+  const take = (field: string, text: string | undefined, max: number): void => {
+    if (text === undefined) return
+    const t = text.trim()
+    if (Array.from(t).length > max) throw new Error(`--${field} is at most ${max} characters; this one is ${Array.from(t).length}.`)
+    out[field] = t === '' ? null : t
+  }
+  take('name', name, MAX_STATE_NAME_CHARS)
+  take('description', description, MAX_STATE_DESCRIPTION_CHARS)
+  return out
+}
+
+/** The words to search states for, trimmed; throws when there are none, or too many. */
+export function stateSearchText(raw: string): string {
+  const q = raw.trim().replace(/\s+/g, ' ')
+  if (q === '') throw new Error('--search takes the words to look for: one or more.')
+  if (q.length > MAX_STATE_SEARCH_CHARS) throw new Error(`--search is at most ${MAX_STATE_SEARCH_CHARS} characters; this one is ${q.length}.`)
+  const words = q.split(' ').length
+  if (words > MAX_STATE_SEARCH_WORDS) throw new Error(`--search is at most ${MAX_STATE_SEARCH_WORDS} words; this one is ${words}.`)
+  return q
+}
+
+/** The query of a state list: a search, a page size and where to go on from. */
+export function stateListParams(opts: {search?: string; limit?: number; after?: string}): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (opts.search !== undefined) params.q = stateSearchText(opts.search)
+  if (opts.limit !== undefined) {
+    if (!Number.isInteger(opts.limit) || opts.limit < 1 || opts.limit > MAX_STATE_PAGE) throw new Error(`--limit is from 1 to ${MAX_STATE_PAGE}.`)
+    params.limit = String(opts.limit)
+  }
+  if (opts.after) params.after = opts.after
+  return params
+}
+
+/** A page of states as lines: id, name and description (one line each), then how to go on. */
+export function stateListLines(list: {data?: Conversation[]; has_more?: boolean; last_id?: string | null}, searched = false): string[] {
+  const rows = list.data ?? []
+  if (rows.length === 0) return [searched ? '(no state matches)' : '(no states)']
+  const oneLine = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  const lines = table(['STATE', 'NAME', 'DESCRIPTION'], rows.map((c) => [String(c.id ?? ''), oneLine(c.name ?? ''),
+    oneLine(c.description ?? '').slice(0, 80)]))
+  if (list.has_more && list.last_id) lines.push('', `More: hwai state:list --after ${list.last_id}, or --all for every page.`)
+  return lines
 }
 
 /** What to add to a conversation refusal, or undefined when the server's message says it all. */

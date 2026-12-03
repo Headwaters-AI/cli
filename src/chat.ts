@@ -45,7 +45,7 @@ export interface ChatOptions {
 
 export const MODEL_ARG_DESCRIPTION =
   'The upstream model over the downstream model: @<owner>~<face>:<maestro>/<model>, e.g. @you~alice:maestro-1/gpt-5.4. ' +
-  'Every face is written with its owner, your own too (@owner~face); a composite is "(@you~a | @owner~b):maestro-1/<model>" (operators | & - ^); @owner alone is every face of that account you may use. ' +
+  'Every face is written with its owner, your own too (@owner~face); a composite is "(@you~a | @owner~b):maestro-1/<model>" (operators | & - ^); @owner alone is every face of that account you may use. A composite has no name or personal facts: only what shapes the answer is combined. ' +
   'maestro-1-fast steers sooner, at 10 times the steering price. The model after the / is any chat model ' +
   'in hwai models:list, written as it is listed.'
 

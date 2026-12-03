@@ -79,6 +79,7 @@ hwai state:create --use / use / get # a state for this directory (.headwaters/st
 hwai state:add / edit / delete / claim
 hwai state:refine / choices / decide # billed: refine a premise with a face, its candidates, their ranking
 hwai state:items / close           # a state's items in order, closing it
+hwai state:rename / list           # name and describe a state; list yours, or --search by words
 hwai state:hud                     # the state in three lines; on / off / auto; --hook for the harness hooks
 
 hwai models:list                    # the models you can name; --kind takes a list, or all
@@ -129,7 +130,8 @@ speakers included. `face:compile` warns when a text file reads as a transcript.
 `maestro:choices`, `maestro:decide` and `maestro:chat` are stateless: each call stands alone.
 `--face` names the face: your own is `@you~alice`, another account's is `@owner~alice` (a seed face
 is `@seed~editor`), and a composite joins faces with `|`, `&`, `-` and `^`. Quote a composite,
-because the shell reads `|` and `&`.
+because the shell reads `|` and `&`. A composite, `@owner` alone included, has no name or
+personal facts: only what shapes the answer is combined.
 
 The face runs on `maestro-1`; `--fast` picks `maestro-1-fast`, which answers sooner and costs 10
 times more on the Maestro part. `--decoder` names the model that answers after it: a decision
@@ -224,6 +226,11 @@ and writes into it by anyone else are refused until it is released (`--release`)
 Every write takes `--as <name>`.
 
 `state:add --jsonl <file>` adds many premises at once, and `state:edit --note` adds a note to one.
+Name a state with `state:create --name "..." --description "..."` or later with `state:rename`
+(`--name` up to 128 characters, `--description` up to 1024; `""` clears one). `state:list` shows
+your states, newest first, with their names and descriptions; `--search "dinner friday"` keeps those
+with every word in the name or description (up to 10 words), and `--limit`, `--after` and `--all` page.
+
 `state:items` lists a state's items in order, and `state:close` closes it. Like every `state:*`
 command, they work on this directory's state unless `--state-id` names another.
 

@@ -19,7 +19,7 @@ export default class FaceCreate extends BaseCommand {
     }),
     tag: Flags.string({description: 'Tag label (repeatable, lowercase)', multiple: true}),
     'default-model': Flags.string({description: 'Default LLM for chat (e.g. gpt-4o-mini, claude-sonnet-4-6)'}),
-    formula: Flags.string({description: 'Boolean formula over owned concrete face aliases (e.g. "a | b", "(a | b) - c"). Creates a composite face.'}),
+    formula: Flags.string({description: 'Boolean formula over owned concrete face aliases (e.g. "a | b", "(a | b) - c"). Creates a composite face, which has no name or personal facts of its own in a chat: only what shapes the answer is combined.'}),
     attr: Flags.string({
       description:
         'Set attribute KEY=VALUE (repeatable). age, gender and location take a bare value ("45", "Lisbon, ' +
