@@ -236,6 +236,9 @@ export function hudStatusLine(proof: Proof, id: string, as?: string, width?: num
 export interface HudSettings {
   mode: HudMode
   goal?: string
+  /** Whether the stop hook prints the state's last line. Off unless asked for: harnesses frame a
+   *  stop hook's message as an alert ("Stop says: ..."), which reads as alarming. */
+  stop?: boolean
 }
 
 /** .headwaters/hud: the mode on its first line, then `goal: <key>` when a goal is pinned. */
@@ -243,11 +246,12 @@ export function parseHud(text: string): HudSettings {
   const lines = text.split('\n').map((l) => l.trim())
   const mode = (HUD_MODES as string[]).includes(lines[0]) ? lines[0] as HudMode : 'auto'
   const g = lines.find((l) => l.startsWith('goal: '))?.slice(6).trim()
-  return g ? {mode, goal: g} : {mode}
+  const stop = lines.includes('stop: on')
+  return {mode, ...(g ? {goal: g} : {}), ...(stop ? {stop} : {})}
 }
 
 export function formatHud(s: HudSettings): string {
-  return s.mode + '\n' + (s.goal ? `goal: ${s.goal}\n` : '')
+  return s.mode + '\n' + (s.goal ? `goal: ${s.goal}\n` : '') + (s.stop ? 'stop: on\n' : '')
 }
 
 /** The nearest .headwaters/hud from `from` up; auto and no goal when there is none. */
