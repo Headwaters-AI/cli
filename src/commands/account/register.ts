@@ -11,10 +11,12 @@ export default class AuthRegister extends BaseCommand {
     ...BaseCommand.baseFlags,
     email: Flags.string({description: 'Email address', required: true}),
     password: Flags.string({
-      description: 'Password, with at least one digit. Leave it out to be asked for it, without it showing as you type',
+      description:
+        'Password: 8 to 64 characters, with an uppercase letter, a lowercase letter, a digit and a special character. ' +
+        'Leave it out to be asked for it, without it showing as you type',
     }),
     username: Flags.string({
-      description: 'Username: 1-32 characters, starting with a lowercase letter, then lowercase letters, numbers or underscores (no dashes)',
+      description: 'Username: 3 to 32 characters, starting with a lowercase letter, then lowercase letters, numbers or underscores (no dashes). It can never be changed',
       required: true,
     }),
     plan: Flags.string({
@@ -29,11 +31,18 @@ export default class AuthRegister extends BaseCommand {
   async run(): Promise<unknown> {
     const {flags} = await this.parse(AuthRegister)
     // The server's rules, checked first so a typo is not a validator error.
-    if (!/^[a-z][a-z0-9_]{0,31}$/.test(flags.username)) {
-      this.error('--username must be 1-32 characters, start with a lowercase letter, and use only lowercase letters, numbers or underscores (no dashes).')
+    if (!/^[a-z][a-z0-9_]{2,31}$/.test(flags.username)) {
+      this.error('--username must be 3 to 32 characters, start with a lowercase letter, and use only lowercase letters, numbers or underscores (no dashes).')
     }
     const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
-    if (!/\d/.test(password)) this.error('The password must contain at least one digit.')
+    const missing = [
+      password.length < 8 || password.length > 64 ? '8 to 64 characters' : '',
+      /[A-Z]/.test(password) ? '' : 'an uppercase letter',
+      /[a-z]/.test(password) ? '' : 'a lowercase letter',
+      /\d/.test(password) ? '' : 'a digit',
+      /[!@#$%^&*()_+\-=[\]{}|;:,.<>?/~`]/.test(password) ? '' : 'a special character (!@#$%^&* and the like)',
+    ].filter(Boolean)
+    if (missing.length > 0) this.error(`The password needs ${missing.join(', ')}.`)
 
     const baseUrl = resolveBaseUrl(flags['base-url'])
     const client = new HwClient(baseUrl)
