@@ -32,7 +32,7 @@ export default class AuthLogin extends BaseCommand {
     let data: Record<string, unknown>
     try {
       data = (await client.postNoAuth('/auth/login', {
-        email: args.account.trim(),
+        login: args.account.trim(),
         password,
       })) as Record<string, unknown>
     } catch (err) {
