@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.3
+
+- **Every face has its owner:** examples, help and hints write a face as `@owner~face`, your own too (`@you~alice`). A bare name gets a hint with your username written in, and a saved thread that named a bare face carries on with your username added, once, and says so. `@owner` on its own means every face of that account.
+- **Seed faces:** `face:list --seed` lists the seed faces anyone can use, and replaces `--system`. Examples use seed faces such as `@seed~senior-software-engineer`.
+- **Named states:** `state:create --name --description` and `state:rename` name a state and say what it is for. `state:list` lists your open states, newest first, and `state:list --search` finds them by words in the name or description.
+- **Sign in with one argument:** `hwai account:login <username or email>` replaces `--email`.
+- **Sign-up checks match the API:** a username is 3 to 32 characters and can never be changed. A password needs 8 to 64 characters, with an uppercase letter, a lowercase letter, a digit and a special character, and the message names what is missing.
+- **A quieter stop hook:** the `state:hud` stop hook prints nothing unless you turn it on with `hwai state:hud --stop on`. The last line still shows in the HUD and the status line.
+- **state:refine** says what your plan's allowance covered, where it used to show $0.0000 spent.
+
 ## 0.0.2
 
 - **state:edit reshapes the tree:** `--op and|or` switches all of a premise's children between sub-goals that are all needed and alternatives, one of which settles it; `--and "<parent>"` or `--or "<parent>"` moves a premise under another parent as that kind, keeping its own children.
