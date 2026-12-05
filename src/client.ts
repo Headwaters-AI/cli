@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {ACCESS_PREFIX, refreshSaved, savedTokenStale} from './oauth.js'
 
 /** This CLI's version, from its own package.json, or undefined when that cannot be read. */
 export const CLI_VERSION: string | undefined = (() => {
@@ -263,12 +264,16 @@ export class HwClient {
   /** Why saved credentials were not sent to this base URL, to explain a refusal. */
   private withheld?: string
   private keySaved: boolean
+  /** The token is the saved one, so a device sign-in's may be refreshed and saved again. */
+  private tokenSaved: boolean
   private token?: string
   private apiKey?: string
 
-  constructor(baseUrl: string, token?: string, apiKey?: string, withheld?: string, keySaved = false) {
+  constructor(baseUrl: string, token?: string, apiKey?: string, withheld?: string, keySaved = false,
+    tokenSaved = false) {
     this.withheld = withheld
     this.keySaved = keySaved
+    this.tokenSaved = tokenSaved
     this.baseUrl = baseUrl.replace(/\/$/, '')
     this.token = token
     this.apiKey = apiKey
@@ -334,7 +339,23 @@ export class HwClient {
       }
     }
 
+    // A device sign-in's access token lasts an hour. Refresh it just before it
+    // runs out, and once more if the server refuses it, then ask again.
+    const sentOAuth = (): boolean => this.tokenSaved && Boolean(this.token?.startsWith(ACCESS_PREFIX)) &&
+      (init.headers as Record<string, string> | undefined)?.Authorization === `Bearer ${this.token}`
+    const refreshed = async (): Promise<void> => {
+      const fresh = await refreshSaved(this.baseUrl, this.token)
+      this.token = fresh
+      init = {...init, headers: {...(init.headers as Record<string, string>), Authorization: `Bearer ${fresh}`}}
+    }
+
+    if (sentOAuth() && savedTokenStale()) await refreshed()
     let resp = await once()
+    if (resp.status === 401 && sentOAuth()) {
+      await refreshed()
+      resp = await once()
+    }
+
     // A saved key outranks the saved login, so once it was revoked every
     // command failed with a 401 while whoami, trying the login, said all was
     // well. Fall back to the login once, and say how to drop the dead key. A

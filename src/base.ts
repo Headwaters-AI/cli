@@ -67,8 +67,8 @@ export abstract class BaseCommand extends Command {
     _requireJwt = false,
   ): HwClient {
     const baseUrl = resolveBaseUrl(flags['base-url'])
-    const {token, apiKey, withheld, keySaved} = resolveCredentials(flags, baseUrl)
-    this.apiClient = new HwClient(baseUrl, token, apiKey, withheld, keySaved)
+    const {token, apiKey, withheld, keySaved, tokenSaved} = resolveCredentials(flags, baseUrl)
+    this.apiClient = new HwClient(baseUrl, token, apiKey, withheld, keySaved, tokenSaved)
     return this.apiClient
   }
 

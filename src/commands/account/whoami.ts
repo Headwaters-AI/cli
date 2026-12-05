@@ -12,7 +12,7 @@ export default class AuthWhoami extends BaseCommand {
   async run(): Promise<unknown> {
     const {flags} = await this.parse(AuthWhoami)
     const baseUrl = resolveBaseUrl(flags['base-url'])
-    const {token, apiKey, withheld, keySaved} = resolveCredentials(flags, baseUrl)
+    const {token, apiKey, withheld, keySaved, tokenSaved} = resolveCredentials(flags, baseUrl)
     const json = this.jsonEnabled()
 
     const diag: Record<string, unknown> = {
@@ -55,7 +55,7 @@ export default class AuthWhoami extends BaseCommand {
     if (token) {
       // Only try JWT if API key failed or wasn't configured
       if (!apiKeyResult?.ok) {
-        const client = new HwClient(baseUrl, token, undefined)
+        const client = new HwClient(baseUrl, token, undefined, undefined, false, tokenSaved)
         try {
           const data = await client.get('/auth/me') as Record<string, unknown>
           jwtResult = {ok: true, data: (data.data ?? data) as Record<string, unknown>}
