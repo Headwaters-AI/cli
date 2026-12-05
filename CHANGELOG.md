@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.4
+
+- **Sign in without a password:** `hwai account:login --device` shows a short code and a link; approve it on the website and the CLI is signed in. For subscribers: this sign-in spends your plan's allowance only, never credits, and cannot reach billing, API keys or closing the account. It renews itself for 30 days of use.
+- **Logout ends the sign-in:** `hwai account:logout` now also ends a `--device` sign-in on the server, not only on this machine.
+
 ## 0.0.3
 
 - **Every face has its owner:** examples, help and hints write a face as `@owner~face`, your own too (`@you~alice`). A bare name gets a hint with your username written in, and a saved thread that named a bare face carries on with your username added, once, and says so. `@owner` on its own means every face of that account.
