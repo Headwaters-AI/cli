@@ -94,6 +94,7 @@ export function maskedConfig(): HwConfig {
   const masked: HwConfig = {...cfg}
   if (masked.token) masked.token = '***'
   if (masked.api_key) masked.api_key = '***'
+  if (masked.oauth_refresh_token) masked.oauth_refresh_token = '***'
   return masked
 }
 
@@ -108,6 +109,8 @@ export interface ResolvedCredentials {
   withheld?: string
   /** The API key came from the config file, so a refused one may fall back to the saved login. */
   keySaved?: boolean
+  /** The token came from the config file, so a device sign-in's may be refreshed and saved. */
+  tokenSaved?: boolean
 }
 
 /**
@@ -152,7 +155,8 @@ export function resolveCredentials(flags: {token?: string; 'api-key'?: string}, 
     throw new Error(`Refusing to send credentials over plain http to ${parsed.origin}. Use https, or localhost for development.`)
   }
 
-  return {token, apiKey, withheld, keySaved: Boolean(apiKey) && !keyGiven}
+  return {token, apiKey, withheld, keySaved: Boolean(apiKey) && !keyGiven,
+    tokenSaved: Boolean(token) && !tokenGiven}
 }
 
 export function resolveBaseUrl(override?: string): string {

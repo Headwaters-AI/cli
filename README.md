@@ -21,6 +21,7 @@ Requires Node.js >= 20.
 # Register or log in: you will be asked for your password
 hwai account:register --email you@example.com --username you
 hwai account:login you            # or your email
+hwai account:login --device       # subscribers: approve a code on the website instead
 
 # Create a face
 hwai face:create --name "Alice" --alias alice --default-model gpt-5.4-mini \
