@@ -1148,6 +1148,47 @@ await keyFallback()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- a multi-line value is one value: no line inside it becomes a key ----
+{
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const code = `
+    const {CatalogService, CATALOG_INDEX} = await import('${new URL('../dist/catalog.js', import.meta.url).href}')
+    const {GroupCatalogService} = await import('${new URL('../dist/group-catalog.js', import.meta.url).href}')
+    const {quoteYaml, unquoteYaml} = await import('${new URL('../dist/utils.js', import.meta.url).href}')
+    const fs = await import('node:fs'); const path = await import('node:path'); const os = await import('node:os')
+    const face = path.join(os.homedir(), '.headwaters', 'catalog', 'kid', 'FACE.md')
+    fs.mkdirSync(path.dirname(face), {recursive: true})
+    // as 0.0.2 wrote a description with line breaks
+    fs.writeFileSync(face, '---\\nname: Kid\\ndescription: "My daughter\\n2026-11-28: I taught her a game.\\n\\n2026-12-04: We woke early."\\nalias: kid\\nattributes:\\n  mood: "calm\\n    today"\\nformula: |\\n  (@a~x |\\n   @b~y)\\nrole: subject\\n---\\n# notes\\n')
+    new CatalogService().rebuildIndex()
+    const read = JSON.parse(fs.readFileSync(CATALOG_INDEX, 'utf8'))[0]
+    const c = new CatalogService()
+    c.writeFace({name: 'Kid', alias: 'kid', description: 'line one\\n2026-01-01: line two', component_counts: [1], compile_tokens_synced: 0})
+    c.writeFace({name: 'Kid', alias: 'kid', description: 'line one\\n2026-01-01: line two', component_counts: [1], compile_tokens_synced: 0})
+    new CatalogService().rebuildIndex()
+    const reread = JSON.parse(fs.readFileSync(CATALOG_INDEX, 'utf8'))[0]
+    const team = path.join(os.homedir(), '.headwaters', 'teams', 'panel', 'TEAM.md')
+    fs.mkdirSync(path.dirname(team), {recursive: true})
+    fs.writeFileSync(team, '---\\nid: t1\\nname: Panel\\ndescription: "two\\n2026-01-01: lines"\\nmembers: [ada]\\n---\\nflowchart TD\\n')
+    const tc = new GroupCatalogService()
+    tc.writeGroup('panel', {id: 't1', name: 'Panel', description: 'a\\nb: c', members: ['ada']}, '---\\nname: Panel\\n---\\nflowchart TD\\n')
+    const odd = ['a\\nb', 'tab\\there', 'back\\\\slash n: \\\\n', 'q"uote', 'cr\\r\\nlf', '']
+    console.log(JSON.stringify({read, reread, face: fs.readFileSync(face, 'utf8'), team: fs.readFileSync(team, 'utf8'),
+      round: odd.map((v) => unquoteYaml(quoteYaml(v)) === v), oneLine: odd.map((v) => !quoteYaml(v).includes('\\n'))}))`
+  const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], {env: {...process.env, HOME: home}, encoding: 'utf8'})
+  const r = JSON.parse(out.stdout.trim().split('\n').at(-1))
+  eq('FACE.md: a quoted multi-line description reads as YAML does', r.read.description, 'My daughter 2026-11-28: I taught her a game.\n2026-12-04: We woke early.')
+  eq('FACE.md: a quoted multi-line attribute, and a block scalar', [r.read.attributes.mood, r.read.formula], ['calm today', '(@a~x |\n @b~y)\n'])
+  eq('FACE.md: no line inside a value is kept as a key', r.read.extraLines, ['role: subject'])
+  eq('FACE.md: a description with line breaks is written on one line', /^description: "line one\\n2026-01-01: line two"$/m.test(r.face), true)
+  eq('FACE.md: nothing stray after two writes', r.face.split('\n').filter((l) => /^2026/.test(l)), [])
+  eq('FACE.md: the description round-trips', r.reread.description, 'line one\n2026-01-01: line two')
+  eq('TEAM.md: no line inside a value is kept as a key', [/^2026/m.test(r.team), /^description: "a\\nb: c"$/m.test(r.team)], [false, true])
+  eq('quoteYaml/unquoteYaml: exact inverses', r.round, r.round.map(() => true))
+  eq('quoteYaml: always one line', r.oneLine, r.oneLine.map(() => true))
+  fs.rmSync(home, {recursive: true, force: true})
+}
+
 // --- a failed style job is a failed wait --------------------------------------
 async function failedStyleJob() {
   const srv = http.createServer((req, res) => {

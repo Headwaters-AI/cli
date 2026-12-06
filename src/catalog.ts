@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {loadConfig} from './config.js'
-import {MAX_FRONTMATTER_VALUE, quoteYaml, unquoteYaml} from './utils.js'
+import {MAX_FRONTMATTER_VALUE, quoteYaml, unquoteYaml, yamlChildren, yamlEntries, yamlScalar} from './utils.js'
 import {childPath} from './paths.js'
 
 export const CATALOG_DIR = path.join(os.homedir(), '.headwaters', 'catalog')
@@ -82,46 +82,33 @@ function parseFrontmatter(content: string): {frontmatter: FaceFrontmatter | null
   // leading block, the first (newest) winning, so the next write collapses them.
   let rest = content
   while (match) {
-    let section: 'attributes' | 'extra' | null = null
-    for (const line of match[1].split('\n')) {
-      if (/^\s/.test(line) && line.trim()) {
-        if (section === 'attributes') {
-          const colonIdx = line.indexOf(':')
-          if (colonIdx > 0) {
-            const k = line.slice(0, colonIdx).trim()
-            if (!(k in attributes)) attributes[k] = unquoteYaml(line.slice(colonIdx + 1))
-          }
-        } else if (section === 'extra') {
-          extraLines.push(line)
-        }
-
-        continue
-      }
-
-      section = null
-      const colonIdx = line.indexOf(':')
-      if (colonIdx < 0) continue
-      const key = line.slice(0, colonIdx).trim()
-      const val = unquoteYaml(line.slice(colonIdx + 1))
+    // Each key with every line that belongs to it: a quoted value can run over several
+    // lines, and a line inside it is never a key of its own.
+    for (const entry of yamlEntries(match[1])) {
+      const key = entry.key
+      if (key === null) continue
       const seen = (fm as Record<string, unknown>)[key] !== undefined
 
-      if (key === 'attributes') section = 'attributes'
-      else if (!knownKeys.has(key)) {
-        // Preserve agent/user-managed keys, with any indented lines under them.
+      if (key === 'attributes') {
+        for (const sub of yamlChildren(entry)) {
+          if (sub.key !== null && !(sub.key in attributes)) attributes[sub.key] = yamlScalar(sub)
+        }
+      } else if (!knownKeys.has(key)) {
+        // Preserve agent/user-managed keys as written, with every line that is theirs.
         if (key in extraKeys) continue
-        extraKeys[key] = val
-        extraLines.push(line)
-        section = 'extra'
+        extraKeys[key] = unquoteYaml(entry.lines[0].slice(entry.lines[0].indexOf(':') + 1))
+        extraLines.push(...entry.lines)
       } else if (seen) continue
-      else if (key === 'name') fm.name = val
-      else if (key === 'description') fm.description = val
-      else if (key === 'alias') fm.alias = val
-      else if (key === 'default_model') fm.default_model = val
-      else if (key === 'formula') fm.formula = val
+      else if (key === 'name') fm.name = yamlScalar(entry)
+      else if (key === 'description') fm.description = yamlScalar(entry)
+      else if (key === 'alias') fm.alias = yamlScalar(entry)
+      else if (key === 'default_model') fm.default_model = yamlScalar(entry)
+      else if (key === 'formula') fm.formula = yamlScalar(entry)
       else if (key === 'tags') {
+        const val = entry.lines[0].slice(entry.lines[0].indexOf(':') + 1).trim()
         const inner = val.replace(/^\[/, '').replace(/\]$/, '')
         fm.tags = inner ? inner.split(',').map(s => s.trim()).filter(Boolean) : []
-      } else if (key === 'compiled_tokens') fm.compiled_tokens = Number(val) || 0
+      } else if (key === 'compiled_tokens') fm.compiled_tokens = Number(yamlScalar(entry)) || 0
     }
 
     rest = rest.slice(match[0].length)

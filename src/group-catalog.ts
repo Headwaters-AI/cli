@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {quoteYaml, unquoteYaml} from './utils.js'
+import {quoteYaml, yamlEntries, yamlScalar} from './utils.js'
 import {childPath} from './paths.js'
 
 export const GROUPS_DIR = path.join(os.homedir(), '.headwaters', 'teams')
@@ -64,22 +64,27 @@ function serializeFrontmatter(fm: GroupFrontmatter): string {
 const KNOWN_KEYS = new Set(['id', 'name', 'description', 'tags', 'members'])
 
 function parseBlock(yamlBlock: string, fm: Partial<GroupFrontmatter>): void {
-  for (const line of yamlBlock.split('\n')) {
-    const colonIdx = line.indexOf(':')
-    const key = colonIdx < 0 ? '' : line.slice(0, colonIdx).trim()
+  // Each key with every line that belongs to it, so a line inside a multi-line value
+  // is never taken for a key.
+  for (const entry of yamlEntries(yamlBlock)) {
+    const key = entry.key ?? ''
     if (!KNOWN_KEYS.has(key)) {
-      // A key the CLI does not manage, or its indented continuation.
-      if (line.trim() && !(fm.extra ?? []).includes(line)) fm.extra = [...(fm.extra ?? []), line]
+      // A key the CLI does not manage, with its lines; a stray line that is no key is dropped.
+      if (entry.key === null) continue
+      for (const line of entry.lines) {
+        if (line.trim() && !(fm.extra ?? []).includes(line)) fm.extra = [...(fm.extra ?? []), line]
+      }
+
       continue
     }
 
     // The first block wins: it is the newest write.
     if ((fm as Record<string, unknown>)[key] !== undefined) continue
-    const val = line.slice(colonIdx + 1).trim()
-    if (key === 'id') fm.id = unquoteYaml(val)
-    else if (key === 'name') fm.name = unquoteYaml(val)
-    else if (key === 'description') fm.description = unquoteYaml(val)
+    if (key === 'id') fm.id = yamlScalar(entry)
+    else if (key === 'name') fm.name = yamlScalar(entry)
+    else if (key === 'description') fm.description = yamlScalar(entry)
     else {
+      const val = entry.lines[0].slice(entry.lines[0].indexOf(':') + 1).trim()
       const inner = val.replace(/^\[/, '').replace(/\]$/, '')
       const items = inner ? inner.split(',').map(s => s.trim()).filter(Boolean) : []
       if (key === 'tags') fm.tags = items

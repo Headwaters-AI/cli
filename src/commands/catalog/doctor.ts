@@ -4,7 +4,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {loadConfig} from '../../config.js'
-import {unquoteYaml, seg} from '../../utils.js'
+import {seg, yamlEntries, yamlScalar} from '../../utils.js'
 import {CatalogService, CATALOG_DIR, type FaceFrontmatter, type FaceDataInput} from '../../catalog.js'
 import {GroupCatalogService, GROUPS_DIR, slugifyGroupName} from '../../group-catalog.js'
 
@@ -89,14 +89,9 @@ export default class CatalogDoctor extends BaseCommand {
             const match = content.match(/^---\n([\s\S]*?)\n---/)
             if (match) {
               const fm: Partial<FaceFrontmatter> = {alias: dirent.name}
-              for (const line of match[1].split('\n')) {
-                if (line.startsWith('  ')) continue
-                const ci = line.indexOf(':')
-                if (ci < 0) continue
-                const k = line.slice(0, ci).trim()
-                const v = unquoteYaml(line.slice(ci + 1))
-                if (k === 'name') fm.name = v
-                if (k === 'description') fm.description = v
+              for (const entry of yamlEntries(match[1])) {
+                if (entry.key === 'name') fm.name = yamlScalar(entry)
+                if (entry.key === 'description') fm.description = yamlScalar(entry)
               }
               if (fm.name) localFrontmatters.set(dirent.name, fm as FaceFrontmatter)
             }
