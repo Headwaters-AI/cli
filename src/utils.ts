@@ -793,11 +793,16 @@ export const MAX_FRONTMATTER_VALUE = 64 * 1024
  * hundreds of megabytes.
  */
 export function quoteYaml(value: string): string {
-  if (/[:#[\]{}&*!|>'"%@`\n]/.test(value) || value !== value.trim() || value === '') {
-    return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  if (/[:#[\]{}&*!|>'"%@`\n\r\t]/.test(value) || value !== value.trim() || value === '') {
+    // A line break is written as `\n`, so a value always stays on its own line:
+    // written raw, its next line was read back as a key of its own.
+    return `"${value.replace(/[\\"\n\r\t]/g, (c) => QUOTE_ESCAPES[c])}"`
   }
   return value
 }
+
+const QUOTE_ESCAPES: Record<string, string> = {'\\': '\\\\', '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t'}
+const UNQUOTE_ESCAPES: Record<string, string> = {'\\': '\\', '"': '"', n: '\n', r: '\r', t: '\t', '/': '/', ' ': ' ', '0': '\0'}
 
 /**
  * Reverse {@link quoteYaml}: strip the surrounding quotes, then unescape.
@@ -808,9 +813,134 @@ export function quoteYaml(value: string): string {
  */
 export function unquoteYaml(raw: string): string {
   const trimmed = raw.trim()
-  const m = /^"([\S\s]*)"$/.exec(trimmed)
-  if (!m) return trimmed
-  return m[1].replace(/\\(["\\])/g, '$1')
+  const dq = /^"([\S\s]*)"$/.exec(trimmed)
+  if (dq) return dq[1].replace(/\\(.)/g, (m, c: string) => UNQUOTE_ESCAPES[c] ?? m)
+  const sq = /^'([\S\s]*)'$/.exec(trimmed)
+  if (sq) return sq[1].replace(/''/g, "'")
+  return trimmed
+}
+
+/** One top-level `key: value` of a frontmatter block, with every line that belongs to it. */
+export interface YamlEntry {
+  /** null for a line that is not a key: a comment, or text outside any key */
+  key: string | null
+  lines: string[]
+}
+
+/** Where a quoted scalar that starts at `text[0]` closes, or -1 while it is still open. */
+function quoteEnd(text: string): number {
+  const q = text[0]
+  for (let i = 1; i < text.length; i++) {
+    if (q === '"' && text[i] === '\\') { i++; continue }
+    if (text[i] === q) {
+      if (q === "'" && text[i + 1] === "'") { i++; continue }
+      return i
+    }
+  }
+  return -1
+}
+
+/**
+ * Split a frontmatter block into its top-level entries, as a YAML reader does: a key
+ * line owns the indented lines under it, and a quoted value that is not closed on its
+ * line owns the lines up to its closing quote, indented or not. Read one line at a
+ * time, `description: "a\n2026-11-28: b"` made `2026-11-28` a key of its own.
+ */
+export function yamlEntries(block: string): YamlEntry[] {
+  const out: YamlEntry[] = []
+  const lines = block.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, '')
+    if (/^\s/.test(line) || !line.trim()) {
+      // under the previous key (a nested map, a list, a block or plain scalar)
+      if (out.length > 0) out.at(-1)!.lines.push(line)
+      else if (line.trim()) out.push({key: null, lines: [line]})
+      continue
+    }
+
+    const colon = line.indexOf(':')
+    if (colon < 0 || line.startsWith('#')) {
+      out.push({key: null, lines: [line]})
+      continue
+    }
+
+    const entry: YamlEntry = {key: line.slice(0, colon).trim(), lines: [line]}
+    const value = line.slice(colon + 1).trim()
+    if (value.startsWith('"') || value.startsWith("'")) {
+      let text = value
+      while (quoteEnd(text) < 0 && i + 1 < lines.length) {
+        i++
+        entry.lines.push(lines[i].replace(/\r$/, ''))
+        text += '\n' + lines[i].replace(/\r$/, '')
+      }
+    }
+
+    out.push(entry)
+  }
+
+  // trailing blank lines belong to no one
+  for (const e of out) while (e.lines.length > 1 && !e.lines.at(-1)!.trim()) e.lines.pop()
+  return out
+}
+
+/** Fold the line breaks inside a flow scalar: one break is a space, each blank line a `\n`. */
+function foldLines(text: string): string {
+  const parts = text.split('\n')
+  let out = parts[0].replace(/[ \t]+$/, '')
+  let blank = 0
+  for (let i = 1; i < parts.length; i++) {
+    const t = parts[i].trim()
+    if (!t && i < parts.length - 1) { blank++; continue }
+    if (out.endsWith('\\') && !out.endsWith('\\\\') && blank === 0) out = out.slice(0, -1) + t
+    else out += (blank > 0 ? '\n'.repeat(blank) : ' ') + t
+    blank = 0
+  }
+
+  return out
+}
+
+/** A block scalar (`|` or `>`), from the lines under its key. */
+function blockScalar(header: string, body: string[]): string {
+  const nonEmpty = body.filter((l) => l.trim())
+  const indent = nonEmpty.length > 0 ? Math.min(...nonEmpty.map((l) => l.length - l.trimStart().length)) : 0
+  const rows = body.map((l) => l.slice(indent).replace(/\s+$/, (m) => (l.trim() ? m : '')))
+  let text: string
+  if (header.startsWith('|')) text = rows.join('\n')
+  else {
+    text = ''
+    for (const r of rows) {
+      if (!r) text += '\n'
+      else text += text && !text.endsWith('\n') ? ' ' + r : r
+    }
+  }
+
+  text = text.replace(/\n+$/, '')
+  if (header.includes('+')) return text + '\n'.repeat(Math.max(1, body.length - nonEmpty.length))
+  return header.includes('-') ? text : text + '\n'
+}
+
+/** The entries nested under a key (a map such as `attributes:`), read the same way. */
+export function yamlChildren(entry: YamlEntry): YamlEntry[] {
+  const body = entry.lines.slice(1)
+  const nonEmpty = body.filter((l) => l.trim())
+  const indent = nonEmpty.length > 0 ? Math.min(...nonEmpty.map((l) => l.length - l.trimStart().length)) : 0
+  return yamlEntries(body.map((l) => l.slice(Math.min(indent, l.length - l.trimStart().length))).join('\n'))
+}
+
+/** The string value of a top-level entry: quoted (on one line or several), block, or plain. */
+export function yamlScalar(entry: YamlEntry): string {
+  const first = entry.lines[0]
+  const head = first.slice(first.indexOf(':') + 1).trim()
+  if (/^[|>][+-]?\d?\s*(#.*)?$/.test(head)) return blockScalar(head, entry.lines.slice(1))
+  const text = [head, ...entry.lines.slice(1)].join('\n').trim()
+  if (text.startsWith('"') || text.startsWith("'")) {
+    const end = quoteEnd(text)
+    const inner = text.slice(1, end < 0 ? undefined : end)
+    if (text[0] === "'") return foldLines(inner).replace(/''/g, "'")
+    return unquoteYaml('"' + foldLines(inner) + '"')
+  }
+
+  return foldLines(text)
 }
 
 /**
