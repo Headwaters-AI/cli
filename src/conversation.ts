@@ -1,8 +1,7 @@
-import {Flags} from '@oclif/core'
 import {HwAPIError} from './client.js'
 import {table} from './utils.js'
 
-/** States: the server keeps the situation your agent builds. `/v1/conversations` is the old name. */
+/** States: the server keeps the situation your agent builds, as items. */
 export const CONVERSATIONS_PATH = '/v1/states'
 
 /** The most characters a premise key has, as the API takes it. */
@@ -44,10 +43,6 @@ export const MAX_DEPENDS_ON = 200
 export interface Conversation {
   object?: string
   id?: string
-  model?: string | null
-  turns?: number
-  items?: number
-  causes_visible?: boolean
   /** Up to 128 characters; null when unset. */
   name?: string | null
   /** Up to 1024 characters; null when unset. */
@@ -102,84 +97,13 @@ export interface StatusChange {
   because?: string | null
 }
 
-export const STATE_ID_TURN_FLAG_DESCRIPTION =
-  'Add this turn to a state, by id (from hwai state:create). Send only what is new: ' +
-  'the state so far is read before it. A state opened with one face takes only that face.'
-
-export const PREMISE_FLAG_DESCRIPTION =
-  'A premise, as key=value (repeatable): a named fact the face\'s answers depend on, kept on the ' +
-  'state. The key is plain text, 1 to 120 characters, split from the value at the first =: ' +
-  '--premise \'everyone can eat=yes\'. A key that holds = goes in double quotes: --premise \'"a=b"=yes\'. ' +
-  'The value is read as JSON when it is JSON ' +
-  '(50000, true, null, ["a","b"], {"max":3}) and as text otherwise, so plan=annual is the text "annual". ' +
-  'Quote it to keep a number as text: --premise \'code="007"\'. A newer value of a key replaces it from ' +
-  'then on. A key used for the first time needs --premise-description.'
-
-export const PREMISE_DESCRIPTION_FLAG_DESCRIPTION =
-  'What a --premise means, in plain words, as key="text" (repeatable, one per key), e.g. ' +
-  '--premise-description budget_usd="the most we can spend this year". Required the first time a key is ' +
-  'used in a state, and kept after that.'
-
-export const PREMISE_STATUS_FLAG_DESCRIPTION =
-  `A --premise's status, as key=status (repeatable, one per key): ${PREMISE_STATUSES.join(', ')}. ` +
-  'Left out, a new premise is stated. An invalidated premise invalidates everything that depends on it; ' +
-  'set it to another status to restore them.'
-
-export const PREMISE_DEPENDS_ON_FLAG_DESCRIPTION =
-  'What a --premise rests on, as key=a,b (repeatable, one per key): premise keys, decision ids and option ids ' +
-  '(opt_..., or cho_... for all of a choices list, from hwai state:choices) already in ' +
-  `the state or set in the same request, at most ${MAX_DEPENDS_ON}, comma separated (a key that holds a comma ` +
-  'goes in double quotes: key=\'"x, y",b\'). key rests on each: each must hold for it to hold. Weigh an entry ' +
-  'with :and or :or, then a weight from 0 to 1, then @ and the decision that set it: ' +
-  'task=a,b:or:0.7,c:and:0.5@dec_x. An and entry is a child that must hold (its weight is importance); the or ' +
-  'entries are alternatives, one of which holds (their weights are probabilities and sum to 1). A plain entry is ' +
-  'an and with no weight. key= with nothing after it clears it; ' +
-  'left out, a newer value keeps what the key rested on before.'
-
-export const PREMISE_ROLE_FLAG_DESCRIPTION =
-  `A --premise's role, as key=role (repeatable, one per key): ${PREMISE_ROLES.join(' or ')}. wanted marks a goal, ` +
-  'the outcome the state is working toward (the work is done when every goal is achieved); test marks a check ' +
-  'that must pass. key= with nothing after it clears it; left out, a newer value keeps the role the key had.'
-
-export const PREMISE_ORIGIN_FLAG_DESCRIPTION =
-  `Who set a --premise, as key=origin (repeatable, one per key): ${PREMISE_ORIGINS.join(', ')}. key= with ` +
-  'nothing after it clears it; left out, a newer value keeps the origin the key had.'
-
-export const CAUSES_VISIBLE_TURN_FLAG_DESCRIPTION =
-  'Whether the face reads the other faces\' causes on this turn, in a conversation with several faces. ' +
-  'Leave it out to follow the state.'
-
-/**
- * --state-id, --premise, --premise-description and --causes-visible, for
- * every command that takes a turn. `suffix` is added to each description;
- * `exclusive` names flags none of them goes with.
- */
-export function conversationTurnFlags(opts: {suffix?: string; exclusive?: string[]} = {}) {
-  const d = (text: string) => (opts.suffix ? `${text} ${opts.suffix}` : text)
-  const exclusive = opts.exclusive
-  return {
-    'state-id': Flags.string({description: d(STATE_ID_TURN_FLAG_DESCRIPTION), exclusive}),
-    premise: Flags.string({description: d(`${PREMISE_FLAG_DESCRIPTION} Needs --state-id.`), multiple: true, exclusive}),
-    'premise-description': Flags.string({description: d(PREMISE_DESCRIPTION_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'premise-status': Flags.string({description: d(PREMISE_STATUS_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'premise-depends-on': Flags.string({description: d(PREMISE_DEPENDS_ON_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'premise-role': Flags.string({description: d(PREMISE_ROLE_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'premise-origin': Flags.string({description: d(PREMISE_ORIGIN_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'causes-visible': Flags.boolean({description: d(`${CAUSES_VISIBLE_TURN_FLAG_DESCRIPTION} Needs --state-id.`), allowNo: true, exclusive}),
-  }
-}
-
 /** The lines a conversation prints as. */
 export function conversationLines(c: Conversation): string[] {
   const pairs: Array<[string, unknown]> = [
     ['state', c.id],
     ['name', c.name],
     ['description', c.description],
-    ['face', c.model ?? (c.object === 'conversation' || c.object === 'state' ? 'any of your faces' : undefined)],
     ['status', c.status],
-    ['turns', c.turns],
-    ['items', c.items],
-    ['causes', c.causes_visible === undefined ? undefined : c.causes_visible ? 'each face reads the other faces\' causes' : 'each face reads its own only'],
     ['created', c.created_at],
     ['last used', c.last_used_at],
     ['expires', c.expires_at],
@@ -251,15 +175,6 @@ export function conversationHint(err: HwAPIError): string | undefined {
   if (err.statusCode === 404) {
     return 'A state expires 30 days after it was last used, and a closed one cannot be used. ' +
       'Start another with: hwai state:create'
-  }
-  const fresh = err.statusCode === 422 ? /premise ('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*") is new/.exec(err.message) : null
-  if (fresh) {
-    const key = unrepr(fresh[1])
-    if (/^[A-Za-z0-9_-]+$/.test(key)) return `Say what it means: --premise-description ${key}="what it means, in plain words"`
-    return `Say what it means: --premise-description ${shellWord(`${keyArg(key)}=what it means, in plain words`)}`
-  }
-  if (err.statusCode === 422 && /depends_on` names no premise or decision/.test(err.message)) {
-    return 'Name premise keys, decision ids and option ids already in the state (hwai state:items), or premises set in the same request.'
   }
   return undefined
 }
@@ -537,32 +452,6 @@ export function parseWeightedDependsOn(raw: string, flag = '--premise-depends-on
   return out
 }
 
-/**
- * The state fields of a turn (chat, decide): `state_id`, `premises` and
- * `causes_visible`, when given. Throws with the sentence to show.
- */
-export function conversationFields(flags: {
-  'state-id'?: string
-  premise?: string[]
-  'premise-description'?: string[]
-  'premise-status'?: string[]
-  'premise-depends-on'?: string[]
-  'premise-role'?: string[]
-  'premise-origin'?: string[]
-  'causes-visible'?: boolean
-}): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  const premises = parsePremises(flags.premise, flags['premise-description'], flags['premise-status'], flags['premise-depends-on'],
-    flags['premise-role'], flags['premise-origin'])
-  if (!flags['state-id'] && (premises.length > 0 || flags['causes-visible'] !== undefined)) {
-    throw new Error('Premises and --causes-visible belong to a state: add --state-id <id> (from hwai state:create).')
-  }
-  if (flags['state-id']) out.state_id = flags['state-id']
-  if (premises.length > 0) out.premises = premises
-  if (flags['causes-visible'] !== undefined) out.causes_visible = flags['causes-visible']
-  return out
-}
-
 /** A value as it prints: JSON, so the text "50000" and the number 50000 read differently. */
 export function shownValue(v: unknown): string {
   return v === undefined ? '-' : JSON.stringify(v)
@@ -662,7 +551,9 @@ export function itemLines(items: Array<Record<string, unknown>>): string[] {
       const question = (it.question && typeof it.question === 'object' ? it.question : {}) as Record<string, unknown>
       const result = answer.result === undefined || answer.result === null ? '-' : String(answer.result)
       const status = it.status === 'invalidated' ? `   [invalidated${it.because ? `, because ${String(it.because)}` : ''}]` : ''
-      lines.push(`${head}${String(it.face ?? 'face')}${it.model ? ` (${it.model})` : ''} decided: ${questionText(question)} -> ${result}${status}`)
+      // a decision a client wrote back names no face, only its model
+      const who = it.face ? String(it.face) : 'decision'
+      lines.push(`${head}${who}${it.model ? ` (${it.model})` : ''}${it.face ? ' decided' : ''}: ${questionText(question)} -> ${result}${status}`)
       if (typeof it.cause === 'string' && it.cause) lines.push(`${pad}cause: ${it.cause}`)
       continue
     }
@@ -678,13 +569,22 @@ export function itemLines(items: Array<Record<string, unknown>>): string[] {
         const model = it.model ?? call.model
         lines.push(`${head}${who}${model ? ` (${model})` : ''} decided: ${questionText(parsed(call.arguments))} -> ${choiceOf(out)}`)
         if (typeof out.cause === 'string' && out.cause) lines.push(`${pad}cause: ${out.cause}`)
+      } else if (call?.name === 'choices' && Array.isArray(out.options)) {
+        const about = Array.isArray(call.about) && call.about.length ? ` for ${(call.about as string[]).map((k) => keyArg(k)).join(', ')}` : ''
+        const q = questionText(parsed(call.arguments))
+        const names = (out.options as Array<{name?: string}>).map((o) => String(o.name ?? '?')).join('; ')
+        const short = q.length > 80 ? `${q.slice(0, 77).trimEnd()}...` : q
+        lines.push(`${head}options${about}${q && q !== '?' ? ` (${short})` : ''}: ${names}`)
       } else {
         lines.push(`${head}${String(call?.name ?? 'output')}: ${typeof it.output === 'string' ? it.output : JSON.stringify(it.output)}`)
       }
       continue
     }
     if (it.type === 'message' || it.role !== undefined) {
-      const who = it.role === 'user' ? 'you' : `${String(it.name ?? it.role ?? '?')}${it.model ? ` (${it.model})` : ''}`
+      // an agent's note is stored with the user role; its author says whose it is
+      const about = Array.isArray(it.about) && it.about.length ? ` on ${(it.about as string[]).map((k) => keyArg(k)).join(', ')}` : ''
+      const who = it.author === 'agent' ? `note${about}`
+        : it.role === 'user' ? 'you' : `${String(it.name ?? it.role ?? '?')}${it.model ? ` (${it.model})` : ''}`
       const text = textOf(it.content)
       const cause = typeof it.cause === 'string' && it.cause ? it.cause : ''
       // A turn that asked for the cause alone has no reply, only the cause.

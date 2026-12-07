@@ -22,10 +22,8 @@ export default class PremiseClaim extends ReplyCommand {
     release: Flags.boolean({description: 'Release the claims on it (only <who>\'s, when given).', default: false}),
     agent: Flags.string({
       description: 'With --release and no key: release every claim this agent holds, taken under its name or sent ' +
-        'with it as the writer (what the session-end hook runs). --session is its old name.',
+        'with it as the writer (what the session-end hook runs).',
       dependsOn: ['release'],
-      aliases: ['session'],
-      deprecateAliases: true,
     }),
     ttl: Flags.integer({description: 'How long it holds, in seconds (default 1800, at most 86400).', min: 1, max: 86400}),
   }

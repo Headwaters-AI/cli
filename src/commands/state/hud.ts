@@ -5,7 +5,7 @@ import {BaseCommand} from '../../base.js'
 import {HwClient, agentFromEnv} from '../../client.js'
 import {ReplyCommand, STATE_DIR, findStateFile, stateIdFlag} from '../../foreman.js'
 import {
-  HUD_COUNT_FILE, HUD_FILE, HUD_MODES, HudMode, Proof, contextOutput, formatHud, hudLines, hudShows, hudStatusLine,
+  HUD_COUNT_FILE, HUD_FILE, HUD_MODES, HudMode, Proof, contextOutput, proofOf, formatHud, hudLines, hudShows, hudStatusLine,
   isStateWrite, readHud, shortId, throttleKey, throttleStep,
 } from '../../hud.js'
 
@@ -134,9 +134,9 @@ export default class StateHud extends ReplyCommand {
   }
 
   private async proof(client: HwClient, id: string): Promise<Proof> {
-    const got = await client.stateReply('GET', this.statePath(id, '/proof'), {params: {format: 'json'}})
+    const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {format: 'json'}})
     if (!got.ok) throw new Error(typeof got.data.text === 'string' ? got.data.text : `HTTP ${got.status}`)
-    return got.data as Proof
+    return proofOf(got.data)
   }
 
   private async hook(hook: Hook, flags: {'state-id'?: string; as?: string; harness: string; 'base-url'?: string; token?: string; 'api-key'?: string}): Promise<void> {
@@ -156,7 +156,7 @@ export default class StateHud extends ReplyCommand {
         out(contextOutput('SessionStart', 'No state in this directory (no .headwaters/state). hwai state:create --use creates one; hwai state:use <id> uses one of yours.'))
         return
       }
-      const got = await within(this.makeClient(flags).stateReply('GET', this.statePath(id, '/proof')), NETWORK_MS)
+      const got = await within(this.makeClient(flags).stateReply('GET', this.statePath(id, '/items')), NETWORK_MS)
       const text = typeof got.data.text === 'string' ? got.data.text : ''
       out(contextOutput('SessionStart', got.ok && text ? `State ${id} (${found?.file ?? 'HEADWATERS_STATE_ID'}):\n${text}` : `State ${id} could not be read: ${text.slice(0, 300) || `HTTP ${got.status}`}`))
       return

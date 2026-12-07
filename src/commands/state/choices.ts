@@ -6,9 +6,11 @@ import {Loop, named, rank, stripOptions} from '../../refine.js'
 
 export default class PremiseChoices extends ReplyCommand {
   static description =
-    'Propose candidates (OR children) for a premise: the face is shown the premise and its inputs, not what ' +
-    'already refines it. With no --question the face asks its own first. Each candidate goes through the ' +
-    'duplicate check. A test or the human\'s fact has no candidates. Billed per call.'
+    'Propose candidates (OR children) for a premise: the face is shown the state\'s path down to the premise, ' +
+    'not what already refines it. With no --question the face asks its own first. What it proposes is recorded ' +
+    'as a choices item; a candidate that says what one already there says is matched, not written twice, and one ' +
+    'that is a premise elsewhere is not written (a premise has one parent). A test or the human\'s fact has no ' +
+    'candidates. Billed per call.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook',
@@ -61,7 +63,7 @@ export default class PremiseChoices extends ReplyCommand {
       }
       throw err
     }
-    const got = await client.stateReply('GET', this.statePath(id, '/premises'), {params: {key: args.key}})
+    const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {key: args.key}})
     const text = [...out, `${L.calls} billed call(s).`, '', String(got.data.text ?? '')].join('\n')
     if (!this.jsonEnabled()) this.log(text)
     return {result: out, calls: L.calls, usage: L.usage, text}

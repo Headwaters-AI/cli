@@ -61,7 +61,7 @@ export default class StateCreate extends BaseCommand {
     if (this.jsonEnabled()) return {...data, state_file: file}
     this.log(`Created an empty state, ${data.id}. Every hwai call in this directory now uses it (${file}).`)
     try {
-      const got = await client.stateReply('GET', `${CONVERSATIONS_PATH}/${seg(data.id)}/proof`)
+      const got = await client.stateReply('GET', `${CONVERSATIONS_PATH}/${seg(data.id)}/items`)
       if (typeof got.data.text === 'string') this.log('\n' + got.data.text)
     } catch {
       // the state is created and used; its proof is one hwai state:get away

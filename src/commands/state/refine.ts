@@ -9,8 +9,9 @@ export default class PremiseRefine extends ReplyCommand {
     'Break a goal into sub-goals: a fixed loop of billed /v1/choices and /v1/decisions calls. A decision judges ' +
     'what it needs (conditions that must all hold, meanings to pick from, one test, or the human); the face ' +
     'proposes; each condition must pass two judges; a gap check adds what they leave out. A goal rewritten since ' +
-    'is checked again against its new value. -r refines what it refines into too, breadth first. Billed per ' +
-    'model call; prints how many it made.'
+    'is checked again against its new value. -r refines what it refines into too, breadth first. Each call is ' +
+    'sent the state\'s text, and what comes back is written into the state: the new premises, what the face ' +
+    'proposed (choices items) and what was decided (decision items). Billed per model call; prints how many it made.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @you~home-cook',
@@ -65,7 +66,7 @@ export default class PremiseRefine extends ReplyCommand {
       }
       throw err
     }
-    const got = await client.stateReply('GET', this.statePath(id, '/premises'), {params: {key: args.key}})
+    const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {key: args.key}})
     const view = typeof got.data.text === 'string' ? got.data.text : ''
     const spent = flags.recursive ? undefined : spentText(before, await balance(client), usedBefore, await allowanceUsed(client))
     const text = flags.recursive

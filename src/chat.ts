@@ -8,7 +8,6 @@
  */
 import {Flags} from '@oclif/core'
 import {HwAPIError, HwClient, type ResponseWithHeaders} from './client.js'
-import {conversationTurnFlags} from './conversation.js'
 import {modelProblem, parseModel} from './model.js'
 import {CHAT_COMPLETIONS_ENDPOINT, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT} from './routing.js'
 import {
@@ -37,8 +36,6 @@ export interface ChatOptions {
   temperature?: number
   stream: boolean
   oauthOnly?: boolean
-  /** --state-id, --premise and --causes-visible, as request fields. */
-  turn?: Record<string, unknown>
 }
 
 export const MODEL_ARG_DESCRIPTION =
@@ -56,7 +53,6 @@ export function chatFlags() {
     stream: Flags.boolean({description: STREAM_FLAG_DESCRIPTION, default: true, allowNo: true}),
     'max-tokens': Flags.integer({description: 'The most tokens the reply may take (at least 1; 16 on /v1/responses).', min: 1}),
     temperature: Flags.string({description: 'Temperature (0.0-2.0).'}),
-    ...conversationTurnFlags(),
     'oauth-only': Flags.boolean({description: 'On a linked ChatGPT plan, run there or fail: never fall back to credits.', default: false}),
   }
 }
@@ -91,7 +87,6 @@ export function chatPayload(endpoint: string, model: string, turns: Turn[], o: C
     if (o.maxTokens !== undefined) payload.max_tokens = o.maxTokens
   }
   if (o.temperature !== undefined) payload.temperature = o.temperature
-  if (o.turn) Object.assign(payload, o.turn)
   if (o.oauthOnly) payload.oauth_only = true
   return payload
 }

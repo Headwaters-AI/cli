@@ -29,6 +29,16 @@ export interface Proof {
   summary?: string[]
 }
 
+/** The proof from the state's items as JSON (GET /v1/states/{id}/items?format=json): its premises, in
+ * outline order, and its last line. Messages, decisions and choices are not part of it. */
+export function proofOf(data: Record<string, unknown>): Proof {
+  const items = Array.isArray(data.data) ? (data.data as Array<Record<string, unknown>>) : []
+  return {
+    premises: items.filter((i) => i.type === 'premise') as unknown as ProofPremise[],
+    summary: Array.isArray(data.summary) ? (data.summary as string[]) : undefined,
+  }
+}
+
 export type HudMode = 'on' | 'off' | 'auto'
 export const HUD_MODES: HudMode[] = ['on', 'off', 'auto']
 export const HUD_FILE = 'hud'
@@ -49,7 +59,7 @@ export function shortId(id: string): string {
 }
 
 function isRoot(p: ProofPremise): boolean {
-  return !p.number.includes('.')
+  return typeof p.number === 'string' && !p.number.includes('.')
 }
 
 /**

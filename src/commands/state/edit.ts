@@ -30,7 +30,7 @@ export default class PremiseEdit extends ReplyCommand {
     await: Flags.string({description: 'What it waits on: human, environment, a test\'s key, or none.'}),
     tested: Flags.string({description: 'With --status on a test: the candidate the run was on.'}),
     evidence: Flags.string({description: 'What a test run showed (stored as a message).'}),
-    note: Flags.string({description: 'A note linked to the premise.'}),
+    note: Flags.string({description: 'A note about the premise: written as a message item linked to it.'}),
     on: Flags.string({description: 'Replace the inputs it reads: premise keys, comma separated (repeatable).', multiple: true}),
     refinement: Flags.string({description: 'complete or incomplete: whether its refinement is sufficient (what state:refine records).', options: ['complete', 'incomplete']}),
     said: Flags.string({description: 'The human\'s words behind this change.'}),
@@ -44,8 +44,8 @@ export default class PremiseEdit extends ReplyCommand {
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(PremiseEdit)
     const client = this.makeClient(flags)
+    const id = this.stateId(flags)
     const body = compact({
-      key: args.key,
       value: flags.value === undefined ? undefined : premiseValue(flags.value),
       to: flags.key,
       status: flags.status,
@@ -53,7 +53,6 @@ export default class PremiseEdit extends ReplyCommand {
       await: flags.await,
       tested: flags.tested,
       evidence: flags.evidence,
-      note: flags.note,
       on: flags.on === undefined ? undefined : (keyList(flags.on, '--on') ?? []),
       refinement: flags.refinement,
       said: flags.said,
@@ -62,6 +61,21 @@ export default class PremiseEdit extends ReplyCommand {
       or: flags.or,
       as: flags.as,
     })
-    return this.reply(client, 'PATCH', this.statePath(this.stateId(flags), '/premises'), {body})
+    const note = flags.note === undefined ? undefined
+      // a note is a message item about the premise, under its new key when it is renamed
+      : compact({type: 'message', role: 'assistant', content: flags.note, about: [flags.key ?? args.key], as: flags.as})
+    const changes = Object.keys(body).some((k) => k !== 'as')
+    if (!changes && !note) this.error('Nothing to change: give a field to change, or --note.')
+    let out: Record<string, unknown> = {}
+    if (changes) {
+      out = await this.reply(client, 'PATCH', this.itemPath(id, args.key), {body})
+      if (process.exitCode) return out
+    }
+    if (note) {
+      if (changes && !this.jsonEnabled()) this.log('')
+      const got = await this.reply(client, 'POST', this.statePath(id, '/items'), {body: note})
+      out = changes ? {...out, note: (got.items as unknown[] | undefined)?.[0] ?? got} : got
+    }
+    return out
   }
 }
