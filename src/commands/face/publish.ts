@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {seg} from '../../utils.js'
+import {seg, shownFace} from '../../utils.js'
 
 export default class FacePublish extends BaseCommand {
   static description =
@@ -26,7 +26,7 @@ export default class FacePublish extends BaseCommand {
 
     if (!flags.yes) {
       this.error(
-        `This makes '${args.alias}' chattable by every account on the platform. Re-run with --yes to confirm.`,
+        `This makes ${shownFace(args.alias)} chattable by every account on the platform. Re-run with --yes to confirm.`,
       )
     }
 
@@ -42,9 +42,9 @@ export default class FacePublish extends BaseCommand {
     }
 
     if (this.jsonEnabled()) return data
-    this.log(`'${args.alias}' is published.`)
-    if (data.handle) this.log(`Anyone can chat it as: ${data.handle}@<model>`)
-    this.log(`Unpublish with: hwai face:unpublish ${args.alias}`)
+    this.log(`${shownFace(args.alias)} is published.`)
+    if (data.handle) this.log(`Anyone can chat it as: ${shownFace(String(data.handle))}:maestro-1/<model>`)
+    this.log(`Unpublish with: hwai face:unpublish ${shownFace(args.alias)}`)
     return data
   }
 }

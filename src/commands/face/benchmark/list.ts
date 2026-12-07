@@ -2,7 +2,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {BENCHMARK_RUNS, BenchmarkRun, benchmarkError} from '../../../benchmark.js'
-import {table} from '../../../utils.js'
+import {shownFace, table} from '../../../utils.js'
 
 export default class BenchmarkList extends BaseCommand {
   static description = 'List your benchmark runs, newest first.'
@@ -30,7 +30,7 @@ export default class BenchmarkList extends BaseCommand {
     if (this.jsonEnabled()) return data
     const runs = data.runs ?? []
     if (runs.length === 0) {
-      this.log(`No benchmark runs${flags.face ? ` on '${flags.face}'` : ''}. Price one with: hwai face:benchmark:start <alias> --dry-run`)
+      this.log(`No benchmark runs${flags.face ? ` on ${shownFace(flags.face)}` : ''}. Price one with: hwai face:benchmark:start <alias> --dry-run`)
       return data
     }
     const rows = runs.map((r) => [

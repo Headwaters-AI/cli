@@ -24,7 +24,7 @@ hwai account:login you            # or your email
 hwai account:login --device       # subscribers: approve a code on the website instead
 
 # Create a face
-hwai face:create --name "Alice" --alias alice --default-model gpt-5.4-mini \
+hwai face:create --name "Alice" --alias alice \
   --attr gender=woman --attr age=29 --attr occupation="Works as a product designer."
 
 # Compile source texts: her own writing as a document, an interview as a thread
@@ -63,7 +63,6 @@ hwai face:create / list / get / edit / delete / stats / attributes / sources
 hwai face:diff / neighbors / lock / unlock / publish / unpublish / share / unshare / groups
 hwai face:compile                   # compile a document or a thread into a face, and wait for it
 hwai face:compile:all / status / stats
-hwai face:import                    # a video, downloaded and transcribed on the server
 hwai face:doc:create / list / get / edit / make / pause / reset / delete
 hwai face:thread:create / list / get / edit / message / replace / make / pause / reset / delete
 hwai face:style:upload / make / status / versions / revert / delete
@@ -104,15 +103,15 @@ Run `hwai <command> --help` for details on any command. Every command takes `--j
 
 A **document** is the face's own writing: an essay, a letter, a paper, a book, a poem. Every word
 in it is read as the face's. Writing about the face by someone else can also be a document, with
-`--perspective third-person`. Text files, PDF and Word `.docx` are read; audio and video are
-transcribed first.
+`--perspective third-person`. Text files, PDF and Word `.docx` are read. A face takes text only:
+for a recording, compile its transcript.
 
 An interview, transcript, dialogue or any other exchange between speakers is a **thread**. Compile
 it with `--kind thread` and `--face-speaker` naming the face, so only the face's turns are used:
 
 ```bash
 hwai face:compile alice --file interview.txt --kind thread --face-speaker Alice
-hwai face:compile alice --file podcast.mp3 --kind thread --face-speaker A --rush
+hwai face:compile @you~alice --file podcast-transcript.txt --kind thread --face-speaker Alice --rush
 ```
 
 `face:compile` waits for the compile to finish. A compile may have a scheduled start: it says

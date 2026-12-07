@@ -68,7 +68,7 @@ import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
 import {spentText} from '../dist/refine.js'
-import {compileHint, hintFace} from '../dist/utils.js'
+import {compileHint, hintFace, serverFaceArg, shownFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
 import {parseModel, modelProblem, asFace, maestroModel} from '../dist/model.js'
 import {withOwner} from '../dist/me.js'
@@ -601,7 +601,7 @@ async function warmUp() {
 await warmUp()
 
 eq('409 hint: recompile', /hwai face:sources alice/.test(faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@alice:maestro-1/gpt-5.4')), true)
-eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@seed~editor:maestro-1/x'), 'seed:editor needs recompiling by its owner before it can answer.')
+eq('409 hint: someone else\'s face', faceRefusalHint(new HwAPIError(409, 'this face was compiled before the current version'), '@seed~editor:maestro-1/x'), '@seed~editor needs recompiling by its owner before it can answer.')
 eq('faceStyles reads styles', faceStyles({styles: ['email', 'essay']}), ['email', 'essay'])
 eq('faceStyles: none', [faceStyles({styles: []}), faceStyles({}), faceStyles({styles: null})], [[], [], []])
 eq('503 hint: try again', faceRefusalHint(new HwAPIError(503, 'm'), '@alice:maestro-1/x'), 'Try again.')
@@ -1278,6 +1278,88 @@ async function groupNames() {
 }
 await groupNames()
 
+// --- a face is written @owner~alias, your own too; the routes after the API's cleanup ---------
+eq('face arg: your own, with your username, goes bare', serverFaceArg('@you~alice', 'you'), 'alice')
+eq('face arg: your own as owner:alias goes bare', serverFaceArg('You:alice', 'you'), 'alice')
+eq('face arg: @me~ is your own', serverFaceArg('@me~alice', undefined), 'alice')
+eq('face arg: another account\'s goes as owner:alias', serverFaceArg('@seed~editor', 'you'), 'seed:editor')
+eq('face arg: a bare alias, with or without @', [serverFaceArg('alice', 'you'), serverFaceArg('@alice', 'you')], ['alice', 'alice'])
+eq('shown face: never owner:alias', [shownFace('seed:editor', 'you'), shownFace('alice', 'you'), shownFace('@seed~editor', undefined)],
+  ['@seed~editor', '@you~alice', '@seed~editor'])
+async function launchCleanup() {
+  const hits = []
+  const GID = '11111111-2222-3333-4444-555555555555'
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => {
+      hits.push(`${req.method} ${req.url}${body ? ' ' + body : ''}`)
+      const send = (status, data) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(data)) }
+      if (req.url === '/auth/me') return send(200, {username: 'you'})
+      if (req.url.endsWith('/tags')) return send(200, {tags: ['x']})
+      if (req.url.startsWith('/v1/faces/alice')) return send(200, {alias: 'alice', uid: 'u-alice', name: 'Alice', owned_by: 'you', object: 'face'})
+      if (req.url.startsWith('/v1/faces/nobody')) return send(404, {detail: 'not found'})
+      if (req.url.startsWith('/v1/faces?')) return send(200, {data: [], has_more: false})
+      if (req.url === '/v1/billing/llm-costs') return send(200, [{llm_model: 'm1', lab: 'openai', input_cost_per_million: 1, output_cost_per_million: 2, markup_rate: 0.05, prices_include_markup: false}])
+      if (req.url.startsWith('/v1/billing/usage')) return send(200, {rows: [{group_key: 'u-alice', group_label: 'alice', request_count: 1, input_tokens: 2, output_tokens: 3, total_cost_usd: 0.01}]})
+      if (req.url.startsWith('/v1/models')) return send(200, {data: []})
+      send(200, {ok: true, data: []})
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
+  const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err?.code ?? 0, out: stdout + stderr})))
+  const sent = () => hits.filter((h) => !h.startsWith('GET /auth/me'))
+  try {
+    let r = await run(['face:tag:list', '@you~alice'])
+    eq('face:tag:list @you~alice: the face\'s tags route, bare alias', [r.code, sent().at(-1)], [0, 'GET /v1/faces/alice/tags'])
+    r = await run(['face:tag:add', '@me~alice', '--tag', 'x'])
+    eq('face:tag:add @me~alice', sent().at(-1), 'POST /v1/faces/alice/tags {"tags":["x"]}')
+    r = await run(['face:get', '@you~alice'])
+    eq('face:get @you~alice: your own face', [r.code, /alias:\s+alice/.test(r.out)], [0, true])
+    r = await run(['face:edit', '@you~alice', '--description', 'x'])
+    eq('face:edit @you~alice: edits your own face', [r.code, hits.some((h) => h === 'PATCH /v1/faces/alice {"description":"x"}')], [0, true])
+    r = await run(['face:get', '@other~bob'])
+    eq('face:get @other~bob not found: the message says @other~bob, never other:bob', [r.code !== 0, /@other~bob/.test(r.out), /other:bob/.test(r.out)], [true, true, false])
+    r = await run(['face:get', 'nobody'])
+    eq('face:get: a missing face says to write it @owner~alias', [r.code !== 0, /@owner~alias/.test(r.out), /owner:alias/.test(r.out)], [true, true, false])
+    hits.length = 0
+    r = await run(['group:add', GID, '--face', '@you~alice', '--face', '@seed~editor'])
+    eq('group:add: face_ids, your own resolved, another\'s as owner:alias', hits.find((h) => h.startsWith('POST /v1/groups/')),
+      `POST /v1/groups/${GID}/members {"face_ids":["u-alice","seed:editor"]}`)
+    r = await run(['face:diff', '--face', '@you~alice', '--face', '@me~bob'])
+    eq('face:diff --face @you~alice --face @me~bob: bare aliases', hits.some((h) => h === 'GET /v1/faces/diff?faces=alice%2Cbob'), true)
+    r = await run(['group:remove', GID, '@you~alice'])
+    eq('group:remove @you~alice', sent().at(-1), `DELETE /v1/groups/${GID}/members/u-alice`)
+    for (const args of [['face:create', '--name', 'A', '--alias', 'a', '--default-model', 'm'], ['face:edit', 'alice', '--default-model', 'm']]) {
+      hits.length = 0
+      r = await run(args)
+      eq(`${args[0]} --default-model is gone, nothing sent`, [r.code !== 0, /--default-model/.test(r.out), sent().length], [true, true, 0])
+    }
+    hits.length = 0
+    r = await run(['account:preferences', 'default_model', 'm'])
+    eq('account:preferences default_model is refused before sending', [r.code !== 0, /Unknown preference/.test(r.out), sent().length], [true, true, 0])
+    r = await run(['face:import', 'alice', '--url', 'https://example.com/v'])
+    eq('face:import is gone', [r.code !== 0, /not found/i.test(r.out)], [true, true])
+    const mp3 = path.join(home, 'talk.mp3')
+    fs.writeFileSync(mp3, 'ID3')
+    hits.length = 0
+    r = await run(['face:compile', '@you~alice', '--file', mp3, '--medium', 'speech'])
+    eq('face:compile: audio is refused before sending, naming what to do', [r.code !== 0, /audio or video/.test(r.out), /transcript/.test(r.out), sent().length], [true, true, true, 0])
+    r = await run(['account:llm-costs'])
+    eq('account:llm-costs: prices as charged, no markup', [r.code, /nothing is added/.test(r.out), /markup/i.test(r.out)], [0, true, false])
+    r = await run(['account:usage'])
+    eq('account:usage: grouped by face by default', [r.code, /^FACE\s/m.test(r.out)], [0, true])
+    r = await run(['account:usage', '--group-by', 'face'])
+    eq('account:usage --group-by face', hits.at(-1), 'GET /v1/billing/usage?group_by=face')
+  } finally {
+    srv.close()
+    fs.rmSync(home, {recursive: true, force: true})
+  }
+}
+await launchCleanup()
+
 // --- a backup written before the rename restores its groups -------------------
 {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
@@ -1304,15 +1386,17 @@ await groupNames()
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const file = path.join(home, 'tools.json')
   fs.writeFileSync(file, JSON.stringify({version: 2, faces: [{alias: 'ada', name: 'Ada', basic_facts: null, default_model: null,
-    default_tools: ['web_search'], formula: null, documents: [], threads: []}]}))
+    default_tools: ['web_search'], formula: null, documents: [], threads: []},
+    {alias: 'bea', name: 'Bea', basic_facts: null, default_model: 'gpt-x', formula: null, documents: [], threads: []}]}))
   const out = await new Promise((done) => {
     const child = execFile(process.execPath, ['bin/run.js', 'catalog:restore', file],
       {env: {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'x'}},
       (err, stdout, stderr) => done(stdout + stderr))
     child.stdin.end()
   })
-  eq('restore: tools in a backup are left out, with one note', [posted.length, posted.map((f) => 'default_tools' in f),
-    (out.match(/Faces no longer take tools/g) ?? []).length], [1, [false], 1])
+  eq('restore: tools and a default model in a backup are left out, with one note each', [posted.length,
+    posted.map((f) => 'default_tools' in f || 'default_model' in f),
+    (out.match(/Faces no longer take tools/g) ?? []).length, (out.match(/no longer take one/g) ?? []).length], [2, [false, false], 1, 1])
   srv.close()
   fs.rmSync(home, {recursive: true, force: true})
 }
@@ -1791,7 +1875,7 @@ eq('choices hint: an empty intersection says it holds nothing in common',
 eq('choices hint: a formula never mixes : and ~', /@seed:/.test(choicesHint(409, 'x has nothing compiled in common', '(@seed~a & @seed~b):maestro-1') ?? ''), false)
 eq('choices hint: a union says each face needs a source', choicesHint(409, 'x has nothing compiled', '(@a | @b):maestro-1'),
   'Every face in (@a | @b) needs something compiled: hwai face:compile <alias> --file <file> for each.')
-eq('hint face: every ~ of one face becomes :', hintFace('@dana~alice'), 'dana:alice')
+eq('hint face: another account\'s face as @owner~alias', hintFace('@dana~alice'), '@dana~alice')
 eq('hint face: a formula is as written', hintFace('(@a~x & @b~y)'), '(@a~x & @b~y)')
 eq('decide 409 on an intersection', faceRefusalHint(new HwAPIError(409, 'nothing compiled in common'), '(@a & @b):maestro-1/x'),
   compileHint('(@a & @b)', false))
@@ -2132,7 +2216,7 @@ async function conversationsOverHttp() {
     r = await run(['maestro:choices', '--face', 'alice', '--state', 'x', '--model', 'maestro-1-fast'])
     eq('maestro:choices: --model is gone', [r.code !== 0, seen.length], [true, 0])
     r = await run(['maestro:choices', '--face', '@bare', '--state', 'x', '-q', 'y'])
-    eq('maestro:choices: 409 names the upload', /HTTP 409[\s\S]*hwai face:compile bare --file/.test(r.out), true)
+    eq('maestro:choices: 409 names the upload', /HTTP 409[\s\S]*hwai face:compile (@you~)?bare --file/.test(r.out), true)
 
     r = await run(['maestro:decide', '--face', 'alice', '--state', 'Lease.', '--question', 'Move?'])
     eq('maestro:decide: the decoder defaults to jev-latest', last('/v1/systemone').model, '@alice:maestro-1/jev-latest')

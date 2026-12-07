@@ -57,8 +57,8 @@ export default class GroupEdit extends BaseCommand {
       let members: string[] = []
       try {
         const membersResp = await client.get(`/v1/groups/${seg(args.group_id)}/members`) as {data?: Array<Record<string, unknown>>}
-        // The aliases, which is what /facechat reads; the iam_id only when none.
-        members = (membersResp.data ?? []).map(m => (m.alias ?? m.iam_id) as string)
+        // The aliases, which is what /facechat reads; the face id only when none.
+        members = (membersResp.data ?? []).map(m => (m.alias ?? m.face_id ?? m.iam_id) as string)
       } catch { /* proceed without members */ }
 
       // Fetch tags

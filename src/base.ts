@@ -1,9 +1,10 @@
 import {createInterface} from 'node:readline'
-import {Command, Flags, ux} from '@oclif/core'
+import {Command, Flags, Interfaces, ux} from '@oclif/core'
 import {encode as encodeToon} from '@toon-format/toon'
 import {HwAPIError, HwClient} from './client.js'
 import {resolveBaseUrl, resolveCredentials} from './config.js'
-import {compileFieldLine} from './utils.js'
+import {myUsername} from './me.js'
+import {compileFieldLine, faceArgOwner, serverFaceArg} from './utils.js'
 
 export abstract class BaseCommand extends Command {
   static enableJsonFlag = true
@@ -60,6 +61,45 @@ export abstract class BaseCommand extends Command {
       return
     }
     super.logJson(json)
+  }
+
+  /**
+   * Parse, then write a face (the `face_id` or `alias` argument and the --face flag on face:*, and
+   * group:remove's argument) the way the face routes take it: `@you~alice` and `you:alice` become
+   * `alice`, another account's `@owner~alice` becomes `owner:alice`. The username is only looked up
+   * when an owner is named.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  protected async parse<F extends {[name: string]: any}, B extends {[name: string]: any}, A extends {[name: string]: any}>(
+    options?: Interfaces.Input<F, B, A>,
+    argv?: string[],
+  ): Promise<Interfaces.ParserOutput<F, B, A>> {
+    const out = await super.parse(options, argv)
+    const id = this.id ?? ''
+    if (!id.startsWith('face:') && id !== 'group:remove') return out
+    const args = out.args as Record<string, unknown>
+    const flags = out.flags as Record<string, unknown>
+    const named = [args.face_id, args.alias, ...(id.startsWith('face:') ? [flags.face].flat() : [])]
+    const needsMe = named.some((v) => {
+      const owner = typeof v === 'string' ? faceArgOwner(v) : undefined
+      return owner !== undefined && owner.toLowerCase() !== 'me'
+    })
+    let me: string | undefined
+    if (needsMe) {
+      try {
+        me = await myUsername(this.makeClient(flags as {'base-url'?: string; token?: string; 'api-key'?: string}))
+      } catch {
+        me = undefined
+      }
+    }
+    for (const name of ['face_id', 'alias']) {
+      if (typeof args[name] === 'string') args[name] = serverFaceArg(args[name] as string, me)
+    }
+    if (id.startsWith('face:')) {
+      if (typeof flags.face === 'string') flags.face = serverFaceArg(flags.face, me)
+      else if (Array.isArray(flags.face)) flags.face = flags.face.map((f) => (typeof f === 'string' ? serverFaceArg(f, me) : f))
+    }
+    return out
   }
 
   protected makeClient(

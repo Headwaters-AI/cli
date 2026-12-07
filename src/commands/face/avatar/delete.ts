@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
-import {seg} from '../../../utils.js'
+import {seg, shownFace} from '../../../utils.js'
 
 export default class FaceAvatarDelete extends BaseCommand {
   static description =
@@ -27,7 +27,7 @@ export default class FaceAvatarDelete extends BaseCommand {
       // Refusing is not succeeding: a script reading exit 0 would take the
       // picture for gone.
       this.error(
-        `This removes the picture uploaded for '${args.face_id}'. The generated avatar versions stay, ` +
+        `This removes the picture uploaded for ${shownFace(args.face_id)}. The generated avatar versions stay, ` +
           'and one of them will be served instead.\nRe-run with --yes to go ahead.',
       )
     }
@@ -45,8 +45,8 @@ export default class FaceAvatarDelete extends BaseCommand {
     if (!this.jsonEnabled()) {
       // The route answers the same whether there was a picture or not, so this
       // says what is true afterwards rather than claiming something was removed.
-      this.log(`${args.face_id} has no uploaded picture now.`)
-      this.log(`It is served a generated avatar: hwai face:avatar:get ${args.face_id}`)
+      this.log(`${shownFace(args.face_id)} has no uploaded picture now.`)
+      this.log(`It is served a generated avatar: hwai face:avatar:get ${shownFace(args.face_id)}`)
     }
 
     return result

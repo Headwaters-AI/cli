@@ -20,7 +20,7 @@ export default class FaceTagList extends BaseCommand {
 
     let data: unknown
     try {
-      data = await client.get(`/v1/iam/${seg(args.alias)}/tags`)
+      data = await client.get(`/v1/faces/${seg(args.alias)}/tags`)
     } catch (err) {
       if (err instanceof HwAPIError) this.error(`HTTP ${err.statusCode}: ${err.message}`)
       throw err

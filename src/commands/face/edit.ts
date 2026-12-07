@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {CatalogService} from '../../catalog.js'
-import {renameFaceFields, resolveProfileAddendum, seg, isMeAlias, ME_MISSING, badFaceName, compact} from '../../utils.js'
+import {renameFaceFields, resolveProfileAddendum, seg, isMeAlias, ME_MISSING, badFaceName, compact, shownFace} from '../../utils.js'
 
 export default class FaceEdit extends BaseCommand {
   static description = "Edit a face's metadata"
@@ -16,7 +16,6 @@ export default class FaceEdit extends BaseCommand {
         'Replace the short line saying what this face is for. Pass an empty string to remove it.',
     }),
     tag: Flags.string({description: 'Replace all tags (repeatable, lowercase)', multiple: true}),
-    'default-model': Flags.string({description: 'Default LLM for chat (e.g. gpt-4o-mini, claude-sonnet-4-6)'}),
     formula: Flags.string({
       description:
         'New formula, making the face a composite. Pass an empty string to turn a composite back into an ordinary ' +
@@ -63,7 +62,6 @@ export default class FaceEdit extends BaseCommand {
       payload.basic_facts = parsed
     }
 
-    if (flags['default-model']) payload.default_model = flags['default-model']
     if (flags.description !== undefined) payload.description = flags.description
     if (flags.specialty !== undefined) payload.specialty = flags.specialty
 
@@ -89,7 +87,7 @@ export default class FaceEdit extends BaseCommand {
         data = await client.patch(`/v1/faces/${seg(args.face_id)}`, {body: payload})
       } catch (err) {
         if (err instanceof HwAPIError && err.statusCode === 404) {
-          this.error(isMeAlias(args.face_id) ? ME_MISSING : `No face '${args.face_id}' on this account. List yours with: hwai face:list`)
+          this.error(isMeAlias(args.face_id) ? ME_MISSING : `No face ${shownFace(args.face_id)} on this account. List yours with: hwai face:list`)
         }
         if (err instanceof HwAPIError && err.statusCode === 409 && payload.formula) {
           this.error(
@@ -112,7 +110,7 @@ export default class FaceEdit extends BaseCommand {
     // Replace tags if provided
     if (hasTags) {
       try {
-        await client.put(`/v1/iam/${seg(args.face_id)}/tags`, {body: {tags: flags.tag}})
+        await client.put(`/v1/faces/${seg(args.face_id)}/tags`, {body: {tags: flags.tag}})
       } catch (err) {
         // The rest saved, but a request that half failed must not exit 0.
         if (err instanceof HwAPIError) {
@@ -125,7 +123,7 @@ export default class FaceEdit extends BaseCommand {
     // Always fetch current tags so the catalog stays in sync
     let currentTags: string[] = []
     try {
-      const tagResp = await client.get(`/v1/iam/${seg(args.face_id)}/tags`) as {tags?: string[]}
+      const tagResp = await client.get(`/v1/faces/${seg(args.face_id)}/tags`) as {tags?: string[]}
       currentTags = tagResp.tags ?? []
     } catch { /* proceed without tags */ }
 
@@ -147,7 +145,6 @@ export default class FaceEdit extends BaseCommand {
         basic_facts: face.attributes as Record<string, string> | null,
         tags: (face.tags as string[]) ?? undefined,
         description: (face.description as string) ?? undefined,
-        default_model: face.default_model as string | undefined,
         formula: face.formula as string | undefined,
       } as any)
     } catch { /* catalog errors are non-fatal */ }

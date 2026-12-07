@@ -32,7 +32,7 @@ export default class FaceAvatarList extends BaseCommand {
 
   static args = {
     face_id: Args.string({
-      description: 'Face alias, or owner:alias for a face published by or shared from another account',
+      description: 'The face, as @owner~alias (your own: @you~alias, or its alias alone)',
       required: true,
     }),
   }

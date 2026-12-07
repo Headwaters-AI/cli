@@ -9,26 +9,31 @@ import DocMake from '../doc/make.js'
 import ThreadMake from '../thread/make.js'
 
 /** Files the server reads itself: sent as an upload, never read here as text. */
-export const UPLOADED_EXTENSIONS = new Set([
-  '.pdf', '.docx',
+export const UPLOADED_EXTENSIONS = new Set(['.pdf', '.docx'])
+
+/** Audio and video, which a face does not take: only text, a transcript or a document. */
+export const MEDIA_EXTENSIONS = new Set([
   '.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus',
   '.mp4', '.mov', '.webm', '.mkv', '.m4v',
 ])
+
+/** What to say for an audio or video file, or undefined for any other. */
+export function mediaFileProblem(file: string): string | undefined {
+  if (!MEDIA_EXTENSIONS.has(path.extname(file).toLowerCase())) return undefined
+  return `${path.basename(file)} is audio or video. Upload text: a transcript or document. Audio and video are not ` +
+    'accepted. Compile a transcript as a thread: --file transcript.txt --kind thread --face-speaker NAME.'
+}
 
 /** Whether a source goes up as a file upload rather than as text. */
 export function isUploaded(file: string): boolean {
   return UPLOADED_EXTENSIONS.has(path.extname(file).toLowerCase())
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
 export default class FaceCompile extends BaseCommand {
   static description =
     'Compile source material into a face, and wait for it to finish. A document (--kind doc, the default) is the ' +
-    'face\'s own writing, and every word in it is read as theirs: text files, PDF and Word .docx, or audio and ' +
-    'video, which are transcribed first. Repeat --file for several text documents; each becomes its own document. ' +
+    'face\'s own writing, and every word in it is read as theirs: text files, PDF and Word .docx. Audio and video ' +
+    'are not accepted: compile a transcript instead. Repeat --file for several text documents; each becomes its own document. ' +
     'An interview, transcript or dialogue is a thread: --kind thread --face-speaker NAME, so only the face\'s ' +
     'turns are used. A compile may have a scheduled start: it says when, and waits for it; --rush starts it as ' +
     'soon as possible, at the rush rate only if it starts before that scheduled start, and --no-wait returns at ' +
@@ -55,8 +60,8 @@ export default class FaceCompile extends BaseCommand {
     }),
     'face-speaker': Flags.string({
       description:
-        'With --kind thread: the speaker who is the face, as labelled in the file ("Alice" for "Alice: ..." lines, ' +
-        'or "A" for a recording). Only that speaker\'s turns are used. If omitted, the speaker matching the face\'s ' +
+        'With --kind thread: the speaker who is the face, as labelled in the file ("Alice" for "Alice: ..." lines). ' +
+        'Only that speaker\'s turns are used. If omitted, the speaker matching the face\'s ' +
         'name is used, or else the first speaker, so set it to be sure.',
     }),
     medium: Flags.string({description: `${MEDIUM_REQUIRED_DESCRIPTION} Required with --kind doc, and only valid with it.`}),
@@ -100,6 +105,11 @@ export default class FaceCompile extends BaseCommand {
     if (flags.toon) pass.push('--toon')
     const compile = ['--timeout', String(flags.timeout), ...(flags.rush ? ['--rush'] : []), ...(flags['no-wait'] ? ['--no-wait'] : [])]
 
+    for (const f of files) {
+      const problem = mediaFileProblem(f)
+      if (problem) this.error(problem)
+    }
+
     // Text documents, one or many: created and compiled one after another.
     if (!thread && !files.some(isUploaded)) {
       const argv = [args.alias, ...files.flatMap((f) => ['--file', f])]
@@ -110,14 +120,14 @@ export default class FaceCompile extends BaseCommand {
       return undefined
     }
 
-    if (files.length !== 1) this.error('A PDF, Word, audio or video file is compiled one at a time: one --file per call.')
+    if (files.length !== 1) this.error('A PDF or Word file is compiled one at a time: one --file per call.')
     const id = await this.upload(args.alias, files[0], thread, flags)
     const Make = thread ? ThreadMake : DocMake
     await Make.run([id, ...compile, ...pass], this.config)
     return undefined
   }
 
-  /** Send the file to the face's upload route, wait out any transcription, and return the new source's id. */
+  /** Send the file to the face's upload route and return the new source's id. */
   private async upload(
     alias: string,
     file: string,
@@ -161,28 +171,6 @@ export default class FaceCompile extends BaseCommand {
 
     const id = String((thread ? data.thread_id : data.document_id) ?? '')
     if (!id) this.error('The server did not return the new source\'s id.')
-
-    if (data.status === 'transcribing') {
-      const route = thread ? `/v1/compile/threads/${seg(id)}` : `/v1/compile/documents/${seg(id)}`
-      if (!json) process.stderr.write('Transcribing...\n')
-      const start = Date.now()
-      while (Date.now() - start < 3600_000) {
-        await sleep(5000)
-        try {
-          const poll = (await client.get(route)) as Record<string, unknown>
-          if (poll.status !== 'transcribing') {
-            if (poll.status === 'failed') this.error(`Transcription failed. The source is kept: hwai face:${thread ? 'thread' : 'doc'}:get ${id}`)
-            data = poll
-            if (!json) process.stderr.write(`Transcription complete${thread ? `: ${poll.message_count ?? 0} messages` : ''}\n`)
-            break
-          }
-          if (!json) process.stderr.write('Transcribing...\n')
-        } catch (err) {
-          if (err instanceof Error && 'oclif' in err) throw err
-          // a transient error: keep polling
-        }
-      }
-    }
 
     // A 200 says nothing about what was dropped: say it.
     if (thread && !json) for (const line of uploadWarningLines(data)) process.stderr.write(`${line}\n`)

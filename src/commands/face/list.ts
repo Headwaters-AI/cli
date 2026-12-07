@@ -46,7 +46,7 @@ export default class FaceList extends BaseCommand {
   static description =
     'List faces. By default lists owned faces, newest first; use --public to include published faces ' +
     'from other accounts, --search to match on text, and --sort/--order to change the ordering. ' +
-    'A face from another account (public, or shared with you) is listed as owner:alias and tagged ' +
+    'A face from another account (public, or shared with you) is listed as @owner~alias and tagged ' +
     '[public] or [shared with you]: name it with its owner, as @owner~alias, in --face or a model ' +
     '(e.g. @seed~editor:maestro-1/<model>). Your own faces are listed by alias alone; name them with your username too, ' +
     'as @you~alias (hwai account:whoami gives your username).'
@@ -202,13 +202,13 @@ export default class FaceList extends BaseCommand {
     else data = faces
 
     if (!this.jsonEnabled()) {
-      // Published faces are chatted as `owner:alias`; own faces stay bare.
+      // Another account's faces are listed as `@owner~alias`; own faces stay bare.
       // A face you do not own needs the owner prefix to resolve at all. Both
       // published and shared faces are someone else's, and only those two carry
       // `published` / `via`, so either marks the alias as needing qualifying.
       const isForeign = (f: FaceObject): boolean => Boolean(f.published || f.via?.length)
       const handle = (f: FaceObject): string =>
-        isForeign(f) && f.owned_by ? `${f.owned_by}:${f.alias}` : f.alias
+        isForeign(f) && f.owned_by ? `@${f.owned_by}~${f.alias}` : f.alias
       if (faces.length === 0) {
         this.log('(no faces)')
       } else {

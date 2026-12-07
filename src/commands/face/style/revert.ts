@@ -2,6 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {VERSIONS_PATH} from '../../../style.js'
+import {shownFace} from '../../../utils.js'
 
 export default class StyleRevert extends BaseCommand {
   static description =
@@ -39,9 +40,9 @@ export default class StyleRevert extends BaseCommand {
     // an exploratory call is indistinguishable from a real one.
     if (!flags.yes) {
       this.error(
-        `This changes the style '${args.alias}' applies${flags.medium ? ` for ${flags.medium}` : ''}, straight away. ` +
+        `This changes the style ${shownFace(args.alias)} applies${flags.medium ? ` for ${flags.medium}` : ''}, straight away. ` +
           'Re-run with --yes to confirm.\n' +
-          `See what it would go back to: hwai face:style:versions ${args.alias}`,
+          `See what it would go back to: hwai face:style:versions ${shownFace(args.alias)}`,
       )
     }
 
@@ -55,12 +56,12 @@ export default class StyleRevert extends BaseCommand {
       data = (await client.post(`${VERSIONS_PATH}/revert`, {body})) as Record<string, unknown>
     } catch (err) {
       if (err instanceof HwAPIError) {
-        if (err.statusCode === 404) this.error(`No face named '${args.alias}'. It does not exist, or is not yours.`)
+        if (err.statusCode === 404) this.error(`No face named ${shownFace(args.alias)}. It does not exist, or is not yours.`)
         // The server's 409s say exactly what is wrong: more than one style to
         // choose between, or nothing left to step back to. Pass them through
         // and add only the command that answers them.
         if (err.statusCode === 409) {
-          this.error(`HTTP 409: ${err.message}\nSee what is there: hwai face:style:versions ${args.alias}`)
+          this.error(`HTTP 409: ${err.message}\nSee what is there: hwai face:style:versions ${shownFace(args.alias)}`)
         }
         this.error(`HTTP ${err.statusCode}: ${err.message}`)
       }
@@ -71,15 +72,15 @@ export default class StyleRevert extends BaseCommand {
     const from = data.from_version
     const to = data.to_version
     if (from !== undefined && to !== undefined) {
-      this.log(`'${args.alias}' moved from version ${from} back to version ${to}.`)
+      this.log(`${shownFace(args.alias)} moved from version ${from} back to version ${to}.`)
     } else {
-      this.log(`'${args.alias}' reverted.`)
+      this.log(`${shownFace(args.alias)} reverted.`)
     }
     // Reverting again returns to where you started: it is a toggle between the
     // two kept versions, not a walk backwards. Name the version it goes back to
     // so the user does not have to hold it in their head.
     const back = from === undefined ? '' : ` to return to version ${from}`
-    this.log(`Run it again${back}. List versions: hwai face:style:versions ${args.alias}`)
+    this.log(`Run it again${back}. List versions: hwai face:style:versions ${shownFace(args.alias)}`)
     return data
   }
 }

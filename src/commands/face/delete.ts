@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {CatalogService} from '../../catalog.js'
-import {seg, isMeAlias, ME_MISSING} from '../../utils.js'
+import {seg, isMeAlias, ME_MISSING, shownFace} from '../../utils.js'
 
 export default class FaceDelete extends BaseCommand {
   static description = 'Delete a face permanently'
@@ -20,7 +20,7 @@ export default class FaceDelete extends BaseCommand {
     const {args, flags} = await this.parse(FaceDelete)
     const client = this.makeClient(flags)
 
-    await this.confirmOrRefuse(`Delete face '${args.face_id}'? This cannot be undone.`, flags.yes)
+    await this.confirmOrRefuse(`Delete face ${shownFace(args.face_id)}? This cannot be undone.`, flags.yes)
 
     let data: unknown
     try {

@@ -4,6 +4,8 @@ import {HwAPIError} from '../../client.js'
 import {seg} from '../../utils.js'
 
 interface Member {
+  face_id?: string
+  /** The old name of face_id, from a server before it was renamed. */
   iam_id?: string
   alias?: string | null
   /** False once the owner revoked access or deleted the face. */
@@ -59,7 +61,7 @@ export default class GroupMembers extends BaseCommand {
     const members = ((data as {data?: Member[]}).data ?? (data as Member[])) ?? []
     if (members.length === 0) {
       this.log('This group has no members.')
-      this.log(`Add one with: hwai group:add ${args.group_id} --face <alias>`)
+      this.log(`Add one with: hwai group:add ${args.group_id} --face @owner~alias`)
       return data
     }
 
@@ -70,7 +72,7 @@ export default class GroupMembers extends BaseCommand {
         m.reachable === false
           ? `unreachable - ${REASONS[m.unreachable_reason ?? ''] ?? m.unreachable_reason ?? 'reason not given'}`
           : 'ok',
-      id: m.iam_id ?? '-',
+      id: m.face_id ?? m.iam_id ?? '-',
     }))
     const cols: Array<[string, (r: (typeof rows)[0]) => string]> = [
       ['FACE', (r) => r.alias],

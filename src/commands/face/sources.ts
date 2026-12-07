@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {compileBlockedLabel, compileProgressLabel, compileStatusOf, freshnessOf, revisionsBehind} from '../../utils.js'
+import {compileBlockedLabel, compileProgressLabel, compileStatusOf, freshnessOf, revisionsBehind, shownFace} from '../../utils.js'
 
 /** Exit code for "no such face", so a caller can tell it from an empty face. */
 const EXIT_NO_SUCH_FACE = 4
@@ -125,7 +125,7 @@ export default class FaceSources extends BaseCommand {
     } catch (err) {
       if (err instanceof HwAPIError) {
         if (err.statusCode === 404) {
-          this.error(`No face named '${alias}'. It does not exist, or is not owned by this account.`, {
+          this.error(`No face named ${shownFace(alias)}. It does not exist, or is not owned by this account.`, {
             exit: EXIT_NO_SUCH_FACE,
           })
         }

@@ -14,7 +14,6 @@ export interface FaceFrontmatter {
   alias: string
   attributes?: Record<string, string>
   tags?: string[]
-  default_model?: string
   formula?: string | null
   component_counts?: number[]
   compiled_tokens?: number
@@ -29,7 +28,6 @@ export interface FaceDataInput {
   description?: string | null
   basic_facts?: Record<string, string | {value: string}> | null
   tags?: string[] | null
-  default_model?: string | null
   formula?: string | null
   component_counts?: number[] | null
   compile_tokens_synced?: number | null
@@ -40,7 +38,6 @@ function serializeFrontmatter(fm: FaceFrontmatter): string {
   lines.push(`name: ${quoteYaml(fm.name)}`)
   if (fm.description) lines.push(`description: ${quoteYaml(fm.description)}`)
   lines.push(`alias: ${quoteYaml(fm.alias)}`)
-  if (fm.default_model) lines.push(`default_model: ${quoteYaml(fm.default_model)}`)
   if (fm.formula) lines.push(`formula: ${quoteYaml(fm.formula)}`)
   if (fm.attributes && Object.keys(fm.attributes).length > 0) {
     lines.push('attributes:')
@@ -73,7 +70,7 @@ function parseFrontmatter(content: string): {frontmatter: FaceFrontmatter | null
   const extraKeys: Record<string, string> = {}
   const extraLines: string[] = []
   const attributes: Record<string, string> = {}
-  // profile_token_count is retired from the API. It stays
+  // profile_token_count and default_model are retired from the API. They stay
   // known so an old FACE.md drops the line on its next write, rather than
   // carrying it forever as a key the CLI does not manage.
   const knownKeys = new Set(['name', 'description', 'alias', 'attributes', 'tags', 'default_model', 'formula', 'component_counts', 'compiled_tokens', 'profile_token_count'])
@@ -102,7 +99,6 @@ function parseFrontmatter(content: string): {frontmatter: FaceFrontmatter | null
       else if (key === 'name') fm.name = yamlScalar(entry)
       else if (key === 'description') fm.description = yamlScalar(entry)
       else if (key === 'alias') fm.alias = yamlScalar(entry)
-      else if (key === 'default_model') fm.default_model = yamlScalar(entry)
       else if (key === 'formula') fm.formula = yamlScalar(entry)
       else if (key === 'tags') {
         const val = entry.lines[0].slice(entry.lines[0].indexOf(':') + 1).trim()
@@ -176,7 +172,6 @@ export class CatalogService {
         }
       }
 
-      if (faceData.default_model) fm.default_model = faceData.default_model
       if (faceData.formula) fm.formula = faceData.formula
 
       if (faceData.basic_facts && Object.keys(faceData.basic_facts).length > 0) {
