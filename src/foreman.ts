@@ -1,7 +1,8 @@
 /**
- * A state as a boolean proof: state:* on /v1/states, which is CRUD plus one
- * proof read, and the commands that call a model through /v1/choices and /v1/decisions. The CLI
- * prints the server's `text` as it is; the proof's view is the server's alone.
+ * A state as a boolean proof: state:* on /v1/states, whose one resource is its items (premises,
+ * messages, decisions and choices). The routes call no model: state:refine, state:choices and
+ * state:decide read the state's text, ask /v1/choices and /v1/decisions with it as the situation,
+ * and write what comes back as items. The CLI prints the server's `text` as it is.
  *
  * Which state: --state-id, else HEADWATERS_STATE_ID, else the nearest `.headwaters/state.local` or
  * `.headwaters/state` from this directory up (state.local wins in the same directory). `hwai
@@ -83,6 +84,11 @@ export abstract class ReplyCommand extends BaseCommand {
     return `${CONVERSATIONS_PATH}/${seg(id)}${route}`
   }
 
+  /** One premise's route: /v1/states/{id}/items/{key}, the key URL-encoded (it may hold a `/`). */
+  protected itemPath(id: string, key: string): string {
+    return itemPath(id, key)
+  }
+
   /** Send, print the reply's text (or the JSON with --json), and exit non-zero on a refusal. */
   protected async reply(
     client: HwClient,
@@ -110,6 +116,11 @@ export abstract class ReplyCommand extends BaseCommand {
     else process.stderr.write(text + '\n')
     return data
   }
+}
+
+/** /v1/states/{id}/items/{key}, the key URL-encoded (it may hold a `/`). */
+export function itemPath(id: string, key: string): string {
+  return `${CONVERSATIONS_PATH}/${seg(id)}/items/${seg(key)}`
 }
 
 /** Drop undefined fields: the routes refuse fields they do not take, and unset is not null. */

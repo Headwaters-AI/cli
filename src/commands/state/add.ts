@@ -31,7 +31,7 @@ export default class PremiseAdd extends ReplyCommand {
     description: Flags.string({description: 'What the premise is, in a line.'}),
     said: Flags.string({description: 'The human\'s words it comes from, as they said them (stored once, linked).'}),
     await: Flags.string({description: 'What it waits on: human, environment, a test\'s key, or none.'}),
-    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, and, or, on, role, status, origin, description, said, await, as); on is a JSON array of keys or a comma list.'}),
+    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, and, or, on, role, status, origin, description, said, await, as); on is a JSON array of keys or a comma list. A line with a type (message, decision, choices) is that item instead.'}),
   }
 
   static args = {
@@ -42,7 +42,7 @@ export default class PremiseAdd extends ReplyCommand {
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(PremiseAdd)
     const client = this.makeClient(flags)
-    const p = this.statePath(this.stateId(flags), '/premises')
+    const p = this.statePath(this.stateId(flags), '/items')
     if (flags.jsonl) {
       const raw = flags.jsonl === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.jsonl, 'utf8')
       const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean)
@@ -64,7 +64,8 @@ export default class PremiseAdd extends ReplyCommand {
           }
         }
         if (i > 0 && !this.jsonEnabled()) this.log('')
-        out.push(await this.reply(client, 'POST', p, {body}))
+        // a line is a premise unless it says what else it is (message, decision, choices)
+        out.push(await this.reply(client, 'POST', p, {body: {type: 'premise', ...body}}))
         if (process.exitCode) break
       }
       return out
@@ -72,6 +73,7 @@ export default class PremiseAdd extends ReplyCommand {
     const key = flags.key ?? args.key
     const rawValue = flags.value ?? (flags.key === undefined ? args.value : args.key)
     const body = compact({
+      type: 'premise',
       key,
       value: rawValue === undefined ? undefined : premiseValue(rawValue),
       and: flags.and,

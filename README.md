@@ -78,7 +78,7 @@ hwai maestro:chat                   # chat with a face on any chat model; --thre
 hwai state:create --use / use / get # a state for this directory (.headwaters/state) and its proof
 hwai state:add / edit / delete / claim
 hwai state:refine / choices / decide # billed: refine a premise with a face, its candidates, their ranking
-hwai state:items / close           # a state's items in order, closing it
+hwai state:items / close           # a state's history, every write in order; closing it
 hwai state:rename / list           # name and describe a state; list yours, or --search by words
 hwai state:hud                     # the state in three lines; on / off / auto; --hook for the harness hooks
 
@@ -219,20 +219,23 @@ removes one. Writing and reading a state are free.
 the premise needs conditions (AND), a pinned meaning (OR, its candidates ranked), one test, or
 the human's answer, and writes one tier of children (`-r` goes on down). `state:choices` asks the
 face for candidates, and `state:decide` ranks them; a ranking never rules a candidate out, only a
-failed test or the human does. These three are billed per call.
+failed test or the human does. These three are billed per call. Each call is sent the state's
+text, and what comes back is written into the state as items: the new premises, what the face
+proposed and what was decided.
 
 Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
 and writes into it by anyone else are refused until it is released (`--release`) or expires.
 `state:claim --release --agent <name>` releases every claim that agent holds. Every write takes
 `--as <name>`.
 
-`state:add --jsonl <file>` adds many premises at once, and `state:edit --note` adds a note to one.
+`state:add --jsonl <file>` adds many items at once (premises, or a line with a `type`: a message,
+a decision or a choices item), and `state:edit --note` adds a note about one, as a message item.
 Name a state with `state:create --name "..." --description "..."` or later with `state:rename`
 (`--name` up to 128 characters, `--description` up to 1024; `""` clears one). `state:list` shows
 your states, newest first, with their names and descriptions; `--search "dinner friday"` keeps those
 with every word in the name or description (up to 10 words), and `--limit`, `--after` and `--all` page.
 
-`state:items` lists a state's items in order, and `state:close` closes it. Like every `state:*`
+`state:items` lists a state's history, every write in order, and `state:close` closes it. Like every `state:*`
 command, they work on this directory's state unless `--state-id` names another.
 
 ### Keep the state in view

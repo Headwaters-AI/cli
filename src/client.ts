@@ -229,12 +229,9 @@ export function readableDetail(detail: unknown): string | undefined {
  * that, and an HTTP date would need a clock that agrees with the server's to
  * mean anything.
  */
-/**
- * The agent this process writes as: HEADWATERS_AGENT, which the session-start hook sets. A
- * shell set up by an older hook has HEADWATERS_SESSION instead, the same value under its old name.
- */
+/** The agent this process writes as: HEADWATERS_AGENT, which the session-start hook sets. */
 export function agentFromEnv(): string | undefined {
-  return process.env.HEADWATERS_AGENT?.trim() || process.env.HEADWATERS_SESSION?.trim() || undefined
+  return process.env.HEADWATERS_AGENT?.trim() || undefined
 }
 
 export function parseRetryAfter(raw: string | null | undefined): number | undefined {

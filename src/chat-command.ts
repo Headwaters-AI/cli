@@ -17,10 +17,9 @@ import {maestroModel, parseModel} from './model.js'
 import {resolveEndpoint} from './routing.js'
 import {faceRefusalHint, parseTemperature} from './utils.js'
 
-/** The chat flags without the state ones: maestro:chat is stateless. */
+/** The chat flags, with the face: maestro:chat is stateless. */
 export function statelessChatFlags() {
-  const {'state-id': _c, premise: _p, 'premise-description': _pd, 'premise-status': _ps, 'premise-depends-on': _pdo,
-    'premise-role': _pr, 'premise-origin': _po, 'causes-visible': _cv, ...rest} = chatFlags()
+  const rest = chatFlags()
   return {
     face: Flags.string({
       description:

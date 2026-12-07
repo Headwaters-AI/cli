@@ -43,6 +43,6 @@ export default class StateGet extends ReplyCommand {
     if (flags.up) params.up = 'true'
     if (flags.query) params.query = flags.query
     if (flags.all) params.all = 'true'
-    return this.reply(client, 'GET', this.statePath(this.stateId(flags), key === undefined ? '/proof' : '/premises'), {params})
+    return this.reply(client, 'GET', this.statePath(this.stateId(flags), '/items'), {params})
   }
 }

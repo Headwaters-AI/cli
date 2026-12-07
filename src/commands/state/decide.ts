@@ -6,9 +6,10 @@ import {Loop, rank} from '../../refine.js'
 
 export default class PremiseDecide extends ReplyCommand {
   static description =
-    'Rank a premise\'s candidates: a decision writes each one\'s p, which says which to try first. It never ' +
-    'chooses or prunes: the top one is next to try, and its tests settle it; only a failed test run on a ' +
-    'candidate, or the human, refutes one. Billed per call.'
+    'Rank a premise\'s candidates: the face decides over the state\'s text, the decision is recorded as a ' +
+    'decision item, and each candidate\'s p is written on its edge, naming that decision. The p says which to ' +
+    'try first. It never chooses or prunes: the top one is next to try, and its tests settle it; only a failed ' +
+    'test run on a candidate, or the human, refutes one. Billed per call.'
 
   static examples = ['<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook']
 
@@ -32,7 +33,7 @@ export default class PremiseDecide extends ReplyCommand {
       }
       throw err
     }
-    const got = await client.stateReply('GET', this.statePath(id, '/premises'), {params: {key: args.key}})
+    const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {key: args.key}})
     const text = [...out, `${L.calls} billed call(s).`, '', String(got.data.text ?? '')].join('\n')
     if (!this.jsonEnabled()) this.log(text)
     return {result: out, calls: L.calls, usage: L.usage, text}

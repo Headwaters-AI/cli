@@ -14,8 +14,8 @@ export default class PremiseDelete extends ReplyCommand {
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(PremiseDelete)
     const client = this.makeClient(flags)
-    const params: Record<string, string> = {key: args.key}
+    const params: Record<string, string> = {}
     if (flags.as) params.as = flags.as
-    return this.reply(client, 'DELETE', this.statePath(this.stateId(flags), '/premises'), {params})
+    return this.reply(client, 'DELETE', this.itemPath(this.stateId(flags), args.key), {params})
   }
 }

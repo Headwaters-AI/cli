@@ -6,8 +6,9 @@ import {seg} from '../../utils.js'
 
 export default class StateItems extends ReplyCommand {
   static description =
-    'List a state\'s items in order: premises, decisions with their choice and status, your messages ' +
-    'and each face\'s reply. Ends with the premises in force now, each with its status. Free.'
+    'List a state\'s history in order, every write: each premise as written, messages and notes, decisions ' +
+    'with their choice and status, and the options a face proposed. Ends with the premises in force now, each ' +
+    'with its status. state:get reads the state as it is now. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %>',
@@ -32,7 +33,7 @@ export default class StateItems extends ReplyCommand {
       let after = ''
       for (;;) {
         const page = (await client.get(
-          `${CONVERSATIONS_PATH}/${seg(stateId)}/items?order=asc&limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`,
+          `${CONVERSATIONS_PATH}/${seg(stateId)}/history?order=asc&limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`,
         )) as Page
         all.push(...(page.data ?? []))
         premises = page.premises ?? premises
