@@ -31,7 +31,7 @@ export default class PremiseEdit extends ReplyCommand {
     tested: Flags.string({description: 'With --status on a test: the candidate the run was on.'}),
     evidence: Flags.string({description: 'What a test run showed (stored as a message).'}),
     note: Flags.string({description: 'A note about the premise: written as a message item linked to it.'}),
-    on: Flags.string({description: 'Replace the inputs it reads: premise keys, comma separated (repeatable).', multiple: true}),
+    on: Flags.string({description: 'Replace the inputs it reads: premise keys, or decision, choices or option ids, comma separated (repeatable).', multiple: true}),
     refinement: Flags.string({description: 'complete or incomplete: whether its refinement is sufficient (what state:refine records).', options: ['complete', 'incomplete']}),
     said: Flags.string({description: 'The human\'s words behind this change.'}),
     op: Flags.string({description: 'Switch all its children to sub-goals that are all needed (and) or alternatives, one of which settles it (or).', options: ['and', 'or']}),

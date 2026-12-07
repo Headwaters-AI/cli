@@ -24,7 +24,7 @@ export default class PremiseAdd extends ReplyCommand {
     value: Flags.string({description: 'Its value (instead of the second argument): JSON when it is JSON, text otherwise.'}),
     and: Flags.string({description: 'The parent it is a sub-goal of (AND).', exclusive: ['or']}),
     or: Flags.string({description: 'The parent it is a candidate for (OR).', exclusive: ['and']}),
-    on: Flags.string({description: 'Inputs it reads: premise keys, comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
+    on: Flags.string({description: 'Inputs it reads: premise keys, or decision, choices or option ids (dec_, cho_, opt_), comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
     role: Flags.string({description: 'goal or test. None: a fact, a leaf.', options: ['goal', 'test']}),
     status: Flags.string({description: 'stated, verified, assumed, unresolved or invalidated.'}),
     origin: Flags.string({description: 'Who it comes from: human, agent, tool or web. Default: human with --said, else agent.'}),

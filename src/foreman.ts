@@ -128,14 +128,20 @@ export function compact(body: Record<string, unknown>): Record<string, unknown> 
   return Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))
 }
 
-/** --problog and --dot (and the global --json): the proof's formats; text by default. */
+/** --context, --problog and --dot (and the global --json): the state's formats; the outline by default. */
 export const formatFlags = {
-  problog: Flags.boolean({description: 'The proof as runnable ProbLog.', default: false, exclusive: ['dot']}),
-  dot: Flags.boolean({description: 'The proof as Graphviz dot.', default: false, exclusive: ['problog']}),
+  context: Flags.boolean({
+    description: 'The state written for a model: each premise with its role, status, what it says, what it ' +
+      'means and what it reads, then its messages. Send this to a model as the situation.',
+    default: false, exclusive: ['problog', 'dot'],
+  }),
+  problog: Flags.boolean({description: 'The proof as runnable ProbLog.', default: false, exclusive: ['dot', 'context']}),
+  dot: Flags.boolean({description: 'The proof as Graphviz dot.', default: false, exclusive: ['problog', 'context']}),
 }
 
-export function formatOf(flags: {problog?: boolean; dot?: boolean}, json: boolean): string {
+export function formatOf(flags: {context?: boolean; problog?: boolean; dot?: boolean}, json: boolean): string {
   if (json) return 'json'
+  if (flags.context) return 'context'
   if (flags.problog) return 'problog'
   if (flags.dot) return 'dot'
   return 'text'

@@ -212,8 +212,10 @@ hwai state:get "the dinner is planned" --depth 2
 `--and` (all such children must hold) or `--or` (one candidate is enough), reading inputs with
 `--on a,b`. `state:edit` changes one: a new value, a status, a test's run (`--status verified
 --tested "<candidate>" --evidence "..."`), or what it waits on (`--await human`). `state:get`
-shows the whole proof, or with a key one box, its branch and its messages; `state:delete`
-removes one. Writing and reading a state are free.
+shows the whole proof, or with a key one box, its branch and its messages; `--context` writes
+the same selection for a model, each premise with what it says and what it reads, which is what to
+send a model as the situation. `state:delete` removes one. `--on` may also name a decision, choices
+or option id (`dec_`, `cho_`, `opt_`). Writing and reading a state are free.
 
 `state:refine "<key>" --face <alias>` asks the face to refine a premise: it decides whether
 the premise needs conditions (AND), a pinned meaning (OR, its candidates ranked), one test, or
