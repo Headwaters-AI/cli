@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.8
+
+- **States keep items:** every `state:` command works on a state's items. `state:get` reads the state as it is now (the whole proof, one branch, or a search), and `state:items` lists its history, every write in order. A key may hold a `/`.
+- **Notes are messages:** `state:edit --note` adds a note about the premise as a message item, and `state:items` shows it as a note. `state:add --jsonl` also takes a line with a `type` (message, decision or choices).
+- **Refine, choices and decide write what they learn:** `state:refine`, `state:choices` and `state:decide` send the face the state's text and write the results back: the new premises, the options the face proposed (a choices item) and what was decided (a decision item). `state:decide` writes each candidate's p, naming the decision that set it. What you see and type is unchanged.
+- **One parent per premise:** a proposal that is already a premise elsewhere in the state is no longer linked under a second parent. It is reported and not written.
+- **Old names removed:** `state:claim --session` is gone (use `--agent`), and `HEADWATERS_SESSION` is no longer read; the hooks set `HEADWATERS_AGENT`. `maestro:chat`, `maestro:choices` and `maestro:decide` never take a state.
+
 ## 0.0.7
 
 - **Your own face, written with its owner:** every `face:` command, and `group:remove`, takes a face as `@owner~alias`, your own too (`@you~alice`, or `@me~alice`). Before, `face:get` and `face:edit` refused your own face written that way. Messages, hints and `face:list` now show another account's face as `@owner~alias`, never `owner:alias`; `owner:alias` is still read.
