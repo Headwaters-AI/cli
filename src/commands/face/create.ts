@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {CatalogService} from '../../catalog.js'
-import {renameFaceFields, resolveProfileAddendum, seg, badFaceName, badToolNames, compact} from '../../utils.js'
+import {renameFaceFields, resolveProfileAddendum, seg, badFaceName, compact} from '../../utils.js'
 
 export default class FaceCreate extends BaseCommand {
   static description = 'Create a new face'
@@ -27,7 +27,6 @@ export default class FaceCreate extends BaseCommand {
         'background take a short sentence. Any other key is refused, and then nothing is saved. See hwai face:attributes.',
       multiple: true,
     }),
-    tool: Flags.string({description: 'Tool name to enable (repeatable). The server stores any name without checking it, so spell it as the tool expects.', multiple: true}),
     'profile-addendum': Flags.string({description: 'A saved system prompt fragment, sent to the model on each chat request with this face (max 100,000 chars). Anyone who can chat with the face may be able to get the model to repeat it.'}),
     'profile-addendum-file': Flags.string({description: 'Read the per-face system prompt from a file (alternative to --profile-addendum). Anyone who can chat with the face may be able to get the model to repeat it.', exclusive: ['profile-addendum']}),
   }
@@ -38,8 +37,8 @@ export default class FaceCreate extends BaseCommand {
     const {flags} = await this.parse(FaceCreate)
     const client = this.makeClient(flags)
 
-    if (flags.formula && (flags.attr?.length || flags.tool?.length)) {
-      this.error('--formula cannot be combined with --attr or --tool. A composite face has nothing compiled of its own.')
+    if (flags.formula && flags.attr?.length) {
+      this.error('--formula cannot be combined with --attr. A composite face has nothing compiled of its own.')
     }
 
     const nameProblem = badFaceName(flags.name)
@@ -67,11 +66,6 @@ export default class FaceCreate extends BaseCommand {
         parsedAttrs[a.slice(0, idx).trim()] = a.slice(idx + 1).trim()
       }
       if (Object.keys(parsedAttrs).length > 0) payload.basic_facts = parsedAttrs
-      if (flags.tool && flags.tool.length > 0) {
-        const toolProblem = badToolNames(flags.tool)
-        if (toolProblem) this.error(`--tool: ${toolProblem}`)
-        payload.default_tools = flags.tool.map((t) => t.trim())
-      }
       if (flags['default-model']) payload.default_model = flags['default-model']
     }
 

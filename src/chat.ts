@@ -14,7 +14,6 @@ import {CHAT_COMPLETIONS_ENDPOINT, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT} from '
 import {
   CHAT_PARAM_FLAGS,
   MIN_MAX_OUTPUT_TOKENS,
-  SESSION_FLAG_DESCRIPTION,
   STREAM_FLAG_DESCRIPTION,
   extractStreamDelta,
   isMaxTokensRenameError,
@@ -38,8 +37,7 @@ export interface ChatOptions {
   temperature?: number
   stream: boolean
   oauthOnly?: boolean
-  session?: string
-  /** --conversation, --premise and --causes-visible, as request fields. */
+  /** --state-id, --premise and --causes-visible, as request fields. */
   turn?: Record<string, unknown>
 }
 
@@ -59,7 +57,6 @@ export function chatFlags() {
     'max-tokens': Flags.integer({description: 'The most tokens the reply may take (at least 1; 16 on /v1/responses).', min: 1}),
     temperature: Flags.string({description: 'Temperature (0.0-2.0).'}),
     ...conversationTurnFlags(),
-    session: Flags.string({description: SESSION_FLAG_DESCRIPTION}),
     'oauth-only': Flags.boolean({description: 'On a linked ChatGPT plan, run there or fail: never fall back to credits.', default: false}),
   }
 }
@@ -94,7 +91,6 @@ export function chatPayload(endpoint: string, model: string, turns: Turn[], o: C
     if (o.maxTokens !== undefined) payload.max_tokens = o.maxTokens
   }
   if (o.temperature !== undefined) payload.temperature = o.temperature
-  if (o.session) payload.session = o.session
   if (o.turn) Object.assign(payload, o.turn)
   if (o.oauthOnly) payload.oauth_only = true
   return payload

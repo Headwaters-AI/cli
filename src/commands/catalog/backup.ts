@@ -11,7 +11,6 @@ interface BackupFace {
   description: string | null
   basic_facts: Record<string, string> | null
   default_model: string | null
-  default_tools: string[]
   formula: string | null
   tags: string[]
   documents: Array<{label: string | null; content: string; perspective: string | null; medium: string | null}>
@@ -87,7 +86,6 @@ export default class CatalogBackup extends BaseCommand {
         description: (face.description as string) ?? null,
         basic_facts: face.basic_facts ? flattenAttributes(face.basic_facts as Record<string, unknown>) : null,
         default_model: (face.default_model as string) ?? null,
-        default_tools: (face.default_tools as string[]) ?? [],
         formula: (face.formula as string) ?? null,
         tags,
         documents: [],

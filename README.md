@@ -224,7 +224,8 @@ failed test or the human does. These three are billed per call.
 
 Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
 and writes into it by anyone else are refused until it is released (`--release`) or expires.
-Every write takes `--as <name>`.
+`state:claim --release --agent <name>` releases every claim that agent holds. Every write takes
+`--as <name>`.
 
 `state:add --jsonl <file>` adds many premises at once, and `state:edit --note` adds a note to one.
 Name a state with `state:create --name "..." --description "..."` or later with `state:rename`
@@ -256,14 +257,14 @@ hook files for Claude Code and Codex are one line each:
 
 | `--hook` | Hook | What it prints |
 |---|---|---|
-| `session-start` | SessionStart | the whole proof, and sets `HEADWATERS_SESSION` for the session (Claude Code) |
+| `session-start` | SessionStart | the whole proof, and sets `HEADWATERS_AGENT`, the name the session's writes carry (Claude Code) |
 | `user-prompt` | UserPromptSubmit | the HUD, as added context, on each user message |
 | `post-tool` | PostToolUse | the HUD, after an `hwai state:` write or every 15 tool calls |
 | `statusline` | Claude Code `statusLine` | the HUD in one line, for the human |
 | `stop` | Stop, SubagentStop | the proof's last line |
-| `session-end` | SessionEnd | nothing; releases the session's claims |
+| `session-end` | SessionEnd | nothing; releases every claim that agent holds |
 
-`--harness codex` names the session for Codex. A hook never blocks and never fails: on any
+`--harness codex` names the agent for Codex. A hook never blocks and never fails: on any
 error it prints nothing and exits 0. `hwai state:hud on`, `off` or `auto` sets when the hooks show
 the HUD, in `.headwaters/hud` next to the state file. `auto`, the default, shows it when the
 directory has a state.

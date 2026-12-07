@@ -13,7 +13,8 @@ interface BackupFace {
   description?: string | null
   basic_facts: Record<string, string> | null
   default_model: string | null
-  default_tools: string[]
+  /** Written by older backups; faces no longer take tools, so it is not sent. */
+  default_tools?: string[]
   formula: string | null
   tags?: string[]
   // medium is absent from older backups, and null for a document saved before one was required.
@@ -86,6 +87,10 @@ export default class CatalogRestore extends BaseCommand {
       this.log(`Restoring from: ${filePath}`)
       this.log(`  Created: ${backup.created_at}`)
       this.log(`  Faces: ${backup.faces.length}, Groups: ${backup.groups?.length ?? 0}\n`)
+    }
+    const withTools = backup.faces.filter((f) => Array.isArray(f.default_tools) && f.default_tools.length > 0).length
+    if (withTools > 0 && !json) {
+      process.stderr.write(`Note: ${withTools} face(s) in this backup list tools. Faces no longer take tools, so they are left out.\n\n`)
     }
 
     const catalog = new CatalogService()
@@ -283,7 +288,6 @@ export default class CatalogRestore extends BaseCommand {
       if (face.default_model) payload.default_model = face.default_model
     } else {
       if (face.basic_facts && Object.keys(face.basic_facts).length > 0) payload.basic_facts = face.basic_facts
-      if (face.default_tools && face.default_tools.length > 0) payload.default_tools = face.default_tools
       if (face.default_model) payload.default_model = face.default_model
     }
 
