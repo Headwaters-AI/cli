@@ -79,7 +79,7 @@
         "description": "Maestro, stateless: choices, decide and chat. --face @owner~face; maestro-1 by default, --fast for maestro-1-fast"
       },
       "state": {
-        "description": "States: the proof in progress your agent builds, kept on the server as premises: goals, their refinement and tests. Every node is a premise, named by its key, and a claim holds a branch for one agent. state:create --use makes one for this directory"
+        "description": "States: the proof in progress your agent builds, kept on the server: goals, their refinement, tests and claims. Every node is a premise, named by its key. state:create --use makes one for this directory"
       },
       "group": {
         "description": "Groups of faces that work together"
