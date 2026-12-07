@@ -28,6 +28,18 @@ export interface DependsOnEdge {
   kind: string
   p?: number
   decision?: string
+  /** `under`: a child it rests on; `on`: an input it reads. */
+  link?: string
+}
+
+/** The records a premise can read besides other premises, by the prefix of their ids. */
+const RECORD_KINDS: Array<[string, string]> = [['dec_', 'decision'], ['cho_', 'options'], ['opt_', 'option']]
+
+/** An id as a person reads it: a premise key as written, a record with what it is
+ * (`decision dec_...`, `options cho_...`, `option opt_...`). */
+export function refText(id: string): string {
+  const kind = RECORD_KINDS.find(([prefix]) => id.startsWith(prefix))?.[1]
+  return kind ? `${kind} ${id}` : keyArg(id)
 }
 
 /** A `depends_on` entry as the API takes and returns it: a plain id, or an edge. */
@@ -380,9 +392,11 @@ export function entryId(d: DependsOnEntry): string {
 
 /** A `depends_on` entry as it prints: `key`, or `key (or 0.7)`. */
 export function entryText(d: DependsOnEntry): string {
-  if (typeof d === 'string') return keyArg(d)
+  if (typeof d === 'string') return refText(d)
+  // an input it reads is support, not refinement: no operator to show
+  if (d.link === 'on') return refText(d.id)
   const p = typeof d.p === 'number' ? ` ${Math.round(d.p * 100) / 100}` : ''
-  return `${keyArg(d.id)} (${d.kind}${p}${d.decision ? ` by ${d.decision}` : ''})`
+  return `${refText(d.id)} (${d.kind}${p}${d.decision ? ` by ${d.decision}` : ''})`
 }
 
 /** The suffix that weighs an entry: `:kind`, then `:p`, then `@decision`, each optional. */
@@ -464,7 +478,10 @@ function statusNote(p: PremiseState | undefined): string {
   if (p.status && p.status !== 'stated') parts.push(p.status)
   if (p.asserted_status) parts.push(`set ${p.asserted_status}`)
   if (p.because) parts.push(`because ${p.because}`)
-  if (p.depends_on && p.depends_on.length > 0) parts.push(`rests on ${p.depends_on.map(entryText).join(', ')}`)
+  const under = (p.depends_on ?? []).filter((d) => typeof d === 'string' || d.link !== 'on')
+  const reads = (p.depends_on ?? []).filter((d) => typeof d !== 'string' && d.link === 'on')
+  if (under.length > 0) parts.push(`rests on ${under.map(entryText).join(', ')}`)
+  if (reads.length > 0) parts.push(`reads ${reads.map(entryText).join(', ')}`)
   if (p.role) parts.push(p.role)
   if (p.origin) parts.push(`from ${p.origin}`)
   if (p.face) parts.push(`proposed by @${p.face}`)
@@ -581,10 +598,7 @@ export function itemLines(items: Array<Record<string, unknown>>): string[] {
       continue
     }
     if (it.type === 'message' || it.role !== undefined) {
-      // an agent's note is stored with the user role; its author says whose it is
-      const about = Array.isArray(it.about) && it.about.length ? ` on ${(it.about as string[]).map((k) => keyArg(k)).join(', ')}` : ''
-      const who = it.author === 'agent' ? `note${about}`
-        : it.role === 'user' ? 'you' : `${String(it.name ?? it.role ?? '?')}${it.model ? ` (${it.model})` : ''}`
+      const who = messageWho(it)
       const text = textOf(it.content)
       const cause = typeof it.cause === 'string' && it.cause ? it.cause : ''
       // A turn that asked for the cause alone has no reply, only the cause.
@@ -599,6 +613,19 @@ export function itemLines(items: Array<Record<string, unknown>>): string[] {
     lines.push(`${head}${String(it.type ?? 'item')}`)
   }
   return lines
+}
+
+/**
+ * Who a history message is from, by its role: user is the human; assistant is an agent's note,
+ * a test run's evidence or a face. The premises it is about follow.
+ */
+export function messageWho(it: Record<string, unknown>): string {
+  const about = Array.isArray(it.about) && it.about.length ? ` on ${(it.about as string[]).map((k) => keyArg(k)).join(', ')}` : ''
+  if (it.role === 'user') return `human${about}`
+  if (it.kind === 'evidence') return `evidence${about}`
+  if (it.kind === 'note' || it.author === 'agent') return `note${about}`
+  if (it.name || it.model || it.author === 'face') return `${String(it.name ?? 'face')}${it.model ? ` (${it.model})` : ''}`
+  return `${String(it.role ?? '?')}${about}`
 }
 
 /** An earlier decision made while a changed key held another value, as the API lists it. */

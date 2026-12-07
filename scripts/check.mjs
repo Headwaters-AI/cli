@@ -62,7 +62,8 @@ import {pollCompileProgress, pollUntilPaused} from '../dist/poll.js'
 import {childPath} from '../dist/paths.js'
 import {score10} from '../dist/fidelity.js'
 import {resultLines, benchmarkHint} from '../dist/benchmark.js'
-import {parseWeightedDependsOn, entryText} from '../dist/conversation.js'
+import {parseWeightedDependsOn, entryText, refText, messageWho} from '../dist/conversation.js'
+import {formatOf} from '../dist/foreman.js'
 import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
@@ -1734,6 +1735,19 @@ eq('weighted depends_on: through --premise-depends-on', parsePremises(['task=1']
 eq('weighted depends_on: not on itself', /cannot depend on itself/.test((() => { try { parsePremises(['t=1'], [], [], ['t=t:or']); return '' } catch (e) { return e.message } })()), true)
 eq('premise role: test is taken', parsePremises(['t=1'], [], [], [], ['t=test'])[0].role, 'test')
 eq('premise role: rule is not', /role/.test((() => { try { parsePremises(['t=1'], [], [], [], ['t=rule']); return '' } catch (e) { return e.message } })()), true)
+eq('a record id reads as what it is; a key as written', [refText('dec_1'), refText('cho_2'), refText('opt_3'), refText('the menu')],
+  ['decision dec_1', 'options cho_2', 'option opt_3', 'the menu'])
+eq('an input it reads has no operator; a record in it reads as one', [entryText({id: 'dec_9', kind: 'and', link: 'on'}), entryText({id: 'k', kind: 'and', link: 'under'})],
+  ['decision dec_9', 'k (and)'])
+eq('premise lines: children it rests on, then the inputs it reads, records included',
+  premiseLines({w: {value: 'Red', status: 'unresolved', depends_on: [{id: 'c', kind: 'and', link: 'under'}, {id: 'the menu', kind: 'and', link: 'on'}, {id: 'opt_1', kind: 'and', link: 'on'}]}}),
+  ['premises:', '  w = "Red"  [unresolved; rests on c (and); reads the menu, option opt_1]'])
+eq('history messages by role: the human, a note, evidence, a face',
+  [messageWho({role: 'user', about: ['g']}), messageWho({role: 'assistant', kind: 'note', author: 'agent', about: ['g']}),
+    messageWho({role: 'assistant', kind: 'evidence', about: ['t']}), messageWho({role: 'assistant', name: 'alice', model: 'gpt-x'})],
+  ['human on g', 'note on g', 'evidence on t', 'alice (gpt-x)'])
+eq('state:get formats: --context, else the outline; --json wins', [formatOf({context: true}, false), formatOf({}, false), formatOf({context: true}, true)],
+  ['context', 'text', 'json'])
 eq('an edge prints with its kind and p', [entryText('a'), entryText({id: 'b', kind: 'or', p: 0.7}), entryText({id: 'c', kind: 'and', p: 0.5, decision: 'dec_1'})],
   ['a', 'b (or 0.7)', 'c (and 0.5 by dec_1)'])
 eq('premises print their weighted edges', premiseLines({task: {value: 'ship', status: 'stated', role: 'wanted',
@@ -1776,7 +1790,7 @@ const loggedItems = [
 ]
 eq('item lines: each message, decision and premise once, in order', itemLines(loggedItems), [
   'ci_2   premise  budget_usd = 50000   (the most we can spend)',
-  'ci_3   you: Worth a look?',
+  'ci_3   human: Worth a look?',
   'ci_4   alice (gpt-x): Yes, carefully.',
   '       cause: Money is tight.',
   'ci_6   alice (jev-1) decided: Sign the contract? -> no',
@@ -2315,6 +2329,10 @@ async function conversationsOverHttp() {
     eq('state:get --json: the raw fields', [seen.at(-1).url, JSON.parse(r.out).object], ['/v1/states/fs_1/items?format=json', 'list'])
     await runIn(dir, ['state:get', 'g', '--depth', '2', '--up'])
     eq('state:get --depth --up', seen.at(-1).url, '/v1/states/fs_1/items?key=g&format=text&depth=2&up=true')
+    await runIn(dir, ['state:get', 'g', '--up', '--context'])
+    eq('state:get --context: the same selection, written for a model', seen.at(-1).url, '/v1/states/fs_1/items?key=g&format=context&up=true')
+    r = await runIn(dir, ['state:get', '--context', '--problog'])
+    eq('state:get --context and --problog together are refused', r.code !== 0, true)
     await runIn(dir, ['state:edit', 't', '--status', 'verified', '--tested', 'Menu 2', '--evidence', 'ok', '--as', 'b1'])
     eq('premise:edit: a test run, the key in the path', [seen.at(-1).method, last('/v1/states/fs_1/items/t')],
       ['PATCH', {status: 'verified', tested: 'Menu 2', evidence: 'ok', as: 'b1'}])

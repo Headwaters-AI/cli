@@ -9,11 +9,13 @@ export default class StateGet extends ReplyCommand {
     'refuted or open, the next candidate to try, and what would prove it. With a key, that premise and its ' +
     'branch, numbered the same way, then every message linked to it in full (what the human said, notes, ' +
     'evidence): --depth N levels (default all), --up the path from its root down to it. --query: the premises ' +
-    'that best match a text, by meaning (limited to the branch when a key is given). Free.'
+    'that best match a text, by meaning (limited to the branch when a key is given). --context writes the same ' +
+    'selection for a model, each premise with what it says: send that to a model as the situation. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %>',
     '<%= config.bin %> <%= command.id %> --query "dietary needs"',
+    '<%= config.bin %> <%= command.id %> "the menu" --up --context',
     '<%= config.bin %> <%= command.id %> --problog > proof.pl',
     '<%= config.bin %> <%= command.id %> "the dinner is planned" --depth 2',
     '<%= config.bin %> <%= command.id %> "the menu" --up',
