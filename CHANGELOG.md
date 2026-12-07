@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.6
+
+- **Claims belong to an agent:** the session-start hook now sets `HEADWATERS_AGENT`, and every `hwai state:` write sends it as the writer. `hwai state:claim --release --agent <name>` releases every claim that agent holds, whether taken under that name or written with it; `--session` still works as its old name. The session-end hook releases the claims of the agent it names. A shell set up by an older hook keeps working.
+- **Faces no longer take tools:** `face:create` and `face:edit` no longer have `--tool`, and `face:get` no longer prints `default_tools`. Faces never used them. `catalog:backup` no longer writes tools, and `catalog:restore` leaves them out of an older backup and says so in one line.
+- **Ready for the API's new names:** `state:get "<key>"`, `state:choices`, `state:decide` and `state:refine` use the API's current names for a state and for reading one premise, so they keep working once the old names are gone.
+- **Help says what is there:** `state:items` no longer says it shows causes.
+
 ## 0.0.5
 
 - **Descriptions with line breaks stay whole:** a FACE.md or TEAM.md description that spans several lines (quoted, or a YAML `|` or `>` block) is now read as one value, the way YAML reads it. Before, each later line with a colon was taken as a key of its own and written back into the file. Values with line breaks are now written on one line with `\n`.
