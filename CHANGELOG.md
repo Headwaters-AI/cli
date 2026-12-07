@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.9
+
+- **The state written for a model:** `hwai state:get --context` prints the state as a model reads it: each premise with its role, status, what it says, what it means and what it reads, then its messages. It takes the same selection as the outline (a key, `--up`, `--depth`, `--query`). Send it to a model as the situation.
+- **Inputs can be records:** `state:add --on` and `state:edit --on` can name a decision, a choices item or an option (`dec_`, `cho_`, `opt_` ids) as well as premise keys. `state:items` shows the inputs a premise reads apart from the children it rests on, and names each record for what it is (`decision dec_...`, `option opt_...`).
+- **The history says who wrote each message:** `state:items` labels each message as the human's, a note, a test run's evidence or a face's reply, with the premises it is about. Before, every message read as "you".
+
 ## 0.0.8
 
 - **States keep items:** every `state:` command works on a state's items. `state:get` reads the state as it is now (the whole proof, one branch, or a search), and `state:items` lists its history, every write in order. A key may hold a `/`.
