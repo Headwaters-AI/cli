@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.5
+
+- **Descriptions with line breaks stay whole:** a FACE.md or TEAM.md description that spans several lines (quoted, or a YAML `|` or `>` block) is now read as one value, the way YAML reads it. Before, each later line with a colon was taken as a key of its own and written back into the file. Values with line breaks are now written on one line with `\n`.
+
 ## 0.0.4
 
 - **Sign in without a password:** `hwai account:login --device` shows a short code and a link; approve it on the website and the CLI is signed in. For subscribers: this sign-in spends your plan's allowance only, never credits, and cannot reach billing, API keys or closing the account. It renews itself for 30 days of use.
