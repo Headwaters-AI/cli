@@ -1956,7 +1956,7 @@ function refineStub(req, body, send) {
         candidates: p.op === 'or' ? p.children : null, next_to_try: p.op === 'or' ? (p.children[0] ?? null) : null}))
       return send(200, {object: 'list', data: [...data, ...R.messages], summary: []})
     }
-    return send(200, {object: 'state.items', format: 'text', text: refineText(q.get('key'), q.get('up') === 'true')})
+    return send(200, {object: 'state.items', format: q.get('format'), text: refineText(q.get('key'), q.get('up') === 'true')})
   }
   if (u.pathname === '/v1/states/fs_r/items' && req.method === 'POST') {
     const out = []
@@ -2389,6 +2389,11 @@ async function conversationsOverHttp() {
       model.every((c) => ['state_id', 'conversation', 'depends_on', 'premise', 'into', 'kind', 'options', 'weigh'].every((f) => !(f in c.body))
         && typeof (c.url === '/v1/choices' ? c.body.state : c.body.input) === 'string'), true)
     const asks = R.calls.filter((c) => c.url === '/v1/choices')
+    // every read the loop makes is context or json; only the view printed at the end is the outline
+    const reads = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r/items?') && !/query=/.test(c.url))
+    eq('refine: every situation is the state as a model reads it (format context); the closing view is the outline',
+      [reads.slice(0, -1).every((c) => /format=(context|json)/.test(c.url)), reads.some((c) => /format=context/.test(c.url)),
+        /format=/.test(reads.at(-1).url)], [true, true, false])
     eq('refine: the conditions prompt is shown the path down to g, not what refines it', [asks[0].body.state, /broken into the conditions/.test(asks[0].body.instructions)], ['[ ] g', true])
     eq('refine: the judges run on clef before anything is written', [firstJudge < firstWrite, R.calls[firstJudge].body.model], [true, '@cook:maestro-1/clef'])
     eq('refine: only what passed both judges is written, named by the face\'s own name for it, the lead off',

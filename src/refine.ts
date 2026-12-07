@@ -1,7 +1,7 @@
 /**
  * state:refine, state:choices and state:decide: a fixed loop of billed calls to
- * /v1/choices and /v1/decisions, which read no state. Each call is sent the state's text (GET
- * /v1/states/{id}/items) as its situation, and what comes back is written into the state as
+ * /v1/choices and /v1/decisions, which read no state. Each call is sent the state as a model reads it
+ * (GET /v1/states/{id}/items?format=context) as its situation, and what comes back is written into the state as
  * items: premises under the one refined, `choices` items for what the face proposed, `decision`
  * items for what was decided, and each candidate's p.
  *
@@ -317,10 +317,11 @@ export class Loop {
     return out
   }
 
-  /** The state's text, as it goes to a face as the situation: the whole state, one premise's
-   * branch, or with `up` the path from its root down to it. */
+  /** The state as a model reads it (format context: each premise with its role, status, what it
+   * says and what it means), as it goes to a face as the situation: the whole state, one
+   * premise's branch, or with `up` the path from its root down to it. */
   async text(key?: string, up = false): Promise<string> {
-    const params: Record<string, string> = {format: 'text'}
+    const params: Record<string, string> = {format: 'context'}
     if (key !== undefined) params.key = key
     if (key !== undefined && up) params.up = 'true'
     const d = await this.send('GET', this.state('/items'), {params})
