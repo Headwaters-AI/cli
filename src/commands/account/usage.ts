@@ -9,8 +9,8 @@ export default class BillingUsage extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     'group-by': Flags.string({
-      description: 'Group results',
-      options: ['api_key', 'model', 'llm', 'date'],
+      description: 'Group results: by face (the default), API key, model or date',
+      options: ['face', 'api_key', 'model', 'llm', 'date'],
     }),
     from: Flags.string({description: 'Start date (YYYY-MM-DD)'}),
     to: Flags.string({description: 'End date (YYYY-MM-DD)'}),
@@ -21,6 +21,7 @@ export default class BillingUsage extends BaseCommand {
     const client = this.makeClient(flags)
 
     const groupByMap: Record<string, string> = {
+      face: 'face',
       api_key: 'api_key_id',
       model: 'llm_model',
       llm: 'llm_model',
@@ -61,7 +62,7 @@ export default class BillingUsage extends BaseCommand {
 
     const n = (v: unknown) => (typeof v === 'number' ? v.toLocaleString('en-US') : '-')
     const label = (r: Record<string, unknown>) => String(r.group_label ?? r.group_key ?? '(none)')
-    const head = (groupBy ?? 'api_key').toUpperCase()
+    const head = (groupBy ?? 'face').toUpperCase()
     const sum = (k: string) => rows.reduce((a, r) => a + (typeof r[k] === 'number' ? (r[k] as number) : 0), 0)
     const cols = [head, 'REQUESTS', 'INPUT', 'OUTPUT', 'COST']
     const body = rows.map((r) => [label(r), n(r.request_count), n(r.input_tokens), n(r.output_tokens), usd(r.total_cost_usd)])

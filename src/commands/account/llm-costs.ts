@@ -39,7 +39,7 @@ export default class BillingLlmCosts extends BaseCommand {
     return data
   }
 
-  /** One line per model, cheapest first within each lab, with the markup said once. */
+  /** One line per model, cheapest first within each lab. */
   private async printTable(
     client: ReturnType<typeof this.makeClient>,
     rows: Array<Record<string, unknown>>,
@@ -59,18 +59,8 @@ export default class BillingLlmCosts extends BaseCommand {
     })
     for (const line of table(['MODEL', 'LAB', 'IN /1M', 'OUT /1M', 'OTHER', 'YOU SPENT'], body, new Set(['IN /1M', 'OUT /1M', 'YOU SPENT']))) this.log(line)
 
-    // Each row says its own markup and whether its prices already include it.
     this.log('')
-    const rates = new Set(rows.map((r) => `${r.markup_rate}|${r.prices_include_markup}`))
-    const [rate, included] = [rows[0].markup_rate, rows[0].prices_include_markup]
-    if (rates.size === 1 && typeof rate === 'number') {
-      const pct = `${Math.round(rate * 1000) / 10}%`
-      this.log(included === true
-        ? `Prices are per million tokens and already include the ${pct} markup.`
-        : `Listed prices, per million tokens. Requests are charged at these plus a ${pct} markup.`)
-    } else {
-      this.log('Prices are per million tokens. Markups differ by model; see markup_rate and prices_include_markup in --json.')
-    }
+    this.log('Prices are per million tokens, as charged: nothing is added to them.')
 
     for (const line of await this.facesPrices(client)) this.log(line)
   }
@@ -89,19 +79,18 @@ export default class BillingLlmCosts extends BaseCommand {
     for (const m of models) {
       const per = m.input_cost_per_million_tokens
       if (typeof per !== 'number') continue
-      const markup = m.markup_applies === false ? ', no markup' : ''
       if (m.kind === 'compile') {
         const inc = m.included_tokens_per_month as Record<string, unknown> | undefined
         const plans = inc
           ? Object.entries(inc).filter(([, n]) => typeof n === 'number' && n > 0).map(([p, n]) => `${p[0].toUpperCase()}${p.slice(1)} ${(n as number).toLocaleString('en-US')}`)
           : []
         lines.push(
-          `Compiling (${m.id}): $${per} per million source tokens compiled${markup}.` +
+          `Compiling (${m.id}): $${per} per million source tokens compiled.` +
             (plans.length > 0 ? ` Included each month: ${plans.join(', ')} tokens; past that, credits pay.` : ''),
         )
       } else if (m.kind === 'upstream') {
         const out = m.output_cost_per_million_tokens
-        lines.push(`${m.id} on choices: $${per} per million input tokens${typeof out === 'number' ? `, $${out} per million output` : ''}${markup}.`)
+        lines.push(`${m.id} on choices: $${per} per million input tokens${typeof out === 'number' ? `, $${out} per million output` : ''}.`)
         const st = m.steering as Record<string, unknown> | null | undefined
         if (st && typeof st.input_cost_per_million_tokens === 'number') {
           lines.push(`${m.id} steering chat and decisions: $${st.input_cost_per_million_tokens} per million input tokens plus $${st.cost_per_call_usd} a call, no output charge.`)

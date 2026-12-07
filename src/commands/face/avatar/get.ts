@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
-import {seg} from '../../../utils.js'
+import {seg, shownFace} from '../../../utils.js'
 
 export default class FaceAvatarGet extends BaseCommand {
   static description =
@@ -29,7 +29,7 @@ export default class FaceAvatarGet extends BaseCommand {
 
   static args = {
     face_id: Args.string({
-      description: 'Face alias, or owner:alias for a face published by or shared from another account',
+      description: 'The face, as @owner~alias (your own: @you~alias, or its alias alone)',
       required: true,
     }),
   }
@@ -54,7 +54,7 @@ export default class FaceAvatarGet extends BaseCommand {
       if (err instanceof HwAPIError) {
         if (err.statusCode === 404) {
           this.error(
-            `No avatar for '${args.face_id}'. See what it has with: hwai face:avatar:list ${args.face_id}`,
+            `No avatar for ${shownFace(args.face_id)}. See what it has with: hwai face:avatar:list ${shownFace(args.face_id)}`,
           )
         }
         this.error(`HTTP ${err.statusCode}: ${err.message}`)
@@ -112,7 +112,7 @@ export default class FaceAvatarGet extends BaseCommand {
       )
       if (report.stale === true) {
         this.log('  This image no longer matches the face as it is compiled now.')
-        this.log(`  A current one has to be generated, which bills: hwai face:avatar:make ${args.face_id} --allow-paid`)
+        this.log(`  A current one has to be generated, which bills: hwai face:avatar:make ${shownFace(args.face_id)} --allow-paid`)
       }
     }
 

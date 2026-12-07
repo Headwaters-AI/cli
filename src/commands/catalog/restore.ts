@@ -12,7 +12,8 @@ interface BackupFace {
   name: string
   description?: string | null
   basic_facts: Record<string, string> | null
-  default_model: string | null
+  /** Written by older backups; faces no longer take a default model, so it is not sent. */
+  default_model?: string | null
   /** Written by older backups; faces no longer take tools, so it is not sent. */
   default_tools?: string[]
   formula: string | null
@@ -92,6 +93,10 @@ export default class CatalogRestore extends BaseCommand {
     if (withTools > 0 && !json) {
       process.stderr.write(`Note: ${withTools} face(s) in this backup list tools. Faces no longer take tools, so they are left out.\n\n`)
     }
+    const withModel = backup.faces.filter((f) => typeof f.default_model === 'string' && f.default_model).length
+    if (withModel > 0 && !json) {
+      process.stderr.write(`Note: ${withModel} face(s) in this backup name a default model. Faces no longer take one, so it is left out.\n\n`)
+    }
 
     const catalog = new CatalogService()
     let facesCreated = 0
@@ -119,7 +124,7 @@ export default class CatalogRestore extends BaseCommand {
       // Post tags
       if (face.tags && face.tags.length > 0) {
         try {
-          await client.post(`/v1/iam/${seg(face.alias)}/tags`, {body: {tags: face.tags}})
+          await client.post(`/v1/faces/${seg(face.alias)}/tags`, {body: {tags: face.tags}})
         } catch { /* non-fatal */ }
       }
 
@@ -231,13 +236,13 @@ export default class CatalogRestore extends BaseCommand {
             } catch { /* non-fatal */ }
           }
 
-          // Add members (resolve aliases to iam_ids)
+          // Add members (resolve aliases to face ids)
           for (const alias of group.members) {
             try {
               const face = await client.get(`/v1/faces/${seg(alias)}`) as Record<string, unknown>
-              const iamId = (face.uid ?? face.id ?? face.iam_id) as string
-              if (iamId) {
-                await client.post(`/v1/groups/${seg(groupId)}/members`, {body: {iam_id: iamId}})
+              const faceId = (face.uid ?? face.id) as string
+              if (faceId) {
+                await client.post(`/v1/groups/${seg(groupId)}/members`, {body: {face_id: faceId}})
               }
             } catch { /* member may not exist yet */ }
           }
@@ -285,10 +290,8 @@ export default class CatalogRestore extends BaseCommand {
     if (face.profile_addendum) payload.profile_addendum = face.profile_addendum
     if (face.formula) {
       payload.formula = face.formula
-      if (face.default_model) payload.default_model = face.default_model
     } else {
       if (face.basic_facts && Object.keys(face.basic_facts).length > 0) payload.basic_facts = face.basic_facts
-      if (face.default_model) payload.default_model = face.default_model
     }
 
     try {

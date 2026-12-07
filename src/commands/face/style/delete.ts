@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {STYLE_FACES_PATH} from '../../../style.js'
-import {faceStyles, seg} from '../../../utils.js'
+import {faceStyles, seg, shownFace} from '../../../utils.js'
 
 export default class StyleDelete extends BaseCommand {
   static description =
@@ -50,7 +50,7 @@ export default class StyleDelete extends BaseCommand {
             ? `the ${media[0]} style build`
             : 'the style build'
       const what =
-        `This deletes ${scope} of '${args.alias}'. Its documents, threads and uploaded material are kept, ` +
+        `This deletes ${scope} of ${shownFace(args.alias)}. Its documents, threads and uploaded material are kept, ` +
         'and so is what it learned from them.'
       await this.confirmOrRefuse(`${what}\nDelete?`, false)
     }
@@ -72,15 +72,15 @@ export default class StyleDelete extends BaseCommand {
         if (err.errorCode === 'style_delete_ambiguous' || err.statusCode === 409) {
           this.error(
             `${err.message}\n` +
-              `Name one:  hwai face:style:delete ${args.alias} --medium <medium>\n` +
-              `Or all:    hwai face:style:delete ${args.alias} --all\n` +
-              `See what it has: hwai face:style:versions ${args.alias}`,
+              `Name one:  hwai face:style:delete ${shownFace(args.alias)} --medium <medium>\n` +
+              `Or all:    hwai face:style:delete ${shownFace(args.alias)} --all\n` +
+              `See what it has: hwai face:style:versions ${shownFace(args.alias)}`,
           )
         }
         if (err.errorCode === 'style_medium_unavailable') {
-          this.error(`${err.message}\nSee what it has: hwai face:style:versions ${args.alias}`)
+          this.error(`${err.message}\nSee what it has: hwai face:style:versions ${shownFace(args.alias)}`)
         }
-        if (err.statusCode === 404) this.error(`No face named '${args.alias}'. It does not exist, or is not yours.`)
+        if (err.statusCode === 404) this.error(`No face named ${shownFace(args.alias)}. It does not exist, or is not yours.`)
         this.error(`HTTP ${err.statusCode}: ${err.message}`)
       }
       throw err
@@ -93,10 +93,10 @@ export default class StyleDelete extends BaseCommand {
     const medium = data.medium as string | undefined
     this.log(
       scoped && medium
-        ? `Deleted the ${medium} style build of '${args.alias}'. Its other styles, its sources and what it learned from them are untouched.`
-        : `Deleted the style builds of '${args.alias}'. Its sources and what it learned from them are untouched.`,
+        ? `Deleted the ${medium} style build of ${shownFace(args.alias)}. Its other styles, its sources and what it learned from them are untouched.`
+        : `Deleted the style builds of ${shownFace(args.alias)}. Its sources and what it learned from them are untouched.`,
     )
-    this.log(`Build it again with: hwai face:style:make ${args.alias} --all`)
+    this.log(`Build it again with: hwai face:style:make ${shownFace(args.alias)} --all`)
     return data
   }
 

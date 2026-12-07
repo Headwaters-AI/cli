@@ -18,7 +18,6 @@ export default class FaceCreate extends BaseCommand {
         '(for example "tax law", or "my own voice")',
     }),
     tag: Flags.string({description: 'Tag label (repeatable, lowercase)', multiple: true}),
-    'default-model': Flags.string({description: 'Default LLM for chat (e.g. gpt-4o-mini, claude-sonnet-4-6)'}),
     formula: Flags.string({description: 'Boolean formula over owned concrete face aliases (e.g. "a | b", "(a | b) - c"). Creates a composite face, which has no name or personal facts of its own in a chat: only what shapes the answer is combined.'}),
     attr: Flags.string({
       description:
@@ -57,7 +56,6 @@ export default class FaceCreate extends BaseCommand {
 
     if (flags.formula) {
       payload.formula = flags.formula
-      if (flags['default-model']) payload.default_model = flags['default-model']
     } else {
       const parsedAttrs: Record<string, string> = {}
       for (const a of flags.attr ?? []) {
@@ -66,7 +64,6 @@ export default class FaceCreate extends BaseCommand {
         parsedAttrs[a.slice(0, idx).trim()] = a.slice(idx + 1).trim()
       }
       if (Object.keys(parsedAttrs).length > 0) payload.basic_facts = parsedAttrs
-      if (flags['default-model']) payload.default_model = flags['default-model']
     }
 
     let data: unknown
@@ -86,7 +83,7 @@ export default class FaceCreate extends BaseCommand {
     const tags = flags.tag ?? []
     if (tags.length > 0) {
       try {
-        await client.post(`/v1/iam/${seg(flags.alias)}/tags`, {body: {tags}})
+        await client.post(`/v1/faces/${seg(flags.alias)}/tags`, {body: {tags}})
         face.tags = tags
       } catch (err) {
         // The rest saved, but a request that half failed must not exit 0.
@@ -108,7 +105,6 @@ export default class FaceCreate extends BaseCommand {
         basic_facts: face.attributes as Record<string, string> | null,
         tags: (face.tags as string[]) ?? undefined,
         description: (face.description as string) ?? flags.description ?? undefined,
-        default_model: face.default_model as string | undefined,
         formula: face.formula as string | undefined,
       } as any)
     } catch { /* catalog errors are non-fatal */ }

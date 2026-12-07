@@ -1,7 +1,7 @@
 import {Args} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {seg} from '../../utils.js'
+import {seg, shownFace} from '../../utils.js'
 
 export default class FaceUnpublish extends BaseCommand {
   static description =
@@ -30,7 +30,7 @@ export default class FaceUnpublish extends BaseCommand {
     }
 
     if (this.jsonEnabled()) return data
-    this.log(`'${args.alias}' is no longer published.`)
+    this.log(`${shownFace(args.alias)} is no longer published.`)
     return data
   }
 }

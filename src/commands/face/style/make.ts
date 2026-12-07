@@ -2,6 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {codexEligible} from '../../../routing.js'
+import {shownFace} from '../../../utils.js'
 import {
   BUILDS_PATH,
   LIVE_THREAD_MEDIUM,
@@ -85,7 +86,7 @@ export default class StyleMake extends BaseCommand {
     if (!flags.all && (!flags.source || flags.source.length === 0)) {
       this.error(
         'Name what to build from: --source <id> (repeatable), or --all for everything ready.\n' +
-          `See what is available with: hwai face:sources ${args.alias}`,
+          `See what is available with: hwai face:sources ${shownFace(args.alias)}`,
       )
     }
     if (flags.all && flags.source?.length) {
@@ -112,7 +113,7 @@ export default class StyleMake extends BaseCommand {
     }
     if (!json) {
       process.stderr.write(
-        `Building a style for '${args.alias}' from ${sources.length} source(s)${flags.model ? ` using ${flags.model}` : ''}.\n`,
+        `Building a style for ${shownFace(args.alias)} from ${sources.length} source(s)${flags.model ? ` using ${flags.model}` : ''}.\n`,
       )
     }
 
@@ -140,8 +141,8 @@ export default class StyleMake extends BaseCommand {
     for (const line of formatBuildReport(final)) this.log(line)
     this.log('')
     // A built style is applied on chat, chosen for each request by its medium.
-    this.log(`'${args.alias}' has built a style. Chat with the face uses it when a request is in that medium.`)
-    this.log(`Go back to the previous style: hwai face:style:revert ${args.alias} --yes`)
+    this.log(`${shownFace(args.alias)} has built a style. Chat with the face uses it when a request is in that medium.`)
+    this.log(`Go back to the previous style: hwai face:style:revert ${shownFace(args.alias)} --yes`)
     return final
   }
 

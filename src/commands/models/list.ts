@@ -3,7 +3,7 @@ import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {table} from '../../utils.js'
 
-const KINDS = ['upstream', 'chat', 'decision', 'compile', 'image', 'transcription']
+const KINDS = ['upstream', 'chat', 'decision', 'compile', 'image']
 
 export default class ModelsList extends BaseCommand {
   static description =
@@ -95,7 +95,7 @@ export default class ModelsList extends BaseCommand {
       if (st && typeof st === 'object' && typeof st.input_cost_per_million_tokens === 'number') {
         notes.push(
           `${m.id}: steering a face over a downstream model (chat, decide) costs $${st.input_cost_per_million_tokens} per million ` +
-            `input tokens plus $${st.cost_per_call_usd} a call, with no output charge; the downstream model is billed at its listed price plus the markup.`,
+            `input tokens plus $${st.cost_per_call_usd} a call, with no output charge; the downstream model is billed at its listed price.`,
         )
       }
       const inc = m.included_tokens_per_month as Record<string, unknown> | null | undefined

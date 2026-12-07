@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
-import {seg} from '../../../utils.js'
+import {seg, shownFace} from '../../../utils.js'
 
 export default class StyleUpload extends BaseCommand {
   static description =
@@ -68,7 +68,7 @@ export default class StyleUpload extends BaseCommand {
     )
 
     const params = new URLSearchParams({type: flags.type})
-    // per_thread is the medium-neutral spelling; emails_per_thread still works.
+    // per_thread is the medium-neutral spelling (emails_per_thread is refused).
     if (flags.type !== 'thread_json') params.set('per_thread', String(flags['messages-per-thread']))
     if (flags.strict) params.set('strict', 'true')
 
@@ -80,7 +80,7 @@ export default class StyleUpload extends BaseCommand {
       )) as Record<string, unknown>
     } catch (err) {
       if (err instanceof HwAPIError) {
-        if (err.statusCode === 404) this.error(`No face named '${args.alias}'. It does not exist, or is not yours.`)
+        if (err.statusCode === 404) this.error(`No face named ${shownFace(args.alias)}. It does not exist, or is not yours.`)
         if (err.statusCode === 422 && flags.strict) {
           this.error(`HTTP 422: ${err.message}\nDrop --strict to skip invalid messages instead of refusing the upload.`)
         }
@@ -109,12 +109,12 @@ export default class StyleUpload extends BaseCommand {
     }
     this.log('')
     if (medium) {
-      this.log(`Build the style: hwai face:style:make ${args.alias} --all`)
+      this.log(`Build the style: hwai face:style:make ${shownFace(args.alias)} --all`)
     } else {
       this.log('These threads have NO medium, so no style can be built from them until one is set.')
       this.log('That happens when one file mixes media, or when the messages declared none.')
       this.log('Upload one medium per file, or set it: hwai face:thread:edit <id> --medium <medium>')
-      this.log(`Inspect what landed: hwai face:sources ${args.alias} --type thread`)
+      this.log(`Inspect what landed: hwai face:sources ${shownFace(args.alias)} --type thread`)
     }
     return data
   }

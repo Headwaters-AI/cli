@@ -3,7 +3,7 @@ import {BaseCommand} from '../../base.js'
 import {resolveBaseUrl} from '../../config.js'
 import {HwAPIError} from '../../client.js'
 import {score10} from '../../fidelity.js'
-import {faceStyles, renameFaceFields, resolveFace, isMeAlias, ME_MISSING, seg} from '../../utils.js'
+import {faceStyles, renameFaceFields, resolveFace, isMeAlias, ME_MISSING, seg, shownFace} from '../../utils.js'
 
 interface FaceObject {
   alias: string
@@ -14,7 +14,6 @@ interface FaceObject {
   created: number
   formula?: string | null
   basic_facts?: Record<string, unknown> | null
-  default_model?: string | null
   profile_addendum?: string | null
   /** The media the face has a built style for; empty when none. */
   styles?: string[] | null
@@ -33,8 +32,8 @@ interface FaceObject {
 
 export default class FaceGet extends BaseCommand {
   static description =
-    'Get details for a face, by alias or owner:alias. A published or shared face is reachable under the ' +
-    'owner:alias address (in a model it is written @owner~alias); it is shown with a note that you do not own it.'
+    'Get details for a face, written with its owner: @you~alias for your own, @owner~alias for a published or ' +
+    'shared face, which is shown with a note that you do not own it.'
 
   static flags = {
     ...BaseCommand.baseFlags,
@@ -48,7 +47,7 @@ export default class FaceGet extends BaseCommand {
 
   static args = {
     face_id: Args.string({
-      description: 'Face alias, or owner:alias for a face published by or shared from another account',
+      description: 'The face, as @owner~alias (your own: @you~alias, or its alias alone)',
       required: true,
     }),
   }
@@ -81,15 +80,15 @@ export default class FaceGet extends BaseCommand {
           // must not be reported as one.
           if (args.face_id.includes(':')) {
             this.error(
-              `Could not find '${args.face_id}' in the face listing.\n` +
+              `Could not find ${shownFace(args.face_id)} in the face listing.\n` +
                 'A published face can be reachable before it appears there, so this may not mean it does ' +
-                `not exist. If you know the handle, try it directly: hwai maestro:choices --face ${args.face_id} --state "..."`,
+                `not exist. If you know the handle, try it directly: hwai maestro:choices --face ${shownFace(args.face_id)} --state "..."`,
             )
           }
           if (isMeAlias(args.face_id)) this.error(ME_MISSING)
           this.error(
-            `No face '${args.face_id}'. If it belongs to another account, name it as owner:alias, ` +
-              'the same address chat uses. Find it with: hwai face:list --public',
+            `No face ${shownFace(args.face_id)}. Write a face with its owner, as @owner~alias, ` +
+              'the same way chat names it. Find it with: hwai face:list --public',
           )
         }
         this.error(`HTTP ${err.statusCode}: ${err.message}`)
@@ -117,7 +116,7 @@ export default class FaceGet extends BaseCommand {
       // Say plainly that this is someone else's, and how it can be used.
       if (!resolved.owned) {
         this.log(`access:    not yours; reachable because it is published or shared with you`)
-        this.log(`address:   ${resolved.handle}@<model>  (chat, or a group member; only its owner can edit it)`)
+        this.log(`address:   ${shownFace(resolved.handle)}  (as --face, in a model or as a group member; only its owner can edit it)`)
       }
       if (typeof f.created === 'number') this.log(`created:   ${new Date(f.created * 1000).toISOString().slice(0, 10)}`)
       // When the face itself last changed. Its compiled material moves on its
@@ -147,7 +146,7 @@ export default class FaceGet extends BaseCommand {
       let tags = (data as {tags?: string[] | null}).tags
       if (!tags && resolved.owned) {
         try {
-          tags = ((await client.get(`/v1/iam/${seg(String(f.alias))}/tags`)) as {tags?: string[]}).tags ?? null
+          tags = ((await client.get(`/v1/faces/${seg(String(f.alias))}/tags`)) as {tags?: string[]}).tags ?? null
         } catch { /* leave them out */ }
       }
       if (tags && tags.length > 0) this.log(`tags:      ${tags.join(', ')}`)
@@ -163,7 +162,6 @@ export default class FaceGet extends BaseCommand {
             this.log(`  ${k}: ${v}`)
           }
         }
-        if (f.default_model) this.log(`default_model: ${f.default_model}`)
       }
       if (f.profile_addendum) {
         const text = f.profile_addendum

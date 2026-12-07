@@ -3,12 +3,12 @@ import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {chatgptLinked} from '../../style.js'
 
-const VALID_KEYS = ['api_fallback', 'default_model', 'auto_style', 'auto_style_thresholds']
+const VALID_KEYS = ['api_fallback', 'auto_style', 'auto_style_thresholds']
 const AUTO_STYLE_VALUES = ['on', 'off', 'default']
 
 export default class AccountPreferences extends BaseCommand {
   static description =
-    'View or update account preferences: api_fallback, default_model, auto_style and ' +
+    'View or update account preferences: api_fallback, auto_style and ' +
     'auto_style_thresholds. auto_style builds each face\'s style on its own once it has enough of its ' +
     'own writing in a medium. It is on by default on Connect and Pro, and off on Free. A build runs at no ' +
     'charge on Connect or Pro with ChatGPT linked, and is otherwise charged to credits, so turning it on ' +
@@ -37,7 +37,6 @@ export default class AccountPreferences extends BaseCommand {
 
   static examples = [
     'hwai account:preferences',
-    'hwai account:preferences default_model gpt-5.4',
     'hwai account:preferences api_fallback true',
     'hwai account:preferences auto_style off',
     'hwai account:preferences auto_style default',

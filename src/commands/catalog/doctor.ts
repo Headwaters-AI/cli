@@ -230,8 +230,8 @@ export default class CatalogDoctor extends BaseCommand {
       try {
         const membersResp = await client.get(`/v1/groups/${seg(groupId)}/members`) as {data?: Array<Record<string, unknown>>}
         memberAliases = (membersResp.data ?? []).map(m => {
-          const iamId = m.iam_id as string
-          return uidToAlias.get(iamId) ?? iamId
+          const faceId = (m.face_id ?? m.iam_id) as string
+          return uidToAlias.get(faceId) ?? faceId
         })
       } catch { /* proceed */ }
 

@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {BENCHMARK_RUNS, benchmarkError, followRun, runLines} from '../../../benchmark.js'
-import {usd} from '../../../utils.js'
+import {usd, shownFace} from '../../../utils.js'
 
 export default class BenchmarkStart extends BaseCommand {
   static description =
@@ -57,7 +57,7 @@ export default class BenchmarkStart extends BaseCommand {
 
     if (flags['dry-run']) {
       if (this.jsonEnabled()) return data
-      this.log(`About ${usd(data.estimated_usd)} for ${data.rounds} rounds on '${args.alias}', from credits.`)
+      this.log(`About ${usd(data.estimated_usd)} for ${data.rounds} rounds on ${shownFace(args.alias)}, from credits.`)
       if (data.note) this.log(String(data.note))
       return data
     }

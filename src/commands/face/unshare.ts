@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {seg} from '../../utils.js'
+import {seg, shownFace} from '../../utils.js'
 
 export default class FaceUnshare extends BaseCommand {
   static description = 'Revoke access to a shared face. Takes effect immediately. There is no grace period.'
@@ -39,7 +39,7 @@ export default class FaceUnshare extends BaseCommand {
     }
 
     if (current.length === 0) {
-      if (!json) this.log(`'${args.alias}' is not shared with anyone.`)
+      if (!json) this.log(`${shownFace(args.alias)} is not shared with anyone.`)
       return {alias: args.alias, shared_with: []}
     }
 
@@ -51,13 +51,13 @@ export default class FaceUnshare extends BaseCommand {
       // The list stores canonical usernames, so an email that granted access will
       // not match here. Say that rather than reporting a bare "not found".
       this.error(
-        `None of those accounts are on '${args.alias}'. Currently shared with: ${current.join(', ')}.\n` +
+        `None of those accounts are on ${shownFace(args.alias)}. Currently shared with: ${current.join(', ')}.\n` +
           'The list stores usernames, so revoke by username even if you shared by email.',
       )
     }
 
     if (!flags.yes) {
-      this.error(`This revokes ${removed.join(', ')} from '${args.alias}', immediately. Re-run with --yes.`)
+      this.error(`This revokes ${removed.join(', ')} from ${shownFace(args.alias)}, immediately. Re-run with --yes.`)
     }
 
     let data: unknown
@@ -70,7 +70,7 @@ export default class FaceUnshare extends BaseCommand {
 
     if (json) return data
     this.log(`Revoked: ${removed.join(', ')}`)
-    this.log(next.length > 0 ? `Still shared with: ${next.join(', ')}` : `'${args.alias}' is no longer shared with anyone.`)
+    this.log(next.length > 0 ? `Still shared with: ${next.join(', ')}` : `${shownFace(args.alias)} is no longer shared with anyone.`)
     return data
   }
 }

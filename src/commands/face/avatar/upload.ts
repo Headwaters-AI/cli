@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
-import {seg} from '../../../utils.js'
+import {seg, shownFace} from '../../../utils.js'
 
 interface AvatarUpload {
   alias: string
@@ -89,8 +89,8 @@ export default class FaceAvatarUpload extends BaseCommand {
       // worth saying here rather than leaving someone to wonder why nothing
       // changed.
       this.log('')
-      this.log(`Serve it with: hwai face:avatar:get ${args.face_id} --prefer uploaded`)
-      this.log(`Remove it with: hwai face:avatar:delete ${args.face_id}`)
+      this.log(`Serve it with: hwai face:avatar:get ${shownFace(args.face_id)} --prefer uploaded`)
+      this.log(`Remove it with: hwai face:avatar:delete ${shownFace(args.face_id)}`)
     }
 
     return data

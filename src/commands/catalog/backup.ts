@@ -10,7 +10,6 @@ interface BackupFace {
   name: string
   description: string | null
   basic_facts: Record<string, string> | null
-  default_model: string | null
   formula: string | null
   tags: string[]
   documents: Array<{label: string | null; content: string; perspective: string | null; medium: string | null}>
@@ -85,7 +84,6 @@ export default class CatalogBackup extends BaseCommand {
         name: face.name as string,
         description: (face.description as string) ?? null,
         basic_facts: face.basic_facts ? flattenAttributes(face.basic_facts as Record<string, unknown>) : null,
-        default_model: (face.default_model as string) ?? null,
         formula: (face.formula as string) ?? null,
         tags,
         documents: [],
@@ -165,8 +163,8 @@ export default class CatalogBackup extends BaseCommand {
           }
 
           for (const m of members) {
-            const iamId = m.iam_id as string
-            const alias = uidToAlias.get(iamId) ?? iamId
+            const faceId = (m.face_id ?? m.iam_id) as string
+            const alias = uidToAlias.get(faceId) ?? faceId
             memberAliases.push(alias)
           }
         } catch {

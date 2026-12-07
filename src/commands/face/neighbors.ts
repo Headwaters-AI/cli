@@ -20,7 +20,7 @@ interface NeighborsResponse {
 export default class FaceNeighbors extends BaseCommand {
   static description =
     'Find the most similar or dissimilar owned faces to a given face. The face to compare against may be ' +
-    'one of yours, or a published or shared face named as owner:alias; the faces it is ranked against are ' +
+    'one of yours, or a published or shared face named as @owner~alias; the faces it is ranked against are ' +
     'always your own. The face needs something compiled. Similarity runs from -1 to 1, and is rounded to one ' +
     'decimal place when the face compared against is not yours.'
 
@@ -41,7 +41,7 @@ export default class FaceNeighbors extends BaseCommand {
 
   static args = {
     face_id: Args.string({
-      description: 'Face alias, or owner:alias for a face published by or shared from another account',
+      description: 'The face, as @owner~alias (your own: @you~alias, or its alias alone)',
       required: true,
     }),
   }

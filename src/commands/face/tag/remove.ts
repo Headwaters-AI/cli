@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {CatalogService} from '../../../catalog.js'
-import {seg} from '../../../utils.js'
+import {seg, shownFace} from '../../../utils.js'
 
 export default class FaceTagRemove extends BaseCommand {
   static description = 'Remove a tag from a face'
@@ -27,11 +27,11 @@ export default class FaceTagRemove extends BaseCommand {
 
     let data: unknown
     try {
-      data = await client.delete(`/v1/iam/${seg(args.alias)}/tags/${seg(tag)}`)
+      data = await client.delete(`/v1/faces/${seg(args.alias)}/tags/${seg(tag)}`)
     } catch (err) {
       if (err instanceof HwAPIError) {
         if (err.statusCode === 403) {
-          this.error(`Forbidden: face '${args.alias}' is not owned by the current account. Run \`hwai catalog:doctor --fix\` to sync.`)
+          this.error(`Forbidden: face ${shownFace(args.alias)} is not owned by the current account. Run \`hwai catalog:doctor --fix\` to sync.`)
         }
         this.error(`HTTP ${err.statusCode}: ${err.message}`)
       }
@@ -40,11 +40,11 @@ export default class FaceTagRemove extends BaseCommand {
 
     // Refresh tags in local catalog
     try {
-      const tagResp = await client.get(`/v1/iam/${seg(args.alias)}/tags`) as {tags?: string[]}
+      const tagResp = await client.get(`/v1/faces/${seg(args.alias)}/tags`) as {tags?: string[]}
       new CatalogService().updateTags(args.alias, tagResp.tags ?? [])
     } catch { /* non-fatal */ }
 
-    if (!this.jsonEnabled()) this.log(`Removed tag '${tag}' from ${args.alias}`)
+    if (!this.jsonEnabled()) this.log(`Removed tag '${tag}' from ${shownFace(args.alias)}`)
     return data
   }
 }

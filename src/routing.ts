@@ -17,7 +17,7 @@ interface RawModel {
   provider?: string
   endpoint?: string
   codex_eligible?: boolean
-  /** chat | decision | image | transcription. Absent in caches written before the field. */
+  /** chat | decision | image. Absent in caches written before the field. */
   kind?: string
 }
 

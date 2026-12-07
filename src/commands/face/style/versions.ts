@@ -1,6 +1,6 @@
 import {Args} from '@oclif/core'
 import {BaseCommand} from '../../../base.js'
-import {ownsFace} from '../../../utils.js'
+import {ownsFace, shownFace} from '../../../utils.js'
 import {HwAPIError} from '../../../client.js'
 import {EXIT_NO_SUCH_FACE, VERSIONS_PATH, faceExists} from '../../../style.js'
 
@@ -48,15 +48,15 @@ export default class StyleVersions extends BaseCommand {
           // Versions are the owner's to see and make; telling someone to
           // build a style on another account's face sends them to a refusal.
           if ((await ownsFace(client, args.alias)) === false) {
-            this.log(`'${args.alias}' belongs to another account. Only its owner can see or build its style versions.`)
+            this.log(`${shownFace(args.alias)} belongs to another account. Only its owner can see or build its style versions.`)
             return {self_face: args.alias, versions: []}
           }
 
-          this.log(`'${args.alias}' exists and has no built style yet.`)
-          this.log(`Build one with: hwai face:style:make ${args.alias} --all`)
+          this.log(`${shownFace(args.alias)} exists and has no built style yet.`)
+          this.log(`Build one with: hwai face:style:make ${shownFace(args.alias)} --all`)
           return {self_face: args.alias, versions: []}
         }
-        this.error(`No face named '${args.alias}'. It does not exist, or is not yours.`, {exit: EXIT_NO_SUCH_FACE})
+        this.error(`No face named ${shownFace(args.alias)}. It does not exist, or is not yours.`, {exit: EXIT_NO_SUCH_FACE})
       }
       if (err instanceof HwAPIError) this.error(`HTTP ${err.statusCode}: ${err.message}`)
       throw err
@@ -66,7 +66,7 @@ export default class StyleVersions extends BaseCommand {
     if (this.jsonEnabled()) return data
 
     if (versions.length === 0) {
-      this.log(`'${args.alias}' has no built style. Build one with: hwai face:style:make ${args.alias} --all`)
+      this.log(`${shownFace(args.alias)} has no built style. Build one with: hwai face:style:make ${shownFace(args.alias)} --all`)
       return data
     }
 

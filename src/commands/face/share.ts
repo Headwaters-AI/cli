@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {seg, ownsFace} from '../../utils.js'
+import {seg, ownsFace, shownFace} from '../../utils.js'
 
 interface ShareResponse {
   alias: string
@@ -51,7 +51,7 @@ export default class FaceShare extends BaseCommand {
     // Who a face is shared with is its owner's to see and change; for anyone
     // else the list reads as empty, and "not shared with anyone" is false.
     if ((await ownsFace(client, args.alias)) === false) {
-      this.error(`'${args.alias}' belongs to another account. Only its owner can see or change who it is shared with.`)
+      this.error(`${shownFace(args.alias)} belongs to another account. Only its owner can see or change who it is shared with.`)
     }
 
     const current = await this.readList(client, args.alias)
@@ -80,7 +80,7 @@ export default class FaceShare extends BaseCommand {
 
     if (removed.length > 0 && !flags.yes) {
       this.error(
-        `This removes ${removed.length} account(s) from '${args.alias}': ${removed.join(', ')}.\n` +
+        `This removes ${removed.length} account(s) from ${shownFace(args.alias)}: ${removed.join(', ')}.\n` +
           'Revocation is immediate. Re-run with --yes, or use --add to keep them.',
       )
     }
@@ -121,6 +121,6 @@ export default class FaceShare extends BaseCommand {
     }
     this.log(`'${alias}' is shared with ${users.length} account(s):`)
     for (const u of users) this.log(`  ${u}`)
-    if (handle) this.log(`\nThey chat with it as: ${handle}@<model>`)
+    if (handle) this.log(`\nThey chat with it as: ${shownFace(handle)}:maestro-1/<model>`)
   }
 }

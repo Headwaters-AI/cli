@@ -48,6 +48,40 @@ export function parseTemperature(raw: string, fail: (message: string) => never):
   return n
 }
 
+const OWNED_FACE = /^@?([^\s~:@]+)[~:]([^\s~:@]+)$/
+
+/** The owner a face argument names (`@owner~alias` or `owner:alias`), or undefined for a bare alias. */
+export function faceArgOwner(spec: string): string | undefined {
+  return OWNED_FACE.exec(spec.trim())?.[1]
+}
+
+/**
+ * A face argument as the face routes take it. A face is written `@owner~alias`, your own too,
+ * and `owner:alias` is still read. Your own face (owner `me` or your username) goes as its bare
+ * alias, which every route takes; another account's as `owner:alias`, which the read routes take.
+ */
+export function serverFaceArg(spec: string, me: string | undefined): string {
+  const s = spec.trim()
+  const m = OWNED_FACE.exec(s)
+  if (m) {
+    const owner = m[1].toLowerCase()
+    if (owner === 'me' || (me !== undefined && owner === me.toLowerCase())) return m[2]
+    return `${m[1]}:${m[2]}`
+  }
+  return s.startsWith('@') ? s.slice(1) : s
+}
+
+/**
+ * A face as messages show it: `@owner~alias`, your own too (`@you~alias`), never `owner:alias`.
+ * Your own face is shown by its bare alias only while your username is not known.
+ */
+export function shownFace(face: string, me: string | undefined = cachedUsername()): string {
+  const s = serverFaceArg(face, me)
+  const at = s.indexOf(':')
+  if (at !== -1) return `@${s.slice(0, at)}~${s.slice(at + 1)}`
+  return me ? `@${me}~${s}` : s
+}
+
 /** Whether an alias names the account's own face, which every account has. */
 export function isMeAlias(alias: string): boolean {
   return alias.trim().toLowerCase() === 'me'
@@ -444,17 +478,21 @@ export function isFormula(face: string): boolean {
 }
 
 /**
- * A face as the hints name it: one face bare, with another account's as
- * `owner:alias` (every `~`, not the first); a formula exactly as written, so
- * a hint never mixes the two forms in one formula.
+ * A face as the hints name it: `@owner~alias`, your own too when your username is known (else
+ * its bare alias, which every face command takes); a formula exactly as written.
  */
 export function hintFace(face: string): string {
   const f = face.trim()
   if (isFormula(f)) return f
-  const plain = f.replace(/^@/, '').replaceAll('~', ':')
-  // your own face, written with its owner (@you~alice), is yours to fix: hint it as `alice`
+  return shownFace(f)
+}
+
+/** Whether a face as hintFace writes it is another account's. */
+function othersFace(face: string): boolean {
+  const owner = faceArgOwner(face)
+  if (!owner) return false
   const me = cachedUsername()
-  return me && plain.toLowerCase().startsWith(me.toLowerCase() + ':') ? plain.slice(me.length + 1) : plain
+  return owner.toLowerCase() !== 'me' && (me === undefined || owner.toLowerCase() !== me.toLowerCase())
 }
 
 /**
@@ -484,7 +522,7 @@ export function compileHint(face: string, recompile: boolean, verb = 'answer'): 
     }
     return `Every face in ${face} needs something compiled: hwai face:compile <alias> --file <file> for each.`
   }
-  if (face.includes(':')) {
+  if (othersFace(face)) {
     return recompile ? `${face} needs recompiling by its owner before it can ${verb}.` : `${face} has nothing compiled yet; that is for its owner to do.`
   }
   return recompile
@@ -502,12 +540,12 @@ export function compileHint(face: string, recompile: boolean, verb = 'answer'): 
  *   - 503: asking again may work, after the wait when one is named.
  */
 export function faceRefusalHint(err: HwAPIError, model: string): string | undefined {
-  // `alice` from `@alice:maestro-1/gpt-5.4`; `dana:alice` for another account's.
+  // `@you~alice` from `@you~alice:maestro-1/gpt-5.4`; `@dana~alice` for another account's.
   const slash = model.indexOf('/')
   const face = hintFace((slash >= 0 ? model.slice(0, slash) : model).replace(/:\s*maestro-[^:]*$/i, ''))
   if (err.statusCode === 409) return isCompileRefusal(err.message) ? compileHint(face, /compiled before/i.test(err.message)) : undefined
   // Every account has a `me` face; a missing one is the server's fault.
-  if (err.statusCode === 404 && isMeAlias(face)) return ME_MISSING
+  if (err.statusCode === 404 && isMeAlias(serverFaceArg(face, cachedUsername()))) return ME_MISSING
   if (err.statusCode === 504) return 'The face did not finish within 300 seconds. Ask again.'
   if (err.statusCode === 503) {
     // false: the same request fails again; the server's message says what to change.
