@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.7
+
+- **Your own face, written with its owner:** every `face:` command, and `group:remove`, takes a face as `@owner~alias`, your own too (`@you~alice`, or `@me~alice`). Before, `face:get` and `face:edit` refused your own face written that way. Messages, hints and `face:list` now show another account's face as `@owner~alias`, never `owner:alias`; `owner:alias` is still read.
+- **Faces take text only:** `face:compile` takes text files, PDF and Word `.docx`. An audio or video file is refused before anything is sent, with what to do instead: compile its transcript as a thread. `face:import` is removed.
+- **No default model:** `face:create` and `face:edit` no longer have `--default-model`, `face:get` no longer prints one, and `account:preferences` no longer takes `default_model`. Name the model in each request. `catalog:backup` no longer writes it, and `catalog:restore` leaves it out of an older backup and says so in one line.
+- **Prices as charged:** `account:llm-costs` and `models:list` show what you are charged, with nothing added on top.
+- **Usage by face:** `account:usage` groups by face by default and says so; `--group-by face` asks for it by name.
+- **Up to date with the API's names:** tags, group members and `models:list --kind` use the API's current names. `models:list --kind` no longer lists `transcription`.
+
 ## 0.0.6
 
 - **Claims belong to an agent:** the session-start hook now sets `HEADWATERS_AGENT`, and every `hwai state:` write sends it as the writer. `hwai state:claim --release --agent <name>` releases every claim that agent holds, whether taken under that name or written with it; `--session` still works as its old name. The session-end hook releases the claims of the agent it names. A shell set up by an older hook keeps working.
