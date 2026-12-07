@@ -30,7 +30,7 @@ import {
   faceRefusalHint,
   streamChat,
   seg,
-  badFaceName, badToolNames, compileCostNote,
+  badFaceName, compileCostNote,
   table,
   usd,
   isCalendarDate,
@@ -65,7 +65,7 @@ import {resultLines, benchmarkHint} from '../dist/benchmark.js'
 import {parseWeightedDependsOn, entryText} from '../dist/conversation.js'
 import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
-import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, clientItems, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
+import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationFields, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
 import {spentText} from '../dist/refine.js'
 import {compileHint, hintFace} from '../dist/utils.js'
@@ -1288,6 +1288,35 @@ await groupNames()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- a backup that lists tools restores its faces without them ----------------
+{
+  const posted = []
+  const srv = http.createServer((req, res) => {
+    let b = ''
+    req.on('data', (c) => { b += c })
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/v1/faces') posted.push(JSON.parse(b))
+      res.writeHead(req.method === 'POST' ? 200 : 404, {'content-type': 'application/json'})
+      res.end(JSON.stringify(req.method === 'POST' ? {id: 'ada'} : {detail: 'not here'}))
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const file = path.join(home, 'tools.json')
+  fs.writeFileSync(file, JSON.stringify({version: 2, faces: [{alias: 'ada', name: 'Ada', basic_facts: null, default_model: null,
+    default_tools: ['web_search'], formula: null, documents: [], threads: []}]}))
+  const out = await new Promise((done) => {
+    const child = execFile(process.execPath, ['bin/run.js', 'catalog:restore', file],
+      {env: {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'x'}},
+      (err, stdout, stderr) => done(stdout + stderr))
+    child.stdin.end()
+  })
+  eq('restore: tools in a backup are left out, with one note', [posted.length, posted.map((f) => 'default_tools' in f),
+    (out.match(/Faces no longer take tools/g) ?? []).length], [1, [false], 1])
+  srv.close()
+  fs.rmSync(home, {recursive: true, force: true})
+}
+
 // --- meters never read as spent while some is left ---------------------------
 eq('tokens: 6.25M keeps its precision', tokens(6_250_000), '6.25M')
 eq('tokens: 2,496,000 is not 2.5M', tokens(2_496_000), '2.49M')
@@ -1366,11 +1395,6 @@ async function duplicateTopup() {
 }
 await duplicateTopup()
 
-// --- --tool names: shape only, since the API keeps no list ---------------------
-eq('tool: ordinary', badToolNames(['web_search', 'code-interpreter']), undefined)
-eq('tool: a space is a typo', /not a tool name/.test(badToolNames(['web search']) ?? ''), true)
-eq('tool: empty', badToolNames(['  ']), 'A --tool name is empty.')
-eq('tool: twice', badToolNames(['a', ' a']), "'a' is given twice.")
 
 eq('compile cost: small says nothing', compileCostNote(20_000, 25), undefined)
 eq('compile cost: large names the price', /about \$2\.50 on credits \(\$25 per million/.test(compileCostNote(100_000, 25) ?? ''), true)
@@ -1596,18 +1620,15 @@ eq('premises: two descriptions for one key are refused', /describes 'a' twice/.t
 eq('premises: none is none', parsePremises(), [])
 
 eq('turn fields: none given, nothing sent', conversationFields({}), {})
-eq('turn fields: conversation, premises and causes_visible',
-  conversationFields({conversation: 'fs_1', premise: ['a=1'], 'premise-description': ['a=x'], 'causes-visible': false}),
-  {conversation: 'fs_1', premises: [{key: 'a', value: 1, description: 'x'}], causes_visible: false})
-eq('turn fields: --session counts as the conversation', conversationFields({session: 'fs_1', premise: ['a=1']}), {premises: [{key: 'a', value: 1}]})
-eq('turn fields: the same id under both names is fine', conversationFields({conversation: 'fs_1', session: 'fs_1'}), {conversation: 'fs_1'})
+eq('turn fields: state_id, premises and causes_visible',
+  conversationFields({'state-id': 'fs_1', premise: ['a=1'], 'premise-description': ['a=x'], 'causes-visible': false}),
+  {state_id: 'fs_1', premises: [{key: 'a', value: 1, description: 'x'}], causes_visible: false})
 const turnError = (f) => { try { conversationFields(f); return undefined } catch (e) { return e.message } }
-eq('turn fields: two different ids are refused', /not two different ids/.test(turnError({conversation: 'fs_1', session: 'fs_2'})), true)
-eq('turn fields: premises with no conversation are refused', /belong to a state/.test(turnError({premise: ['a=1']})), true)
-eq('turn fields: causes_visible with no conversation is refused', /belong to a state/.test(turnError({'causes-visible': true})), true)
+eq('turn fields: premises with no state are refused', /belong to a state/.test(turnError({premise: ['a=1']})), true)
+eq('turn fields: causes_visible with no state is refused', /belong to a state/.test(turnError({'causes-visible': true})), true)
 eq('turn fields: status and depends_on go with the premise',
-  conversationFields({conversation: 'fs_1', premise: ['a=1', 'b=2'], 'premise-status': ['a=Assumed'], 'premise-depends-on': ['b=a, dec_1,a']}),
-  {conversation: 'fs_1', premises: [{key: 'a', value: 1, status: 'assumed'}, {key: 'b', value: 2, depends_on: ['a', 'dec_1']}]})
+  conversationFields({'state-id': 'fs_1', premise: ['a=1', 'b=2'], 'premise-status': ['a=Assumed'], 'premise-depends-on': ['b=a, dec_1,a']}),
+  {state_id: 'fs_1', premises: [{key: 'a', value: 1, status: 'assumed'}, {key: 'b', value: 2, depends_on: ['a', 'dec_1']}]})
 eq('premises: depends_on= clears it', parsePremises(['a=1'], [], [], ['a=']), [{key: 'a', value: 1, depends_on: []}])
 eq('premises: role and origin', parsePremises(['a=1', 'b=2'], [], [], [], ['a=Goal'], ['a=human', 'b= tool ']),
   [{key: 'a', value: 1, role: 'goal', origin: 'human'}, {key: 'b', value: 2, origin: 'tool'}])
@@ -1617,8 +1638,8 @@ eq('premises: an unknown origin is refused', /--premise-origin for 'a' is one of
 eq('premises: a role with no premise is refused', /--premise-role names 'b', which no --premise sets/.test(premiseError2b(['a=1'], ['b=goal'], [])), true)
 eq('premises: two origins for one key are refused', /sets 'a' twice/.test(premiseError2b(['a=1'], [], ['a=human', 'a=agent'])), true)
 eq('turn fields: role and origin go with the premise',
-  conversationFields({conversation: 'fs_1', premise: ['a=1'], 'premise-role': ['a=goal'], 'premise-origin': ['a=agent']}),
-  {conversation: 'fs_1', premises: [{key: 'a', value: 1, role: 'goal', origin: 'agent'}]})
+  conversationFields({'state-id': 'fs_1', premise: ['a=1'], 'premise-role': ['a=goal'], 'premise-origin': ['a=agent']}),
+  {state_id: 'fs_1', premises: [{key: 'a', value: 1, role: 'goal', origin: 'agent'}]})
 eq('premise lines: role and origin', premiseLines({g: {value: 'ship', status: 'stated', role: 'wanted', origin: 'human'}}),
   ['premises:', '  g = "ship"  [wanted; from human]'])
 eq('premises: an unknown status is refused', /is one of stated, verified, assumed, unresolved, invalidated \(got 'maybe'\)/.test(premiseError2(['a=1'], [], ['a=maybe'])), true)
@@ -1668,7 +1689,6 @@ eq('decide --weigh lines', weighLines({weigh: {written: true, premise: 'p', kind
 eq('decide --weigh when nothing was written', weighLines({weigh: {written: false, reason: 'the decision model gave no probabilities'}}),
   ['Nothing was written: the decision model gave no probabilities.'])
 eq('depends_on: at most 200', /at most 200/.test((() => { try { parseDependsOn(Array.from({length: 201}, (_, i) => `k${i}`).join(',')); return '' } catch (e) { return e.message } })()), true)
-eq('client items: premises first, then messages', clientItems(['hi'], [{key: 'a', value: 1}]), [{key: 'a', value: 1}, {type: 'message', role: 'user', content: 'hi'}])
 
 eq('conversation lines: any face, causes hidden', conversationLines({object: 'state', id: 'fs_1', model: null, turns: 0, items: 2, causes_visible: false, status: 'open'}), [
   'state:        fs_1', 'face:         any of your faces', 'status:       open', 'turns:        0', 'items:        2', 'causes:       each face reads its own only'])
@@ -1750,7 +1770,7 @@ eq('face: @ added once', [asFace('alice'), asFace('@alice'), asFace('(@a | @b)')
 eq('chat payload: messages', chatPayload('/v1/messages', 'm', [{role: 'user', content: 'hi'}], {stream: false, system: 's'}), {model: 'm', messages: [{role: 'user', content: 'hi'}], stream: false, system: 's'})
 eq('chat payload: messages with --max-tokens', chatPayload('/v1/messages', 'm', [{role: 'user', content: 'hi'}], {stream: false, maxTokens: 8000}), {model: 'm', messages: [{role: 'user', content: 'hi'}], stream: false, max_tokens: 8000})
 eq('chat payload: responses', chatPayload('/v1/responses', 'm', [{role: 'user', content: 'hi'}], {stream: true, maxTokens: 50}), {model: 'm', input: [{role: 'user', content: 'hi'}], stream: true, max_output_tokens: 50})
-eq('chat payload: completions in a state', chatPayload('/v1/chat/completions', 'm', [{role: 'user', content: 'hi'}], {stream: false, turn: {conversation: 'fs_1'}, oauthOnly: true}), {model: 'm', messages: [{role: 'user', content: 'hi'}], stream: false, conversation: 'fs_1', oauth_only: true})
+eq('chat payload: completions in a state', chatPayload('/v1/chat/completions', 'm', [{role: 'user', content: 'hi'}], {stream: false, turn: {state_id: 'fs_1'}, oauthOnly: true}), {model: 'm', messages: [{role: 'user', content: 'hi'}], stream: false, state_id: 'fs_1', oauth_only: true})
 eq('reply text by endpoint', [replyText({choices: [{message: {content: 'a'}}]}, '/v1/chat/completions'), replyText({output: [{content: [{type: 'output_text', text: 'b'}]}]}, '/v1/responses'), replyText({content: [{type: 'text', text: 'c'}]}, '/v1/messages')], ['a', 'b', 'c'])
 eq('choices lines: numbered options and usage', choicesLines({object: 'choices', model: '@alice:maestro-1',
   choices: [{name: 'Take the offer', description: 'It pays in time.'}, {name: 'Negotiate'}], usage: {input_tokens: 1243, output_tokens: 250}}), [
@@ -1850,7 +1870,7 @@ function refineStub(req, body, send) {
   R.calls.push({method: req.method, url, body})
   if (url.startsWith('/v1/states/fs_r/proof') && /query=/.test(url)) return send(200, {object: 'state.proof', premises: [], matches: (R.matches ?? []).map(([key, score]) => ({key, score}))})
   if (url.startsWith('/v1/states/fs_r/proof')) return send(200, {object: 'state.proof', premises: Object.values(R.premises), summary: []})
-  if (url.startsWith('/v1/states/fs_r/premise?')) return send(200, {object: 'state.proof', text: '[ ] 1 g  AND', matches: []})
+  if (url.startsWith('/v1/states/fs_r/premises?')) return send(200, {object: 'state.proof', text: '[ ] 1 g  AND', matches: []})
   if (url === '/v1/states/fs_r/premises' && req.method === 'PATCH') {
     Object.assign(R.premises[body.key], body.refinement !== undefined ? {refinement: body.refinement} : {}, body.await ? {await: body.await} : {})
     return send(200, {object: 'state.reply', result: 'Edited.', text: 'Edited.'})
@@ -1951,10 +1971,10 @@ async function conversationsOverHttp() {
     req.on('end', () => {
       const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
       const body = b ? JSON.parse(b) : undefined
-      seen.push({method: req.method, url: req.url, body, session: req.headers['x-headwaters-session']})
+      seen.push({method: req.method, url: req.url, body, agent: req.headers['x-headwaters-agent'], session: req.headers['x-headwaters-session']})
       // the state's routes answer a state.reply (writes) or a state.proof (reads); a key
       // 'held' is another's claim; 'late' and 'slow' are held open
-      const fm = /^\/v1\/states\/(fs_\w+)\/(premises|premise|proof|note|claim|release|release-session)(\?|$)/.exec(req.url)
+      const fm = /^\/v1\/states\/(fs_\w+)\/(premises|proof|claim|release|release-all)(\?|$)/.exec(req.url)
       if (fm && fm[1] === 'fs_r') return refineStub(req, body, send)
       if (req.url === '/v1/billing/balance' && R.refining) return refineStub(req, body, send)
       if (fm) {
@@ -1967,14 +1987,14 @@ async function conversationsOverHttp() {
           return setTimeout(() => res.end(JSON.stringify(body.key === 'late' ? late : reply('added slowly'))), 50)
         }
         if (body?.key === 'held') return send(409, {object: 'state.reply', error: 'Not written: "held" is claimed by w9 until 13:00', text: 'Not written: "held" is claimed by w9 until 13:00'})
-        if (fm[2] === 'proof' || fm[2] === 'premise') {
+        if (fm[2] === 'proof' || (fm[2] === 'premises' && req.method === 'GET')) {
           const fmt = new URL(req.url, 'http://x').searchParams.get('format')
           if (fmt === 'json') return send(200, {object: 'state.proof', premises: [], summary: ['The state is empty.']})
           return send(200, {object: 'state.proof', format: fmt, text: `[ ] 1 g (not refined)\n\nOpen. Proved when 1 is refined.`})
         }
         return send(200, reply(`did ${req.method} ${fm[2]} on ${fm[1]}`))
       }
-      if (body?.state_id === 'fs_r' || body?.conversation === 'fs_r') return refineStub(req, body, send)
+      if (body?.state_id === 'fs_r') return refineStub(req, body, send)
       const conv = {object: 'conversation', id: 'fs_1', model: body?.model ?? null, turns: 0, items: body?.items?.length ?? 0, causes_visible: body?.causes_visible ?? true, status: 'open'}
       if (req.url === '/v1/states' && req.method === 'POST') return send(200, {...conv, name: body?.name ?? null, description: body?.description ?? null})
       if (req.url === '/v1/states/fs_1' && req.method === 'PATCH') return send(200, {...conv, ...body})
@@ -1986,15 +2006,6 @@ async function conversationsOverHttp() {
         return send(200, {object: 'list', data: page, first_id: page[0]?.id ?? null, last_id: page.at(-1)?.id ?? null, has_more: from + page.length < rows.length})
       }
       if (req.url === '/v1/states/gone') return send(404, {detail: 'no such conversation, or it has expired'})
-      if (req.url === '/v1/states/any/compact') {
-        if (!body?.model) return send(422, {detail: 'this conversation takes any face: name the one to compact in `model`'})
-        return send(200, {object: 'cause.compaction', compaction_id: 'fcmp_1', turns: 2})
-      }
-      if (req.url === '/v1/states/fs_1/items' && req.method === 'POST') {
-        return send(200, {object: 'list', data: [], premises: {vendor_certified: {value: false, description: 'certified', status: 'invalidated'}},
-          decisions_made_under_old_values: [{call_id: 'dec_1', question: {instructions: 'Sign?'}, choice: 'no', face: 'alice', changed: {vendor_certified: {was: true, now: false}}}],
-          status_changes: [{kind: 'premise', key: 'vendor_certified', from: 'stated', to: 'invalidated', because: null}]})
-      }
       if (req.url === '/v1/states/fs_1' && req.method === 'DELETE') return send(200, {id: 'fs_1', object: 'conversation.deleted', deleted: true})
       if (req.url === '/v1/choices' && body?.into) {
         return send(200, {object: 'choices', model: body.model, choices: [{id: 'opt_1', name: 'Strict', description: 'Refuse.', premise: 'Strict'},
@@ -2015,8 +2026,6 @@ async function conversationsOverHttp() {
         if (body?.key === 'taken') return send(409, {detail: "'taken' is claimed by w9 until 2026-11-21T13:00:00+00:00"})
         return send(200, {object: 'claim', id: `clm_${body.key}`, key: body.key, agent: body.agent, since: 'now', expires_at: 'later'})
       }
-      if (req.url === '/v1/states/fs_1/claims/clm_a' && req.method === 'DELETE') return send(200, {object: 'claim.deleted', id: 'clm_a', deleted: true})
-      if (req.url === '/v1/states/fs_1/claims/clm_x' && req.method === 'DELETE') return send(404, {detail: "no claim 'clm_x' holds on this state"})
       if (req.url === '/v1/choices') {
         if (body?.model === '@bare:maestro-1/choices') return send(409, {detail: '@bare has nothing compiled, so version 23 has nothing to propose from. Compile a source for it. Nothing was charged.'})
         if (!body?.instructions) return send(200, {object: 'choices.question', model: body?.model, question: 'Why?', alternatives: [], usage: {input_tokens: 5, output_tokens: 2}})
@@ -2195,9 +2204,9 @@ async function conversationsOverHttp() {
     eq('state:add --jsonl: a bad on list is refused before sending, naming the line', [r.code !== 0, /line 1/.test(r.out), seen.length], [true, true, 0])
     fs.mkdirSync(path.join(dir, 'sub'))
     r = await runIn(path.join(dir, 'sub'), ['state:add', 'the dinner', 'Dinner for six', '--role', 'goal', '--said', 'Plan a dinner.',
-      '--and', 'g', '--on', 'a,"b, c"', '--as', 'lead'], {HEADWATERS_SESSION: 'check:1'})
-    eq('premise:add: the body, the session header, the text verbatim', [last('/v1/states/fs_1/premises'), seen.at(-1).session, r.stdout],
-      [{key: 'the dinner', value: 'Dinner for six', and: 'g', on: ['a', 'b, c'], role: 'goal', said: 'Plan a dinner.', as: 'lead'}, 'check:1',
+      '--and', 'g', '--on', 'a,"b, c"', '--as', 'lead'], {HEADWATERS_AGENT: 'check:1'})
+    eq('premise:add: the body, the agent header (and not the old one), the text verbatim', [last('/v1/states/fs_1/premises'), seen.at(-1).agent, seen.at(-1).session, r.stdout],
+      [{key: 'the dinner', value: 'Dinner for six', and: 'g', on: ['a', 'b, c'], role: 'goal', said: 'Plan a dinner.', as: 'lead'}, 'check:1', undefined,
         'did POST premises on fs_1\n\nOpen. Proved when 1 is refined.\n'])
     r = await runIn(dir, ['state:add', 'x', '1', '--and', 'a', '--or', 'b'])
     eq('premise:add: --and and --or together are refused', r.code !== 0, true)
@@ -2212,7 +2221,7 @@ async function conversationsOverHttp() {
     r = await runIn(dir, ['state:get', '--json'])
     eq('state:get --json: the raw fields', [seen.at(-1).url, JSON.parse(r.out).object], ['/v1/states/fs_1/proof?format=json', 'state.proof'])
     await runIn(dir, ['state:get', 'g', '--depth', '2', '--up'])
-    eq('state:get --depth --up', seen.at(-1).url, '/v1/states/fs_1/premise?key=g&format=text&depth=2&up=true')
+    eq('state:get --depth --up', seen.at(-1).url, '/v1/states/fs_1/premises?key=g&format=text&depth=2&up=true')
     await runIn(dir, ['state:edit', 't', '--status', 'verified', '--tested', 'Menu 2', '--evidence', 'ok', '--as', 'b1'])
     eq('premise:edit: a test run', [seen.at(-1).method, last('/v1/states/fs_1/premises')],
       ['PATCH', {key: 't', status: 'verified', tested: 'Menu 2', evidence: 'ok', as: 'b1'}])
@@ -2229,8 +2238,19 @@ async function conversationsOverHttp() {
     eq('state:claim', last('/v1/states/fs_1/claim'), {key: 'the menu', agent: 'builder-A', ttl_seconds: 600})
     await runIn(dir, ['state:claim', 'the menu', '--release'])
     eq('state:claim --release', last('/v1/states/fs_1/release'), {key: 'the menu'})
-    await runIn(dir, ['state:claim', '--release', '--session', 'check:1'])
-    eq('state:claim --release --session: the session-end route', last('/v1/states/fs_1/release-session'), {session: 'check:1'})
+    await runIn(dir, ['state:claim', '--release', '--agent', 'check:1'])
+    eq('state:claim --release --agent: every claim the agent holds', last('/v1/states/fs_1/release-all'), {agent: 'check:1'})
+    r = await runIn(dir, ['state:claim', '--release', '--session', 'check:2'])
+    eq('state:claim --release --session: the old name of --agent still works', [r.code, last('/v1/states/fs_1/release-all')], [0, {agent: 'check:2'}])
+    await runIn(dir, ['state:add', 'k', 'v'], {HEADWATERS_AGENT: '', HEADWATERS_SESSION: 'old:1'})
+    eq('a shell set up by an older hook: HEADWATERS_SESSION is sent as the agent', seen.at(-1).agent, 'old:1')
+    // the session-end hook releases every claim of the agent the event names
+    const endHook = await new Promise((done) => {
+      const child = execFile(process.execPath, [path.resolve('bin/run.js'), 'state:hud', '--hook', 'session-end'], {env, cwd: dir},
+        (err, stdout) => done({code: err?.code ?? 0, stdout}))
+      child.stdin.end(JSON.stringify({session_id: 's1', cwd: dir, hook_event_name: 'SessionEnd'}))
+    })
+    eq('hud: session-end releases the agent\'s claims', [endHook.code, last('/v1/states/fs_1/release-all')], [0, {agent: 'claude-code:s1'}])
     r = await runIn(dir, ['state:claim', 'the menu'])
     eq('state:claim needs who', [r.code !== 0, /Name who claims it/.test(r.out)], [true, true])
     r = await runIn(dir, ['state:add', 'late', 'x'])
@@ -2239,6 +2259,11 @@ async function conversationsOverHttp() {
     eq('a held refusal in --json: exit 1, the real status', [r.code, JSON.parse(r.out).error], [1, {message: 'the face cannot be read: @gone', status: 409}])
     r = await runIn(dir, ['state:add', 'slow', 'x'])
     eq('a held reply is the reply', [r.code, /^added slowly\n/.test(r.stdout)], [0, true])
+    for (const args of [['face:create', '--name', 'A', '--alias', 'a', '--tool', 'web'], ['face:edit', 'a', '--tool', 'web']]) {
+      seen.length = 0
+      r = await runIn(dir, args)
+      eq(`${args[0]} --tool is gone, nothing sent`, [r.code !== 0, /--tool/.test(r.out), seen.length], [true, true, 0])
+    }
     for (const gone of ['premise:await', 'premise:answer', 'premise:verify', 'premise:rename', 'premise:withdraw', 'premise:bug',
       'state:brief', 'state:say', 'state:chat', 'state:next', 'state:synopsis', 'state:claim', 'state:release', 'state:choices', 'state:decide']) {
       r = await runIn(dir, [gone, 'x'])
@@ -2255,6 +2280,8 @@ async function conversationsOverHttp() {
     eq('refine: exit 0', r.code, 0)
     eq('refine: the needs decision first, on decisions, with the face and jev-latest', [R.calls[1].url, R.calls[1].body.model, R.calls[1].body.questions[0].name],
       ['/v1/decisions', '@cook:maestro-1/jev-latest', 'kind'])
+    eq('refine: decisions name the state as state_id, never conversation',
+      R.calls.filter((c) => c.url === '/v1/decisions').every((c) => c.body.state_id === 'fs_r' && !('conversation' in c.body)), true)
     eq('refine: the conditions prompt asks with the premise view (its children hidden)', [R.calls[2].body.premise, 'depends_on' in R.calls[2].body], ['g', false])
     eq('refine: the judges run on clef before anything is written', [firstJudge < firstWrite, R.calls[firstJudge].body.model], [true, '@cook:maestro-1/clef'])
     eq('refine: only what passed both judges is written, named by the face\'s own name for it, the lead off',
@@ -2633,8 +2660,10 @@ await cleanStart()
   eq('hud: a bad hook name exits 0', [bad.status, bad.stdout], [0, ''])
   const down = hook(['--hook', 'user-prompt', '--state-id', 'fs_x'], ev, {HEADWATERS_BASE_URL: 'http://127.0.0.1:9', HEADWATERS_API_KEY: 'k'})
   eq('hud: a server it cannot reach prints nothing, exit 0', [down.status, down.stdout], [0, ''])
-  const start = hook(['--hook', 'session-start'], ev)
+  const envFile = path.join(none, 'claude.env')
+  const start = hook(['--hook', 'session-start'], ev, {CLAUDE_ENV_FILE: envFile})
   eq('hud: session start with no state says how to make one', JSON.parse(start.stdout).hookSpecificOutput.additionalContext.startsWith('No state in this directory'), true)
+  eq('hud: session start names the agent for the session', fs.readFileSync(envFile, 'utf8'), 'export HEADWATERS_AGENT=claude-code:s\n')
   fs.rmSync(none, {recursive: true})
   eq('hud: hook output', JSON.parse(contextOutput('PostToolUse', 'x')), {hookSpecificOutput: {hookEventName: 'PostToolUse', additionalContext: 'x'}})
 }

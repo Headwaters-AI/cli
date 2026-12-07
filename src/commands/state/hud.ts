@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {HwClient} from '../../client.js'
+import {HwClient, agentFromEnv} from '../../client.js'
 import {ReplyCommand, STATE_DIR, findStateFile, stateIdFlag} from '../../foreman.js'
 import {
   HUD_COUNT_FILE, HUD_FILE, HUD_MODES, HudMode, Proof, contextOutput, formatHud, hudLines, hudShows, hudStatusLine,
@@ -73,7 +73,7 @@ export default class StateHud extends ReplyCommand {
     goal: Flags.string({description: 'Pin the root goal the HUD is about (a premise key), kept in .headwaters/hud; "" unpins it.'}),
     stop: Flags.string({description: 'Whether the stop hook prints the state\'s last line when the agent stops, kept in .headwaters/hud. Off by default: harnesses show it as an alert ("Stop says: ...").', options: ['on', 'off']}),
     hook: Flags.string({description: 'Run as a hook: read the hook event on stdin and print the hook\'s output.', options: [...HOOKS]}),
-    harness: Flags.string({description: 'With --hook: the harness, which names the session (claude-code:<id> or codex:<id>).', options: ['claude-code', 'codex'], default: 'claude-code'}),
+    harness: Flags.string({description: 'With --hook: the harness, which names the agent after its session (claude-code:<id> or codex:<id>).', options: ['claude-code', 'codex'], default: 'claude-code'}),
   }
 
   // ignoreStdin: oclif would otherwise take a piped hook event as the mode, and the hook would see no event
@@ -145,13 +145,13 @@ export default class StateHud extends ReplyCommand {
     const cwd = (typeof event.cwd === 'string' && event.cwd) || (typeof ws?.current_dir === 'string' && ws.current_dir) || process.cwd()
     const found = findStateFile(cwd)
     const id = flags['state-id'] || found?.id
-    const session = typeof event.session_id === 'string' && event.session_id ? `${flags.harness}:${event.session_id}` : process.env.HEADWATERS_SESSION?.trim()
+    const agent = typeof event.session_id === 'string' && event.session_id ? `${flags.harness}:${event.session_id}` : agentFromEnv()
     const out = (s: string) => process.stdout.write(s + '\n')
 
     if (hook === 'session-start') {
-      // every hwai write in the session then records it, and session-end releases its claims
+      // every hwai write in the session then records it as the writer, and session-end releases its claims
       const envFile = process.env.CLAUDE_ENV_FILE
-      if (session && envFile) fs.appendFileSync(envFile, `export HEADWATERS_SESSION=${session}\n`)
+      if (agent && envFile) fs.appendFileSync(envFile, `export HEADWATERS_AGENT=${agent}\n`)
       if (!id) {
         out(contextOutput('SessionStart', 'No state in this directory (no .headwaters/state). hwai state:create --use creates one; hwai state:use <id> uses one of yours.'))
         return
@@ -173,7 +173,7 @@ export default class StateHud extends ReplyCommand {
     const client = this.makeClient(flags)
 
     if (hook === 'session-end') {
-      if (session) await within(client.stateReply('POST', this.statePath(id, '/release-session'), {body: {session}}), NETWORK_MS)
+      if (agent) await within(client.stateReply('POST', this.statePath(id, '/release-all'), {body: {agent}}), NETWORK_MS)
       return
     }
     if (hook === 'stop') {

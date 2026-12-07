@@ -248,11 +248,6 @@ export function documentWarningLines(
  * that printed them: one padded rows past 5,000 columns, the other reversed
  * the rest of its row.
  */
-/**
- * What is wrong with --tool names, or undefined. The API publishes no list of
- * tools and stores any string, so only the shape is checked: a name with a
- * space or a repeat is a typo, never a tool.
- */
 /** The compile price, per million source tokens, when the catalog cannot be read. */
 export const COMPILE_USD_PER_MILLION = 25
 
@@ -286,18 +281,6 @@ export function compileCostNote(tokens: unknown, ratePerMillion: number): string
     `($${ratePerMillion} per million source tokens); on Connect or Pro the month's compile allowance is used first ` +
     '(see hwai face:compile:stats).'
   )
-}
-
-export function badToolNames(names: string[]): string | undefined {
-  const seen = new Set<string>()
-  for (const raw of names) {
-    const name = raw.trim()
-    if (!name) return 'A --tool name is empty.'
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(name)) return `'${raw}' is not a tool name: use letters, digits, _ . : or -, with no spaces.`
-    if (seen.has(name)) return `'${name}' is given twice.`
-    seen.add(name)
-  }
-  return undefined
 }
 
 export function badFaceName(name: string): string | undefined {
@@ -576,11 +559,6 @@ export const DOCUMENT_VS_THREAD =
   'in it is read as theirs. An interview, transcript or dialogue is a thread: upload it with ' +
   'hwai face:compile ALIAS --file FILE --kind thread --face-speaker NAME, so only the face\'s ' +
   'turns are used.'
-
-export const SESSION_FLAG_DESCRIPTION =
-  'The old name for --conversation, still accepted: add this turn to a session (a conversation), by id ' +
-  '(from hwai state:create). The session must be with this face.'
-
 
 
 /**

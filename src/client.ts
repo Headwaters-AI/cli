@@ -229,6 +229,14 @@ export function readableDetail(detail: unknown): string | undefined {
  * that, and an HTTP date would need a clock that agrees with the server's to
  * mean anything.
  */
+/**
+ * The agent this process writes as: HEADWATERS_AGENT, which the session-start hook sets. A
+ * shell set up by an older hook has HEADWATERS_SESSION instead, the same value under its old name.
+ */
+export function agentFromEnv(): string | undefined {
+  return process.env.HEADWATERS_AGENT?.trim() || process.env.HEADWATERS_SESSION?.trim() || undefined
+}
+
 export function parseRetryAfter(raw: string | null | undefined): number | undefined {
   if (!raw || !/^\s*\d+\s*$/.test(raw)) return undefined
   return Number(raw.trim())
@@ -568,8 +576,8 @@ export class HwClient {
    * A foreman route on a state: state:*. The server answers every one,
    * success or refusal, as {object: "state.reply", text, ...}, and `text` is what is printed,
    * so a refusal in that shape comes back rather than being thrown. Anything else that is not
-   * ok (an auth failure, a missing route) is thrown as usual. Sends HEADWATERS_SESSION as the
-   * X-Headwaters-Session header, which the server records as the writer's session.
+   * ok (an auth failure, a missing route) is thrown as usual. Sends HEADWATERS_AGENT as the
+   * X-Headwaters-Agent header, which the server records as the writer.
    */
   async stateReply(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
@@ -581,8 +589,8 @@ export class HwClient {
     const headers: Record<string, string> = {...this.authHeader()}
     const withBody = method === 'POST' || method === 'PATCH'
     if (withBody) headers['Content-Type'] = 'application/json'
-    const session = process.env.HEADWATERS_SESSION?.trim()
-    if (session) headers['X-Headwaters-Session'] = session
+    const agent = agentFromEnv()
+    if (agent) headers['X-Headwaters-Agent'] = agent
     const resp = await this.send(path, url, {
       method,
       headers,

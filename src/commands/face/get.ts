@@ -14,7 +14,6 @@ interface FaceObject {
   created: number
   formula?: string | null
   basic_facts?: Record<string, unknown> | null
-  default_tools?: string[] | null
   default_model?: string | null
   profile_addendum?: string | null
   /** The media the face has a built style for; empty when none. */
@@ -164,7 +163,6 @@ export default class FaceGet extends BaseCommand {
             this.log(`  ${k}: ${v}`)
           }
         }
-        if (f.default_tools && f.default_tools.length > 0) this.log(`default_tools: ${f.default_tools.join(', ')}`)
         if (f.default_model) this.log(`default_model: ${f.default_model}`)
       }
       if (f.profile_addendum) {

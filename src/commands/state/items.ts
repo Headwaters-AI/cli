@@ -6,7 +6,7 @@ import {seg} from '../../utils.js'
 
 export default class StateItems extends ReplyCommand {
   static description =
-    'List a state\'s items in order: premises, decisions with their choice, cause and status, your messages ' +
+    'List a state\'s items in order: premises, decisions with their choice and status, your messages ' +
     'and each face\'s reply. Ends with the premises in force now, each with its status. Free.'
 
   static examples = [

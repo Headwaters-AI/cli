@@ -5,9 +5,6 @@ import {table} from './utils.js'
 /** States: the server keeps the situation your agent builds. `/v1/conversations` is the old name. */
 export const CONVERSATIONS_PATH = '/v1/states'
 
-/** The most items one request to add to a conversation takes. */
-export const MAX_CONVERSATION_ITEMS = 20
-
 /** The most characters a premise key has, as the API takes it. */
 export const MAX_KEY_CHARS = 120
 
@@ -105,7 +102,7 @@ export interface StatusChange {
   because?: string | null
 }
 
-export const CONVERSATION_FLAG_DESCRIPTION =
+export const STATE_ID_TURN_FLAG_DESCRIPTION =
   'Add this turn to a state, by id (from hwai state:create). Send only what is new: ' +
   'the state so far is read before it. A state opened with one face takes only that face.'
 
@@ -153,7 +150,7 @@ export const CAUSES_VISIBLE_TURN_FLAG_DESCRIPTION =
   'Leave it out to follow the state.'
 
 /**
- * --conversation, --premise, --premise-description and --causes-visible, for
+ * --state-id, --premise, --premise-description and --causes-visible, for
  * every command that takes a turn. `suffix` is added to each description;
  * `exclusive` names flags none of them goes with.
  */
@@ -161,14 +158,14 @@ export function conversationTurnFlags(opts: {suffix?: string; exclusive?: string
   const d = (text: string) => (opts.suffix ? `${text} ${opts.suffix}` : text)
   const exclusive = opts.exclusive
   return {
-    conversation: Flags.string({description: d(CONVERSATION_FLAG_DESCRIPTION), exclusive}),
-    premise: Flags.string({description: d(`${PREMISE_FLAG_DESCRIPTION} Needs --conversation.`), multiple: true, exclusive}),
+    'state-id': Flags.string({description: d(STATE_ID_TURN_FLAG_DESCRIPTION), exclusive}),
+    premise: Flags.string({description: d(`${PREMISE_FLAG_DESCRIPTION} Needs --state-id.`), multiple: true, exclusive}),
     'premise-description': Flags.string({description: d(PREMISE_DESCRIPTION_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
     'premise-status': Flags.string({description: d(PREMISE_STATUS_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
     'premise-depends-on': Flags.string({description: d(PREMISE_DEPENDS_ON_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
     'premise-role': Flags.string({description: d(PREMISE_ROLE_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
     'premise-origin': Flags.string({description: d(PREMISE_ORIGIN_FLAG_DESCRIPTION), multiple: true, dependsOn: ['premise'], exclusive}),
-    'causes-visible': Flags.boolean({description: d(`${CAUSES_VISIBLE_TURN_FLAG_DESCRIPTION} Needs --conversation.`), allowNo: true, exclusive}),
+    'causes-visible': Flags.boolean({description: d(`${CAUSES_VISIBLE_TURN_FLAG_DESCRIPTION} Needs --state-id.`), allowNo: true, exclusive}),
   }
 }
 
@@ -541,14 +538,11 @@ export function parseWeightedDependsOn(raw: string, flag = '--premise-depends-on
 }
 
 /**
- * The conversation fields of a turn (chat, decide, causes): `conversation`,
- * `premises` and `causes_visible`, when given. `session` is sent by
- * chatExtras; it is the old name for the same id and counts as one here.
- * Throws with the sentence to show.
+ * The state fields of a turn (chat, decide): `state_id`, `premises` and
+ * `causes_visible`, when given. Throws with the sentence to show.
  */
 export function conversationFields(flags: {
-  conversation?: string
-  session?: string
+  'state-id'?: string
   premise?: string[]
   'premise-description'?: string[]
   'premise-status'?: string[]
@@ -558,27 +552,15 @@ export function conversationFields(flags: {
   'causes-visible'?: boolean
 }): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  if (flags.conversation && flags.session && flags.conversation !== flags.session) {
-    throw new Error('--session is the old name for --conversation: pass one of them, not two different ids.')
-  }
   const premises = parsePremises(flags.premise, flags['premise-description'], flags['premise-status'], flags['premise-depends-on'],
     flags['premise-role'], flags['premise-origin'])
-  const inConversation = Boolean(flags.conversation || flags.session)
-  if (!inConversation && (premises.length > 0 || flags['causes-visible'] !== undefined)) {
-    throw new Error('Premises and --causes-visible belong to a state: add --conversation <id> (from hwai state:create).')
+  if (!flags['state-id'] && (premises.length > 0 || flags['causes-visible'] !== undefined)) {
+    throw new Error('Premises and --causes-visible belong to a state: add --state-id <id> (from hwai state:create).')
   }
-  if (flags.conversation) out.conversation = flags.conversation
+  if (flags['state-id']) out.state_id = flags['state-id']
   if (premises.length > 0) out.premises = premises
   if (flags['causes-visible'] !== undefined) out.causes_visible = flags['causes-visible']
   return out
-}
-
-/**
- * The items a client adds: its premises first, then its messages, so a
- * message is read with the premises sent alongside it already in force.
- */
-export function clientItems(messages: string[] = [], premises: Premise[] = []): Array<Record<string, unknown>> {
-  return [...premises.map((p) => ({...p})), ...messages.map((content) => ({type: 'message', role: 'user', content}))]
 }
 
 /** A value as it prints: JSON, so the text "50000" and the number 50000 read differently. */

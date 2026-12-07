@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {CatalogService} from '../../catalog.js'
-import {renameFaceFields, resolveProfileAddendum, seg, isMeAlias, ME_MISSING, badFaceName, badToolNames, compact} from '../../utils.js'
+import {renameFaceFields, resolveProfileAddendum, seg, isMeAlias, ME_MISSING, badFaceName, compact} from '../../utils.js'
 
 export default class FaceEdit extends BaseCommand {
   static description = "Edit a face's metadata"
@@ -30,7 +30,6 @@ export default class FaceEdit extends BaseCommand {
         'background take a short sentence. Any other key is refused, and then nothing is saved. See hwai face:attributes.',
       multiple: true,
     }),
-    tool: Flags.string({description: 'Tool names to set (replaces list, repeatable). The server stores any name without checking it, so spell it as the tool expects.', multiple: true}),
     'profile-addendum': Flags.string({description: 'Replace the per-face system prompt (max 100,000 chars). Anyone who can chat with the face may be able to get the model to repeat it.'}),
     'profile-addendum-file': Flags.string({description: 'Replace the per-face system prompt from a file. Anyone who can chat with the face may be able to get the model to repeat it.', exclusive: ['profile-addendum']}),
     'clear-profile-addendum': Flags.boolean({description: 'Remove the per-face system prompt.', exclusive: ['profile-addendum', 'profile-addendum-file']}),
@@ -64,11 +63,6 @@ export default class FaceEdit extends BaseCommand {
       payload.basic_facts = parsed
     }
 
-    if (flags.tool && flags.tool.length > 0) {
-      const toolProblem = badToolNames(flags.tool)
-      if (toolProblem) this.error(`--tool: ${toolProblem}`)
-      payload.default_tools = flags.tool.map((t) => t.trim())
-    }
     if (flags['default-model']) payload.default_model = flags['default-model']
     if (flags.description !== undefined) payload.description = flags.description
     if (flags.specialty !== undefined) payload.specialty = flags.specialty

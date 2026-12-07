@@ -65,7 +65,7 @@ export default class PremiseRefine extends ReplyCommand {
       }
       throw err
     }
-    const got = await client.stateReply('GET', this.statePath(id, '/premise'), {params: {key: args.key}})
+    const got = await client.stateReply('GET', this.statePath(id, '/premises'), {params: {key: args.key}})
     const view = typeof got.data.text === 'string' ? got.data.text : ''
     const spent = flags.recursive ? undefined : spentText(before, await balance(client), usedBefore, await allowanceUsed(client))
     const text = flags.recursive

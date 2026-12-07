@@ -32,7 +32,7 @@ export default class PremiseDecide extends ReplyCommand {
       }
       throw err
     }
-    const got = await client.stateReply('GET', this.statePath(id, '/premise'), {params: {key: args.key}})
+    const got = await client.stateReply('GET', this.statePath(id, '/premises'), {params: {key: args.key}})
     const text = [...out, `${L.calls} billed call(s).`, '', String(got.data.text ?? '')].join('\n')
     if (!this.jsonEnabled()) this.log(text)
     return {result: out, calls: L.calls, usage: L.usage, text}
