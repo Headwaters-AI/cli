@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import {HwAPIError, HwClient, readableDetail} from './client.js'
 
 /**
- * The decision models: models that turn a situation into probabilities, as
+ * The decision models: models that turn a state into probabilities, as
  * opposed to generative models that write text. The catalog is the source
  * ({@link decisionModels}); this is what is said when it cannot be read.
  */
@@ -32,7 +32,7 @@ export const DECISION_FORMATS = ['systemone', 'openai'] as const
 
 /**
  * The same request in OpenAI's Decisions format, for POST /v1/decisions:
- * `input` for the situation and `questions` as an array. A noul is a
+ * `input` for the state and `questions` as an array. A noul is a
  * predicate, a choice's options are `choices`, a score's levels `levels`.
  * Throws for what that format has no place for.
  */
@@ -264,7 +264,7 @@ export function heldDecisionError(data: unknown): HwAPIError | undefined {
   })
 }
 
-/** The situation: text, or from a .json file whatever JSON it holds, since the API takes an object or array too. */
+/** The state: text, or from a .json file whatever JSON it holds, since the API takes an object or array too. */
 export function readStateFlags(flags: {state?: string; 'state-file'?: string}, fail: (message: string) => never): unknown {
   let state = flags.state
   const path = flags['state-file']
@@ -279,7 +279,7 @@ export function readStateFlags(flags: {state?: string; 'state-file'?: string}, f
       }
     }
   }
-  if (!state?.trim()) fail('Describe the situation with --state or --state-file.')
+  if (!state?.trim()) fail('Describe the state with --state or --state-file.')
   return state
 }
 

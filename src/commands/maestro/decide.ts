@@ -49,12 +49,12 @@ const OPENAI_FORMAT_ONLY = ['gpt-6-luna'] as const
 
 export default class MaestroDecide extends BaseCommand {
   static description =
-    'Ask what a face would decide. Stateless: describe a situation, ask typed questions about it, and get back ' +
+    'Ask what a face would decide. Stateless: describe a state, ask typed questions about it, and get back ' +
     'numbers, as this face: a yes-or-no (noul), a pick between options (choice), or a place on a graded scale ' +
     '(score). maestro:choices gives you the options a face would weigh; this gives you what it would decide, for ' +
     'routing, simulations or panels. --face names the face; it runs on maestro-1 (--fast: maestro-1-fast), and ' +
     '--decoder names the decision model that answers (default jev-latest). The face steers the decision model\'s ' +
-    'answer. In a state, use state:decide. An answer takes about 10 to 20 seconds; one that runs long is held open ' +
+    'answer. In a causal state, use state:decide. An answer takes about 10 to 20 seconds; one that runs long is held open ' +
     'by the server and can take a minute or more. The steering is billed per input token plus a small fee per ' +
     'call (see hwai models:list --kind upstream), and the decision model at its listed price. A face needs ' +
     'something compiled.'
@@ -63,11 +63,11 @@ export default class MaestroDecide extends BaseCommand {
     '<%= config.bin %> <%= command.id %> --face @you~alice --state "A colleague asks you to sign a grant proposal you have not read, due in an hour." ' +
       '--question "Does the speaker sign?" --option yes="signs it as asked" --option no="declines to sign" ' +
       '--option later="asks for time to read it first"',
-    '<%= config.bin %> <%= command.id %> --face @you~alice --state-file situation.txt --question "Is the speaker irritated?"',
-    '<%= config.bin %> <%= command.id %> --face @you~alice --fast --decoder clef --state-file situation.txt --question "How firm is the reply?" ' +
+    '<%= config.bin %> <%= command.id %> --face @you~alice --state-file state.txt --question "Is the speaker irritated?"',
+    '<%= config.bin %> <%= command.id %> --face @you~alice --fast --decoder clef --state-file state.txt --question "How firm is the reply?" ' +
       '--level yields --level hedges --level firm',
-    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --state-file situation.json --questions-file questions.json --json',
-    '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/gpt-6-luna --state-file situation.txt --questions-file questions.json',
+    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --state-file state.json --questions-file questions.json --json',
+    '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/gpt-6-luna --state-file state.txt --questions-file questions.json',
   ]
 
   static flags = {
@@ -86,14 +86,14 @@ export default class MaestroDecide extends BaseCommand {
     }),
     state: Flags.string({
       description:
-        'The situation the face is responding to, as plain text, up to 60,000 characters. Write it the way ' +
-        'the face would hear it: it is read as the turn the face is answering.',
+        'The state: the text a virtual model considers, as plain text, up to 60,000 characters. Write it the way ' +
+        'the face would hear it. See https://docs.headwaters.ai/concepts/virtual-models#state',
       exclusive: ['state-file'],
     }),
     'state-file': Flags.string({
       description:
-        'Read the situation from this file instead of --state. A .json file is sent as the JSON it holds, ' +
-        'so the situation can be an object or an array.',
+        'Read the state from this file instead of --state. A .json file is sent as the JSON it holds, ' +
+        'so the state can be an object or an array.',
       exclusive: ['state'],
     }),
     question: Flags.string({
@@ -169,7 +169,7 @@ export default class MaestroDecide extends BaseCommand {
     let downstream = name.downstream as string
 
     const state = this.readState(flags)
-    if (state === undefined) this.error('Describe the situation: --state "..." or --state-file. In a state, use state:decide.')
+    if (state === undefined) this.error('Describe the state: --state "..." or --state-file. In a causal state, use state:decide.')
     const questions = this.readQuestions(flags)
     if (!questions) this.error('Ask at least one question, with --question or --questions-file.')
     const openaiOnly = (OPENAI_FORMAT_ONLY as readonly string[]).includes(downstream.toLowerCase())

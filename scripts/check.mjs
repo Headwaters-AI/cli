@@ -1438,8 +1438,8 @@ eq('choice: 255 options is fine', questionsProblem({c: {type: 'choice', criteria
 
 // --- decide --format openai ------------------------------------------------------
 const oaQs = {go: {type: 'noul', instructions: 'Go?'}, why: {type: 'choice', instructions: 'Why?', criteria: {laws: 'the agreement', friends: null}}, mood: {type: 'score', instructions: 'Mood?', criteria: ['calm', 'furious']}}
-const oa = toOpenAIDecision('alice@clef', 'A situation.', oaQs)
-eq('openai: input is the state', oa.input, 'A situation.')
+const oa = toOpenAIDecision('alice@clef', 'A state.', oaQs)
+eq('openai: input is the state', oa.input, 'A state.')
 eq('openai: noul is a predicate', oa.questions[0], {type: 'predicate', name: 'go', instructions: 'Go?'})
 eq('openai: choices keep descriptions, omit null', oa.questions[1].choices, [{value: 'laws', description: 'the agreement'}, {value: 'friends'}])
 eq('openai: levels are labels', oa.questions[2].levels, [{label: 'calm'}, {label: 'furious'}])
@@ -1865,7 +1865,7 @@ eq('choices lines: in a state, each option id and the list id', choicesLines({ob
   'Added to the state as cho_1. Name an option id (or cho_1 for all of them) in --premise-depends-on or decide --depends-on.'])
 eq('choices lines: the question it would ask', choicesLines({object: 'choices.question', model: '@alice:maestro-1', question: 'Why?', alternatives: ['How?']}), [
   '@alice would ask: Why?', '', 'Or:', '  - How?', '', 'Ask it with --question to get the options.'])
-eq('choices hint: a long situation goes in a state', /hwai state:create --use[\s\S]*hwai state:choices/.test(choicesHint(422, 'This description is 5201 tokens; version 23 reads prose of at most 3,000.', '@alice:maestro-1')), true)
+eq('choices hint: a long state goes in a causal state', /hwai state:create --use[\s\S]*hwai state:choices/.test(choicesHint(422, 'This description is 5201 tokens; version 23 reads prose of at most 3,000.', '@alice:maestro-1')), true)
 eq('choices hint: nothing compiled names the upload', choicesHint(409, '@alice has nothing compiled, so ...', '@alice:maestro-1'), 'Give it a first source: hwai face:compile alice --file <file>.')
 // Audit 2026-11-29: an empty intersection is not "compile each face", and the face keeps its one form.
 eq('choices hint: an empty intersection says it holds nothing in common',
@@ -2228,7 +2228,7 @@ async function conversationsOverHttp() {
     eq('maestro:choices: the full model string with its decoder is sent as it is', last('/v1/choices').model, '@alice:maestro-1/choices')
     seen.length = 0
     r = await run(['maestro:choices', '--face', 'alice'])
-    eq('maestro:choices: no situation is refused before sending', [r.code, /Describe the situation/.test(r.out), seen.length], [2, true, 0])
+    eq('maestro:choices: no state is refused before sending', [r.code, /Describe the state/.test(r.out), seen.length], [2, true, 0])
     r = await run(['maestro:choices', '--face', '@alice:maestro-1/gpt-x', '--state', 'x'])
     eq('maestro:choices: a decoder is refused before sending', [r.code, /runs the choices decoder[\s\S]*@alice:maestro-1\/choices/.test(r.out), seen.length], [2, true, 0])
     r = await run(['maestro:choices', '--face', 'alice', '--state-id', 'fs_1'])
@@ -2409,7 +2409,7 @@ async function conversationsOverHttp() {
     const asks = R.calls.filter((c) => c.url === '/v1/choices')
     // every read the loop makes is context or json; only the view printed at the end is the outline
     const reads = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r/items?') && !/query=/.test(c.url))
-    eq('refine: every situation is the state as a model reads it (format context); the closing view is the outline',
+    eq('refine: every input state is the causal state as a model reads it (format context); the closing view is the outline',
       [reads.slice(0, -1).every((c) => /format=(context|json)/.test(c.url)), reads.some((c) => /format=context/.test(c.url)),
         /format=/.test(reads.at(-1).url)], [true, true, false])
     eq('refine: the conditions prompt is shown the path down to g, not what refines it', [asks[0].body.state, /broken into the conditions/.test(asks[0].body.instructions)], ['[ ] g', true])

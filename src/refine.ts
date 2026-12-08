@@ -1,7 +1,7 @@
 /**
  * state:refine, state:choices and state:decide: a fixed loop of billed calls to
  * /v1/choices and /v1/decisions, which read no state. Each call is sent the state as a model reads it
- * (GET /v1/states/{id}/items?format=context) as its situation, and what comes back is written into the state as
+ * (GET /v1/states/{id}/items?format=context) as its input state, and what comes back is written into the state as
  * items: premises under the one refined, `choices` items for what the face proposed, `decision`
  * items for what was decided, and each candidate's p.
  *
@@ -318,7 +318,7 @@ export class Loop {
   }
 
   /** The state as a model reads it (format context: each premise with its role, status, what it
-   * says and what it means), as it goes to a face as the situation: the whole state, one
+   * says and what it means), as it goes to a face as the input state: the whole state, one
    * premise's branch, or with `up` the path from its root down to it. */
   async text(key?: string, up = false): Promise<string> {
     const params: Record<string, string> = {format: 'context'}
@@ -328,9 +328,9 @@ export class Loop {
     return String(d.text ?? '')
   }
 
-  /** The situation a question about `keys` is asked in: the path from the root down to the first,
+  /** The input state a question about `keys` is asked in: the path from the root down to the first,
    * with `branch` what is under it too, then the path down to each other one. */
-  async situation(keys: string[], branch = false): Promise<string> {
+  async inputState(keys: string[], branch = false): Promise<string> {
     if (keys.length === 0) return this.text()
     const parts = [await this.text(keys[0], true)]
     if (branch) parts.push(await this.text(keys[0]))
@@ -338,10 +338,10 @@ export class Loop {
     return [...new Set(parts.map((t) => t.trim()).filter(Boolean))].join('\n\n')
   }
 
-  /** /v1/choices with the situation, and what it proposed recorded as a `choices` item about `about`. */
-  private async choices(situation: string, about: string, question?: string, max?: number): Promise<Option[]> {
+  /** /v1/choices with the input state, and what it proposed recorded as a `choices` item about `about`. */
+  private async choices(inputState: string, about: string, question?: string, max?: number): Promise<Option[]> {
     const model = `${this.face}:maestro-1`
-    const body: Record<string, unknown> = {model, state: situation}
+    const body: Record<string, unknown> = {model, state: inputState}
     if (question) body.instructions = question
     if (max) body.max_choices = max
     const d = await this.send('POST', '/v1/choices', {body})
@@ -357,12 +357,12 @@ export class Loop {
   /** The face's options for `key`, shown the path down to it but not what already refines it, or
    * with `see` its branch too (the gap check must see what is already listed). */
   async propose(key: string, question: string | undefined, max?: number, see = false): Promise<Option[]> {
-    return this.choices(await this.situation([key], see), key, question, max)
+    return this.choices(await this.inputState([key], see), key, question, max)
   }
 
   /** The face's own question for `key` (no question asked). */
   async ownQuestion(key: string): Promise<string> {
-    const d = await this.send('POST', '/v1/choices', {body: {model: `${this.face}:maestro-1`, state: await this.situation([key])}})
+    const d = await this.send('POST', '/v1/choices', {body: {model: `${this.face}:maestro-1`, state: await this.inputState([key])}})
     return String(d.question ?? '')
   }
 
@@ -431,11 +431,11 @@ export class Loop {
     return out
   }
 
-  /** /v1/decisions with the situation as its input; each answer is recorded as a `decision` item
+  /** /v1/decisions with the input state as its input; each answer is recorded as a `decision` item
    * resting on `dependsOn`, and carries that item's id as `decision_id`. */
   async decide(questions: Array<Record<string, unknown>>, dependsOn: string[], model?: string): Promise<Answer[]> {
     const m = model ?? `${this.face}:maestro-1/${DECISION_MODEL}`
-    const d = await this.send('POST', '/v1/decisions', {body: {model: m, input: await this.situation(dependsOn, true), questions}})
+    const d = await this.send('POST', '/v1/decisions', {body: {model: m, input: await this.inputState(dependsOn, true), questions}})
     const answers = (d.answers as Answer[]) ?? []
     const byName = new Map(questions.map((q) => [String(q.name), q]))
     const back: Array<[Answer, Record<string, unknown>]> = []
@@ -499,7 +499,7 @@ export class Loop {
   async question(key: string, also: string[] = []): Promise<string> {
     const q = fill(AWAIT_QUESTION, {P: key, who: WHO})
     const deps = [key, ...also]
-    const opts = await this.choices(await this.situation(deps, true), key, q, AWAIT_MAX)
+    const opts = await this.choices(await this.inputState(deps, true), key, q, AWAIT_MAX)
     if (opts.length === 0) throw new HwAPIError(503, `the face proposed no question about "${key}"; retry`)
     let best = opts[0]
     if (opts.length > 1) {

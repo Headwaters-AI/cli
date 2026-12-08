@@ -8,18 +8,18 @@ import {retryOnceOnWarmUp, sayWarmUp} from '../../utils.js'
 
 export default class MaestroChoices extends BaseCommand {
   static description =
-    'Ask a face what it would do (POST /v1/choices). Stateless: describe the situation with --state (prose, at ' +
+    'Ask a face what it would do (POST /v1/choices). Stateless: describe the state with --state (prose, at ' +
     'most 3,000 tokens) or --state-file, ask with --question, and the face proposes the options it would weigh, ' +
     'strongest first. Leave --question out and it proposes the question it would ask. --face names the face ' +
     '(@you~alice for your own, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
     'maestro-1, or maestro-1-fast with --fast, which answers sooner and costs 10 times more. ' +
-    'In a state, use state:choices. Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
+    'In a causal state, use state:choices. Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
     'Takes about 10 to 30 seconds.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"',
     '<%= config.bin %> <%= command.id %> --face @seed~editor --state "A chain bakery opened across the street."',
-    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?" --json',
+    '<%= config.bin %> <%= command.id %> --face "(@you~alice | @you~bob)" --fast --state-file state.txt -q "What next?" --json',
     '<%= config.bin %> <%= command.id %> --face @you~alice:maestro-1/choices --state "The lease is up in March." --max-choices 3',
   ]
 
@@ -33,8 +33,8 @@ export default class MaestroChoices extends BaseCommand {
     }),
     fast: Flags.boolean({description: 'Run on maestro-1-fast: sooner, and 10 times the price.', default: false}),
     question: Flags.string({char: 'q', description: 'The question. Leave it out to have the face propose the question it would ask.'}),
-    state: Flags.string({description: 'The situation, as prose: at most 3,000 tokens.', exclusive: ['state-file']}),
-    'state-file': Flags.string({description: 'Read the situation from this file.', exclusive: ['state']}),
+    state: Flags.string({description: 'The state: the text a virtual model considers, as prose, at most 3,000 tokens. See https://docs.headwaters.ai/concepts/virtual-models#state', exclusive: ['state-file']}),
+    'state-file': Flags.string({description: 'Read the state from this file. See https://docs.headwaters.ai/concepts/virtual-models#state', exclusive: ['state']}),
     'max-choices': Flags.integer({description: `The most options to return, 1 to ${MAX_CHOICES}. Default 8.`, min: 1, max: MAX_CHOICES}),
   }
 
@@ -54,10 +54,10 @@ export default class MaestroChoices extends BaseCommand {
     const fail = (m: string): never => this.error(m)
     if (flags.state !== undefined || flags['state-file'] !== undefined) {
       const state = readStateFlags(flags, fail)
-      if (typeof state === 'string' && state.trim() === '') this.error('The situation is empty.')
+      if (typeof state === 'string' && state.trim() === '') this.error('The state is empty.')
       body.state = state
     }
-    if (body.state === undefined) this.error('Describe the situation: --state "..." (or --state-file). In a state, use state:choices.')
+    if (body.state === undefined) this.error('Describe the state: --state "..." (or --state-file). In a causal state, use state:choices.')
     if (flags.question !== undefined) {
       if (flags.question.trim() === '') this.error('--question is empty. Leave it out to have the face propose the question.')
       body.instructions = flags.question

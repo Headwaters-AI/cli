@@ -10,7 +10,7 @@ export default class StateGet extends ReplyCommand {
     'branch, numbered the same way, then every message linked to it in full (what the human said, notes, ' +
     'evidence): --depth N levels (default all), --up the path from its root down to it. --query: the premises ' +
     'that best match a text, by meaning (limited to the branch when a key is given). --context writes the same ' +
-    'selection for a model, each premise with what it says: send that to a model as the situation. Free.'
+    'selection for a model, each premise with what it says: send that to a model as the state. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %>',
