@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.10
+
+- **One meaning of state:** a state is the text content you ask a virtual model to consider. The help for `--state` and `--state-file`, the errors and the README now say "state" everywhere they said "situation", and the README's States section defines it once. A virtual model never reads a causal state itself: send its text, as `hwai state:get --context` prints it, as the state. Nothing you type changes.
+
 ## 0.0.9
 
 - **The state written for a model:** `hwai state:get --context` prints the state as a model reads it: each premise with its role, status, what it says, what it means and what it reads, then its messages. It takes the same selection as the outline (a key, `--up`, `--depth`, `--query`). Send it to a model as the situation.
