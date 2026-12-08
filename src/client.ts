@@ -579,10 +579,15 @@ export class HwClient {
   async stateReply(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     path: string,
-    opts: {body?: unknown; params?: Record<string, string>} = {},
+    opts: {body?: unknown; params?: Record<string, string | string[]>} = {},
   ): Promise<{status: number; ok: boolean; data: Record<string, unknown>}> {
     let url = this.url(path)
-    if (opts.params && Object.keys(opts.params).length > 0) url += '?' + new URLSearchParams(opts.params).toString()
+    if (opts.params && Object.keys(opts.params).length > 0) {
+      // a repeated parameter (`keys`) is one pair for each value
+      const q = new URLSearchParams()
+      for (const [k, v] of Object.entries(opts.params)) for (const x of Array.isArray(v) ? v : [v]) q.append(k, x)
+      url += '?' + q.toString()
+    }
     const headers: Record<string, string> = {...this.authHeader()}
     const withBody = method === 'POST' || method === 'PATCH'
     if (withBody) headers['Content-Type'] = 'application/json'

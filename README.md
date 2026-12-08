@@ -195,7 +195,7 @@ The face's style is chosen for each request, from the face's built styles. `face
 
 A **state** is the text content you ask a virtual model to consider. It can be the same context you give a typical chat or decision model: messages, tool calls, structured prompts, retrieved document chunks, and so on.
 
-It goes in `--state` or `--state-file` on `maestro:choices` and `maestro:decide`: `state` on `/v1/choices` and `/v1/systemone`, and `input` on `/v1/decisions` (OpenAI's field name, the only exception). A virtual model never reads a causal state itself: send its text (`hwai state:get --context`, or `GET /v1/states/{id}/items?format=context`) as the state.
+It goes in `--state` or `--state-file` on `maestro:choices` and `maestro:decide`: `state` on `/v1/choices` and `/v1/systemone`, and `input` on `/v1/decisions` (OpenAI's field name, the only exception). A model can also read a causal state itself: name it with `--causal-state <id>` on `maestro:choices`, `maestro:decide` and `maestro:chat` (with only the id, its whole graph; `--graph`, `--log`, `--query`, `--keys` and `--synopsis` choose the parts), and the call's output is written into that state's log. The reply says how many premises and log items were read.
 
 A causal state is a proof in progress, kept on the server: a tree of premises joined by AND and OR,
 each box proved `[x]`, open `[ ]` or refuted `[-]`, and a last line that names what still stands
@@ -205,29 +205,37 @@ here or below works on it.
 
 ```bash
 hwai state:create --use
-hwai state:add "the dinner is planned" "A dinner party for six" --role goal --said "Plan a dinner party for six."
-hwai state:add "the guests" "Six, one vegan" --and "the dinner is planned"
+hwai state:add "the dinner is planned" "A dinner party for six" --kind goal --said "Plan a dinner party for six."
+hwai state:add "the guests" "Six, one vegan" --kind fact --said "Six of us, one vegan."
 hwai state:refine "the dinner is planned" --face alice
 hwai state:get
 hwai state:get "the dinner is planned" --depth 2
 ```
 
-`state:add` writes a box: `--role goal` or `--role test` (none is a fact), under a parent with
-`--and` (all such children must hold) or `--or` (one candidate is enough), reading inputs with
-`--on a,b`. `state:edit` changes one: a new value, a status, a test's run (`--status verified
---tested "<candidate>" --evidence "..."`), or what it waits on (`--await human`). `state:get`
-shows the whole proof, or with a key one box, its branch and its messages; `--context` writes
-the same selection for a model, each premise with what it says and what it reads, which is what to
-send a model as the state. `state:delete` removes one. `--on` may also name a decision, choices
-or option id (`dec_`, `cho_`, `opt_`). Writing and reading a state are free.
+`state:add` writes a premise: `--kind goal|condition|fact|test` (a condition by default; a fact is
+the person's word, given with `--said`, their words or the id of a message of theirs). What it
+needs is `--needs '"a" & ("b" | "c")'`, one AND/OR expression over keys; `--and` or `--or` joins
+a parent's needs. A test checks what it `--reads`. `--context` says what it was written from, by
+reference: ids of log items (a message, a decision, a set of choices) or free text. `--role` and
+`--on` are the older names of `--kind` and `--reads`. `state:edit` changes one: a new value, a
+test's result (`--status verified|refuted --context <what it showed>`), the person's verdict on
+any other premise (`--status refuted --said "..."`), or what it needs. A write that replaces a
+value prints it (`was`) and what the change reopened: run those tests again. `state:get` shows the
+whole proof, or with a key one box, its branch and its messages; `--context` writes the same
+selection for a model. `--graph`, `--log`, `--keys`, `--query` and `--synopsis` read the same parts
+a model call can read, `--at <id>` as they stood after a log item, and `--input` the exact text a
+model would read for them. `state:delete` removes one. Writing and reading a state are free.
 
 `state:refine "<key>" --face <alias>` asks the face to refine a premise: it decides whether
 the premise needs conditions (AND), a pinned meaning (OR, its candidates ranked), one test, or
 the human's answer, and writes one tier of children (`-r` goes on down). `state:choices` asks the
 face for candidates, and `state:decide` ranks them; a ranking never rules a candidate out, only a
-failed test or the human does. These three are billed per call. Each call is sent the state's
-text, and what comes back is written into the state as items: the new premises, what the face
-proposed and what was decided.
+failed test or the human does. These three are billed per call. Each call names the state as its
+causal state (the premise and what relates to it; `state:choices` and `state:decide` take
+`--graph`, `--log`, `--query`, `--keys` and `--synopsis` to show other parts), and what comes back
+is written into the state: the new premises, and, by the server, what the face proposed and what
+was decided. The yes or no checks refine asks of itself stay in the log, marked so a model that
+reads the log is not shown them.
 
 Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
 and writes into it by anyone else are refused until it is released (`--release`) or expires.

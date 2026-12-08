@@ -2,12 +2,14 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
+import {partsFlags, partsOf} from '../../causal-state.js'
 import {Loop, named, rank, stripOptions} from '../../refine.js'
 
 export default class PremiseChoices extends ReplyCommand {
   static description =
-    'Propose candidates (OR children) for a premise: the face is shown the state\'s path down to the premise, ' +
-    'not what already refines it. With no --question the face asks its own first. What it proposes is recorded ' +
+    'Propose candidates (OR children) for a premise: the face is shown the premise and what relates to it ' +
+    '(what it needs, and what rests on it); --graph, --log, --query, --keys and --synopsis choose other parts of the ' +
+    'state to show instead. The options it proposes are written into the state\'s log by the server. With no --question the face asks its own first. What it proposes is recorded ' +
     'as a choices item; a candidate that says what one already there says is matched, not written twice, and one ' +
     'that is a premise elsewhere is not written (a premise has one parent). A test or the human\'s fact has no ' +
     'candidates. Billed per call.'
@@ -22,6 +24,7 @@ export default class PremiseChoices extends ReplyCommand {
     ...stateIdFlag,
     ...asFlag,
     ...faceFlag,
+    ...partsFlags,
     question: Flags.string({description: 'The question the candidates answer. Default: the face asks its own.'}),
     max: Flags.integer({description: 'At most this many candidates (default 8).', min: 1, max: 32}),
     rank: Flags.boolean({description: 'Then rank them (state:decide).', default: false}),
@@ -34,7 +37,7 @@ export default class PremiseChoices extends ReplyCommand {
     const client = this.makeClient(flags)
     const id = this.stateId(flags)
     const out: string[] = []
-    const L = new Loop(client, id, faceRef(flags.face), flags.as, (l) => out.push(l))
+    const L = new Loop(client, id, faceRef(flags.face), flags.as, (l) => out.push(l), partsOf(flags))
     try {
       // refused before any billed call: a test or the human's fact has no candidates
       const n = (await L.premises())[args.key]
@@ -64,8 +67,8 @@ export default class PremiseChoices extends ReplyCommand {
       throw err
     }
     const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {key: args.key}})
-    const text = [...out, `${L.calls} billed call(s).`, '', String(got.data.text ?? '')].join('\n')
+    const text = [...out, `${L.calls} billed call(s).`, ...(L.readLine() ? [L.readLine()] : []), '', String(got.data.text ?? '')].join('\n')
     if (!this.jsonEnabled()) this.log(text)
-    return {result: out, calls: L.calls, usage: L.usage, text}
+    return {result: out, calls: L.calls, usage: L.usage, read: L.read, text}
   }
 }

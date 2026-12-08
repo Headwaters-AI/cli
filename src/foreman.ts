@@ -112,10 +112,27 @@ export abstract class ReplyCommand extends BaseCommand {
     if (!got.ok) process.exitCode = 1
     if (this.jsonEnabled()) return got.ok ? data : {...data, error: {message: data.error, status: got.status}}
     const text = typeof data.text === 'string' ? data.text : JSON.stringify(data)
-    if (got.ok) this.log(text)
-    else process.stderr.write(text + '\n')
+    if (got.ok) {
+      this.log(text)
+      for (const l of readingLines(data)) this.log(l)
+    } else process.stderr.write(text + '\n')
     return data
   }
+}
+
+/** What a premise write says it changed: the value it replaced (`was`) and what it reopened, from the
+ * reply's `reading` (or `readings`, one per premise written). The server's own text is printed first. */
+export function readingLines(data: Record<string, unknown>): string[] {
+  const one = data.reading ? [data.reading] : ((data.readings as unknown[] | undefined) ?? [])
+  const out: string[] = []
+  const shown = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+  for (const r of one as Array<Record<string, unknown>>) {
+    if (!r || typeof r !== 'object') continue
+    if (r.was !== undefined && r.was !== null) out.push(`was: ${shown(r.was)}`)
+  }
+  const reopened = (data.reopened as string[] | undefined) ?? (one.length === 1 ? ((one[0] as Record<string, unknown>).reopened as string[] | undefined) : undefined) ?? []
+  if (reopened.length > 0) out.push(`Reopened by this: ${reopened.map((k) => (/^dec_/.test(k) ? k : JSON.stringify(k))).join(', ')}. Run the tests among them again.`)
+  return out
 }
 
 /** /v1/states/{id}/items/{key}, the key URL-encoded (it may hold a `/`). */
