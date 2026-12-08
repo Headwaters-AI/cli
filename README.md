@@ -2,7 +2,7 @@
 
 The Headwaters command line. Compile a **face** from an author's source texts, then ask it, through
 **Maestro**, what it would do: it proposes the options it would weigh, strongest first. A face also
-steers any chat model's replies, and a decision model's typed decisions. A **state** is a proof in
+steers any chat model's replies, and a decision model's typed decisions. A **causal state** is a proof in
 progress that your agent builds with a face, kept on the server.
 
 Commands are grouped by topic, as `hwai topic:command`: `face:*`, `maestro:*` and `state:*`, plus `account:*` and `key:*`.
@@ -150,13 +150,13 @@ The decoder's id is written as `hwai models:list` lists it.
 
 ### Choices
 
-`hwai maestro:choices` asks a face what it would do (`POST /v1/choices`). Describe the situation
+`hwai maestro:choices` asks a face what it would do (`POST /v1/choices`). Describe the state
 with `--state` (prose, at most 3,000 tokens) or `--state-file`, and ask with `--question`:
 
 ```bash
 hwai maestro:choices --face @you~alice --state "A startup offers me a lead role at a lower salary." --question "Should I take the offer?"
 hwai maestro:choices --face @seed~editor --state "A chain bakery opened across the street." --max-choices 3
-hwai maestro:choices --face "(@you~alice | @you~bob)" --fast --state-file situation.txt -q "What next?"
+hwai maestro:choices --face "(@you~alice | @you~bob)" --fast --state-file state.txt -q "What next?"
 ```
 
 The face proposes the options it would weigh, strongest first. Leave `--question` out and it
@@ -171,7 +171,7 @@ place on a graded scale, as numbers.
 ```bash
 hwai maestro:decide --face @you~alice --state "A colleague asks you to sign a proposal you have not read." \
   --question "Does the speaker sign?" --option yes="signs it as asked" --option no="declines to sign"
-hwai maestro:decide --face @you~alice --decoder clef --state-file situation.txt --questions-file questions.json
+hwai maestro:decide --face @you~alice --decoder clef --state-file state.txt --questions-file questions.json
 ```
 
 ### Chat
@@ -193,7 +193,11 @@ The face's style is chosen for each request, from the face's built styles. `face
 
 ## States
 
-A state is a proof in progress, kept on the server: a tree of premises joined by AND and OR,
+A **state** is the text content you ask a virtual model to consider. It can be the same context you give a typical chat or decision model: messages, tool calls, structured prompts, retrieved document chunks, and so on.
+
+It goes in `--state` or `--state-file` on `maestro:choices` and `maestro:decide`: `state` on `/v1/choices` and `/v1/systemone`, and `input` on `/v1/decisions` (OpenAI's field name, the only exception). A virtual model never reads a causal state itself: send its text (`hwai state:get --context`, or `GET /v1/states/{id}/items?format=context`) as the state.
+
+A causal state is a proof in progress, kept on the server: a tree of premises joined by AND and OR,
 each box proved `[x]`, open `[ ]` or refuted `[-]`, and a last line that names what still stands
 between you and a proved goal. Every node is a premise, named by its key. `hwai state:create --use`
 makes one for this directory (its id goes in `.headwaters/state`), and every `state:*` command
@@ -214,7 +218,7 @@ hwai state:get "the dinner is planned" --depth 2
 --tested "<candidate>" --evidence "..."`), or what it waits on (`--await human`). `state:get`
 shows the whole proof, or with a key one box, its branch and its messages; `--context` writes
 the same selection for a model, each premise with what it says and what it reads, which is what to
-send a model as the situation. `state:delete` removes one. `--on` may also name a decision, choices
+send a model as the state. `state:delete` removes one. `--on` may also name a decision, choices
 or option id (`dec_`, `cho_`, `opt_`). Writing and reading a state are free.
 
 `state:refine "<key>" --face <alias>` asks the face to refine a premise: it decides whether

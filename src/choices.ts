@@ -75,7 +75,7 @@ export function choicesLines(data: ChoicesResponse): string[] {
 export function choicesHint(status: number, message: string, model: string): string | undefined {
   const face = hintFace(parseModel(model).faces ?? model)
   if (status === 422 && /at most 3,000/.test(message)) {
-    return 'Put the situation in a state, one premise per fact (hwai state:create --use, then hwai state:add), and ask with hwai state:choices.'
+    return 'Put the state in a causal state, one premise per fact (hwai state:create --use, then hwai state:add), and ask with hwai state:choices.'
   }
   // A formula has no sources of its own: the hint is about its faces.
   if (status === 409 && isFormula(face)) return isCompileRefusal(message) ? compileHint(face, /compiled before/i.test(message), 'propose') : undefined

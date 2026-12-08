@@ -1,7 +1,7 @@
 /**
  * A state as a boolean proof: state:* on /v1/states, whose one resource is its items (premises,
  * messages, decisions and choices). The routes call no model: state:refine, state:choices and
- * state:decide read the state's text, ask /v1/choices and /v1/decisions with it as the situation,
+ * state:decide read the state's text, ask /v1/choices and /v1/decisions with it as the state,
  * and write what comes back as items. The CLI prints the server's `text` as it is.
  *
  * Which state: --state-id, else HEADWATERS_STATE_ID, else the nearest `.headwaters/state.local` or
@@ -132,7 +132,7 @@ export function compact(body: Record<string, unknown>): Record<string, unknown> 
 export const formatFlags = {
   context: Flags.boolean({
     description: 'The state written for a model: each premise with its role, status, what it says, what it ' +
-      'means and what it reads, then its messages. Send this to a model as the situation.',
+      'means and what it reads, then its messages. Send this to a model as the state.',
     default: false, exclusive: ['problog', 'dot'],
   }),
   problog: Flags.boolean({description: 'The proof as runnable ProbLog.', default: false, exclusive: ['dot', 'context']}),

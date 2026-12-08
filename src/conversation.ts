@@ -1,7 +1,7 @@
 import {HwAPIError} from './client.js'
 import {table} from './utils.js'
 
-/** States: the server keeps the situation your agent builds, as items. */
+/** States: the server keeps the state your agent builds, as items. */
 export const CONVERSATIONS_PATH = '/v1/states'
 
 /** The most characters a premise key has, as the API takes it. */
