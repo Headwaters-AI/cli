@@ -26,6 +26,7 @@
  */
 import {HwAPIError, HwClient} from './client.js'
 import {CONVERSATIONS_PATH} from './conversation.js'
+import {itemPath} from './foreman.js'
 import {seg} from './utils.js'
 import {tokens} from './billing.js'
 import type {CausalSpec} from './causal-state.js'
@@ -307,7 +308,7 @@ export class Loop {
 
   /** One premise's route, its key URL-encoded (a key may hold a `/`). */
   private item(key: string): string {
-    return this.state(`/items/${seg(key)}`)
+    return itemPath(this.sid, key)
   }
 
   private writer(): Record<string, string> {

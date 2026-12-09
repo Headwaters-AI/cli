@@ -20,7 +20,7 @@ export const PROFILE_ADDENDUM_MAX_CHARS = 100_000
  * `.` and `..` come through encoding unchanged, so they are refused outright.
  */
 export function seg(value: string): string {
-  if (value === '' || value === '.' || value === '..') {
+  if (value.trim().replace(/\./g, '') === '') {
     throw new Error(`"${value}" is not an id or alias.`)
   }
 

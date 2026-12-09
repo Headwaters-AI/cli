@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, compact, keyList, premiseValue, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, compact, keyList, keyProblem, premiseValue, stateIdFlag} from '../../foreman.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
@@ -63,6 +63,7 @@ export default class PremiseAdd extends ReplyCommand {
         } catch {
           this.error(`--jsonl line ${i + 1} is not JSON: ${line.slice(0, 80)}`)
         }
+        if (typeof body.key === 'string' && keyProblem(body.key)) this.error(`--jsonl line ${i + 1}: ${keyProblem(body.key)}`)
         // `on` as a JSON array is taken as it is; as text it is a comma list, read as --on reads it
         // (a key holding a comma goes in double quotes)
         if (typeof body.on === 'string') {
@@ -80,6 +81,7 @@ export default class PremiseAdd extends ReplyCommand {
       return out
     }
     const key = flags.key ?? args.key
+    if (typeof key === 'string' && keyProblem(key)) this.error(keyProblem(key) as string)
     const rawValue = flags.value ?? (flags.key === undefined ? args.value : args.key)
     const body = compact({
       type: 'premise',

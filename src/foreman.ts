@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import {Flags} from '@oclif/core'
+import {Flags, Interfaces} from '@oclif/core'
 import {BaseCommand} from './base.js'
 import {HwAPIError, HwClient} from './client.js'
 import {CONVERSATIONS_PATH, parseDependsOn, premiseValue} from './conversation.js'
@@ -69,8 +69,38 @@ export const asFlag = {
   as: Flags.string({description: 'Who writes: your name, as a claim names it. A write into a branch another has claimed is refused (409) unless it is theirs.'}),
 }
 
+/** Why a premise key is refused, in the server's words, or undefined when it is fine. A key of only dots
+ * is a path segment that fetch folds out of a URL even percent-encoded (`..` would address the state
+ * itself); `[[` and `]]` are the marks a key is written in where it is named in text. */
+export function keyProblem(key: string): string | undefined {
+  const k = key.trim()
+  if (k.replace(/\./g, '') === '' || k.includes('[[') || k.includes(']]')) {
+    return `a premise \`key\` is plain text of 1 to 120 characters on one line, with no control characters, not only dots, and without [[ or ]] (got ${JSON.stringify(key)})`
+  }
+  return undefined
+}
+
 /** A command that sends one foreman request and prints the server's reply text. */
 export abstract class ReplyCommand extends BaseCommand {
+  /** A premise key in a URL path (state:edit, delete, get, ...) is refused before any request. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  protected async parse<F extends {[name: string]: any}, B extends {[name: string]: any}, A extends {[name: string]: any}>(
+    options?: Interfaces.Input<F, B, A>,
+    argv?: string[],
+  ): Promise<Interfaces.ParserOutput<F, B, A>> {
+    const out = await super.parse(options, argv)
+    // state:add reads its key from the first argument or --key (then the argument is the value): it checks itself
+    if (!(this.id ?? '').startsWith('state:') || this.id === 'state:add') return out
+    const args = out.args as Record<string, unknown>
+    const flags = out.flags as Record<string, unknown>
+    const keys = [args.key, flags.key, ...(Array.isArray(flags.keys) ? flags.keys.flatMap((k) => parseDependsOn(String(k), '--keys')) : [])]
+    for (const k of keys) {
+      const why = typeof k === 'string' ? keyProblem(k) : undefined
+      if (why) this.error(why)
+    }
+    return out
+  }
+
   protected stateId(flags: {'state-id'?: string}, positional?: string): string {
     const id = positional || flags['state-id'] || findStateFile()?.id
     if (!id) {
@@ -137,6 +167,8 @@ export function readingLines(data: Record<string, unknown>): string[] {
 
 /** /v1/states/{id}/items/{key}, the key URL-encoded (it may hold a `/`). */
 export function itemPath(id: string, key: string): string {
+  const why = keyProblem(key)
+  if (why) throw new Error(why)
   return `${CONVERSATIONS_PATH}/${seg(id)}/items/${seg(key)}`
 }
 

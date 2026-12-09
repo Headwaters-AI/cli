@@ -2396,6 +2396,22 @@ async function conversationsOverHttp() {
       {type: 'premise', key: 'q', value: 'Pass if ok', kind: 'test', needs: '"a" & ("b" | "c")', reads: ['a', 'b, c'], context: ['dec_h1', 'a paraphrase'], said: 'msg_h3'})
     await runIn(dir, ['state:edit', 'q', '--status', 'verified', '--context', 'msg_h4', '--complete'])
     eq('state:edit: a result with its evidence by reference, and complete', last('/v1/states/fs_1/items/q'), {status: 'verified', context: ['msg_h4'], complete: true})
+    // #2409, #2411: a key of only dots, or with [[ or ]], is refused before any request, in every command that names one
+    for (const [name, args] of [
+      ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
+      ['state:edit (old key)', ['state:edit', '..', '--value', 'v']], ['state:edit (new key)', ['state:edit', 'ok', '--key', '...']],
+      ['state:get', ['state:get', '.']], ['state:get --keys', ['state:get', '--keys', 'a,x]]']],
+      ['state:delete', ['state:delete', '..']], ['state:claim', ['state:claim', ' .. ', 'me']],
+      ['state:refine', ['state:refine', '.', '--face', 'cook']], ['state:choices', ['state:choices', '..', '--face', 'cook']],
+      ['state:decide', ['state:decide', '...', '--face', 'cook']]]) {
+      seen.length = 0
+      r = await runIn(dir, args)
+      eq(`${name}: a key of only dots or with [[ ]] is refused before any request`, [r.code !== 0, /not only dots, and without \[\[ or \]\]/.test(r.out), seen.length], [true, true, 0])
+    }
+    fs.writeFileSync(path.join(dir, 'bad.jsonl'), JSON.stringify({key: '..', value: 'v'}) + '\n')
+    seen.length = 0
+    r = await runIn(dir, ['state:add', '--jsonl', path.join(dir, 'bad.jsonl')])
+    eq('state:add --jsonl: a bad key is refused naming the line', [r.code !== 0, /line 1/.test(r.out), seen.length], [true, true, 0])
     r = await runIn(dir, ['state:add', 'q', 'x', '--kind', 'plan'])
     eq('state:add: an unknown kind is refused', r.code !== 0, true)
     r = await runIn(dir, ['state:get', '--keys', 'a', '--keys', '"b, c"', '--log', '--limit', '5', '--at', 'ci_3'])
