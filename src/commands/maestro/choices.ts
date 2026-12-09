@@ -14,7 +14,7 @@ export default class MaestroChoices extends BaseCommand {
     'strongest first. Leave --question out and it proposes the question it would ask. --face names the face ' +
     '(@you~alice for your own, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
     'maestro-1, or maestro-1-fast with --fast, which answers sooner and costs 10 times more. ' +
-    '--causal-state <id> has it read a causal state beside --state (or instead of it): with no part flag its whole graph, or choose --graph --log --query --keys --synopsis; the options are written into that state\'s log (state:choices does that for one premise). Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
+    '--causal-state <id> has it read a causal state beside --state (or instead of it): name the parts to send with --graph --log --query --keys --synopsis (any mix, at least one); the options are written into that state\'s log (state:choices does that for one premise). Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
     'Takes about 10 to 30 seconds.'
 
   static examples = [
@@ -59,7 +59,7 @@ export default class MaestroChoices extends BaseCommand {
       if (typeof state === 'string' && state.trim() === '') this.error('The state is empty.')
       body.state = state
     }
-    const causal = causalSpec(flags)
+    const causal = causalSpec(flags, (m) => this.error(m))
     if (causal) body.causal_state = causal
     if (body.state === undefined && !causal) this.error('Describe the state: --state "..." (or --state-file), or name a causal state with --causal-state <id>.')
     if (flags.question !== undefined) {

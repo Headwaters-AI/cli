@@ -12,40 +12,55 @@ import crypto from 'node:crypto'
 
 import {loadConfig, saveConfig} from './config.js'
 
-/** The credential requests are sent with, in the order the client uses them. */
-function credential(): string | undefined {
-  const c = loadConfig()
-  return process.env.HEADWATERS_API_KEY || c.api_key || c.token || undefined
-}
-
 function fingerprint(cred: string): string {
   return crypto.createHash('sha256').update(cred).digest('hex').slice(0, 16)
 }
 
-/** The cached username for the credential in use, or undefined. No network. */
-export function cachedUsername(): string | undefined {
-  const cred = credential()
+/** The saved credential, for display only (no request is sent with this name). A credential from the
+ * environment is not the saved one, so none is trusted then. */
+function savedCredential(): string | undefined {
+  if (process.env.HEADWATERS_API_KEY || process.env.HEADWATERS_TOKEN) return undefined
+  const c = loadConfig()
+  return c.api_key || c.token || undefined
+}
+
+function cachedFor(cred: string | undefined): string | undefined {
   const c = loadConfig()
   if (!cred || !c.username || c.username_for !== fingerprint(cred)) return undefined
   return c.username
 }
 
-/** Remember `username` for the credential in use. */
+/** The cached username for the saved credential, or undefined. No network. For messages only: a
+ * request never rewrites a face with it (see myUsername). */
+export function cachedUsername(): string | undefined {
+  return cachedFor(savedCredential())
+}
+
+/** Remember `username` for the saved credential. */
 export function rememberUsername(username: string | undefined): void {
-  const cred = credential()
+  const cred = savedCredential()
   if (!cred || !username) return
   saveConfig({username, username_for: fingerprint(cred)})
 }
 
-/** The username, from the cache or from /auth/me (then cached). Undefined if it cannot be read. */
-export async function myUsername(client: {get(p: string): Promise<unknown>}): Promise<string | undefined> {
-  const cached = cachedUsername()
-  if (cached) return cached
+/**
+ * The username of the credential `client` actually sends: from the cache only when that credential
+ * is the saved one and the cache was filed under it, else from /auth/me. Cached only for the saved
+ * credential, never one from a flag or the environment. Undefined if it cannot be read (the caller
+ * then sends `owner:alias` as typed).
+ */
+export async function myUsername(client: {get(p: string): Promise<unknown>; sentCredential?: () => {value: string; saved: boolean} | undefined}): Promise<string | undefined> {
+  const sent = client.sentCredential?.()
+  if (!sent) return undefined
+  if (sent.saved) {
+    const cached = cachedFor(sent.value)
+    if (cached) return cached
+  }
   try {
     const data = (await client.get('/auth/me')) as Record<string, unknown>
     const inner = (data.data ?? data) as Record<string, unknown>
     const name = typeof inner.username === 'string' ? inner.username : undefined
-    rememberUsername(name)
+    if (sent.saved && name) saveConfig({username: name, username_for: fingerprint(sent.value)})
     return name
   } catch {
     return undefined

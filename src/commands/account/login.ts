@@ -67,7 +67,7 @@ export default class AuthLogin extends BaseCommand {
 
     saveCredentials({token, user_id: userId ? String(userId) : undefined}, baseUrl)
     // your username, for writing your own faces with their owner (@you~alice)
-    await myUsername(new HwClient(baseUrl, token))
+    await myUsername(new HwClient(baseUrl, token, undefined, undefined, false, true))
     const result = {status: 'logged_in', user_id: userId}
     if (!this.jsonEnabled()) this.printHuman(result)
     return result
@@ -98,7 +98,7 @@ export default class AuthLogin extends BaseCommand {
     // it may be another account, so forget the username cached for the old one
     O.saveTokens(baseUrl, tokens, userId)
     saveConfig({username: undefined, username_for: undefined})
-    await myUsername(new HwClient(baseUrl, tokens.access_token)).catch(() => undefined)
+    await myUsername(new HwClient(baseUrl, tokens.access_token, undefined, undefined, false, true)).catch(() => undefined)
     const result = {status: 'logged_in', method: 'device', user_id: userId}
     if (!this.jsonEnabled()) this.printHuman(result)
     return result

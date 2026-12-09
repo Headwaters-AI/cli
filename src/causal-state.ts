@@ -3,8 +3,8 @@ import {parseDependsOn} from './conversation.js'
 
 /**
  * `causal_state` on the inference routes: a call names a state and the parts of it a virtual model
- * reads (the graph, the log, a query, a set of keys, the synopsis). With only the id, the whole
- * graph. The server writes the call's output into that state's log and reports what it sent.
+ * reads (the graph, the log, a query, a set of keys, the synopsis). The id alone is refused: say which
+ * parts, any mix. The server writes the call's output into that state's log and reports what it sent.
  */
 
 export interface CausalSpec {
@@ -26,10 +26,10 @@ export interface CausalReport {
   written?: string[]
 }
 
-/** The flags that name a causal state and its parts. Only --causal-state is needed: alone, the whole graph. */
+/** The flags that name a causal state and its parts. --causal-state needs at least one part flag. */
 export const causalStateFlags = {
   'causal-state': Flags.string({
-    description: 'A state (fs_...) the model reads, beside its own input. With no part flag, its whole graph. ' +
+    description: 'A state (fs_...) the model reads, beside its own input. Say which parts with --graph, --log, --query, --keys or --synopsis (any mix, at least one). ' +
       'What the call produces is written into that state\'s log.',
   }),
   graph: Flags.boolean({description: 'With --causal-state: every premise in force.', dependsOn: ['causal-state']}),
@@ -47,12 +47,15 @@ export function splitKeys(raw: string[] | undefined): string[] | undefined {
 }
 
 /** The `causal_state` of a call from its flags, or undefined when none is named. */
+export const NO_PARTS = 'Say which parts of the causal state to send: graph, log, query, keys or synopsis (any mix).'
+
 export function causalSpec(flags: {
   'causal-state'?: string; graph?: boolean; log?: boolean; query?: string; keys?: string[]; synopsis?: boolean
-}): CausalSpec | undefined {
+}, fail: (message: string) => never = (m) => { throw new Error(m) }): CausalSpec | undefined {
   const id = flags['causal-state']
   if (!id) return undefined
   const keys = splitKeys(flags.keys)
+  if (!flags.graph && !flags.log && flags.query === undefined && !keys && !flags.synopsis) fail(NO_PARTS)
   return {
     id,
     ...(flags.graph ? {graph: true} : {}),
@@ -72,7 +75,7 @@ export function causalLines(body: unknown): string[] {
     (typeof c.log_dropped === 'number' && c.log_dropped > 0 ? ` (${n(c.log_dropped)} left out to fit)` : '')]
   if (typeof c.tokens === 'number') parts.push(`${n(c.tokens)} tokens`)
   const lines = [`Read from ${c.id ?? 'the state'}: ${parts.join(', ')}.`]
-  if (c.written?.length) lines.push(`Written to its log: ${c.written.join(', ')}.`)
+  if (c.written?.length) lines.push(`Written to its log: ${[...new Set(c.written)].join(', ')}.`)
   return lines
 }
 

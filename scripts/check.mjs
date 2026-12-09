@@ -75,7 +75,8 @@ import {partLines} from '../dist/state-parts.js'
 import {compileHint, hintFace, serverFaceArg, shownFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
 import {parseModel, modelProblem, asFace, maestroModel} from '../dist/model.js'
-import {withOwner} from '../dist/me.js'
+import {withOwner, myUsername} from '../dist/me.js'
+import {loadConfig} from '../dist/config.js'
 import {chatPayload, replyText} from '../dist/chat.js'
 
 let failed = 0
@@ -1098,7 +1099,7 @@ await bareStream()
   eq('temperature: out of range or not a number', [t('-1'), t('2.1'), t('abc'), t('')], ['refused', 'refused', 'refused', 'refused'])
 }
 
-// --- a refused saved key falls back to the saved login; a chosen one does not
+// --- a refused saved key fails closed: it never moves the run onto the saved login
 async function keyFallback() {
   const srv = http.createServer((req, res) => {
     const ok = req.headers.authorization === 'Bearer jwt-ok'
@@ -1111,7 +1112,7 @@ async function keyFallback() {
   process.stderr.write = () => true
   try {
     const saved = new HwClient(base, 'jwt-ok', 'sk-faces-dead', undefined, true)
-    eq('fallback: a dead saved key uses the login', (await saved.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 'ok')
+    eq('fail closed: a dead saved key is not replaced by the saved login', (await saved.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 401)
     const chosen = new HwClient(base, 'jwt-ok', 'sk-faces-dead', undefined, false)
     eq('fallback: a key chosen for the run does not', (await chosen.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 401)
   } finally {
@@ -1120,6 +1121,16 @@ async function keyFallback() {
   }
 }
 await keyFallback()
+
+// --- the username belongs to the credential actually sent (CLI-2)
+{
+  const before = JSON.stringify(loadConfig())
+  const asked = []
+  const other = {get: async (p) => { asked.push(p); return {data: {username: 'other'}} }, sentCredential: () => ({value: 'sk-from-a-flag', saved: false})}
+  eq('username: a credential from a flag is read from the server and never cached', [await myUsername(other), await myUsername(other), asked.length, JSON.stringify(loadConfig()) === before], ['other', 'other', 2, true])
+  eq('username: no credential, no name', await myUsername({get: async () => ({}), sentCredential: () => undefined}), undefined)
+  eq('username: an unreadable name leaves the face as typed', await myUsername({get: async () => { throw new Error('x') }, sentCredential: () => ({value: 'k', saved: false})}), undefined)
+}
 
 // --- catalog files keep what they did not write, and never stack blocks ------
 {
@@ -2212,6 +2223,9 @@ async function conversationsOverHttp() {
 
     await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--causal-state', 'fs_1', '--log', '--keys', 'a', '--json'])
     eq('maestro:chat --causal-state: sent as causal_state with the parts named', last('/v1/chat/completions').causal_state, {id: 'fs_1', log: true, keys: ['a']})
+    seen.length = 0
+    r = await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--causal-state', 'fs_1'])
+    eq('maestro:chat: --causal-state with no part is refused before any request', [r.code !== 0, /Say which parts of the causal state/.test(r.out), seen.length], [true, true, 0])
     r = await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--log'])
     eq('maestro:chat: a part without --causal-state is refused', r.code !== 0, true)
     await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--json'])
@@ -2880,7 +2894,10 @@ await cleanStart()
 // --- a causal state on the model calls (#2317) ---------------------------------------
 {
   eq('causal: no --causal-state, no causal_state', causalSpec({graph: true}), undefined)
-  eq('causal: the id alone', causalSpec({'causal-state': 'fs_a'}), {id: 'fs_a'})
+  eq('causal: the id alone is refused, before any request',
+    (() => { try { causalSpec({'causal-state': 'fs_a'}); return 'sent' } catch (e) { return e.message } })(),
+    'Say which parts of the causal state to send: graph, log, query, keys or synopsis (any mix).')
+  eq('causal: one part is enough', causalSpec({'causal-state': 'fs_a', synopsis: true}), {id: 'fs_a', synopsis: true})
   eq('causal: the parts', causalSpec({'causal-state': 'fs_a', graph: true, log: true, query: 'cost', keys: ['"a, b",c'], synopsis: true}),
     {id: 'fs_a', graph: true, log: true, query: 'cost', keys: ['a, b', 'c'], synopsis: true})
   eq('causal: no part flags for a loop', partsOf({graph: false}), undefined)
@@ -2929,6 +2946,7 @@ await cleanStart()
   try {
     const L = new Loop(client, 'fs_t', '@u~f')
     const opts = await L.propose('goal', 'q')
+    eq('refine: no key, the graph', new Loop(client, 'fs_t', '@u~f').causal([]), {id: 'fs_t', graph: true})
     eq('refine: propose names the causal state with the premise as its key', [seen[0].path, seen[0].body.causal_state, seen[0].body.state], ['/v1/choices', {id: 'fs_t', keys: ['goal']}, undefined])
     eq('refine: proposing writes no choices item itself', seen.filter((x) => x.path === '/v1/fs_t/items' || x.path.endsWith('/items')).length, 0)
     eq('refine: the options come back', opts, [{name: 'a', description: 'A'}])

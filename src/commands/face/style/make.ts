@@ -22,7 +22,7 @@ import {
 export default class StyleMake extends BaseCommand {
   static description =
     'Build a style for a face from its own writing, one per medium, and install it. Building does not ' +
-    'apply it: chat with --style <medium> to use it. Name the sources with --source, or take everything ' +
+    'apply it by itself: chat applies it when a request asks for that medium, with nothing to pass. Name the sources with --source, or take everything ' +
     'ready with --all. On Connect or Pro with ChatGPT linked, a build runs there at no charge. Anywhere ' +
     'else it is charged to credits, which needs --allow-paid.'
 

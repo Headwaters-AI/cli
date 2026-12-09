@@ -83,7 +83,7 @@ export abstract class ChatCommand extends BaseCommand {
     }
 
     // A causal state: send only the new messages, the server writes them and the reply into its log
-    const causal = causalSpec(flags)
+    const causal = causalSpec(flags, (m) => this.error(m))
     if (causal) payload.causal_state = causal
 
     try {

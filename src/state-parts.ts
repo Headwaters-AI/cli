@@ -31,7 +31,8 @@ export function partLines(data: Record<string, unknown>): string[] {
   if (log) {
     if (out.length) out.push('')
     for (const e of log.data ?? []) {
-      const body = e.content ?? e.text ?? e.question ?? e.name ?? e.arguments ?? ''
+      const raw = e.content ?? e.text ?? e.question ?? e.name ?? e.arguments ?? e.output ?? ''
+      const body = Array.isArray(raw) ? raw.map((x) => (x as {text?: string}).text ?? JSON.stringify(x)).join(' ') : raw
       out.push(`${String(e.id ?? '')}  ${String(e.type ?? '')}  ${String(e.author ?? '')}  ${shown(body).slice(0, 120)}`)
     }
     if (log.has_more && log.last_id) out.push(`More: --after ${log.last_id}`)

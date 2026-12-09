@@ -265,10 +265,10 @@ export class Loop {
     readonly parts?: Omit<CausalSpec, 'id'>,
   ) {}
 
-  /** The call's `causal_state`: the state and the keys it is about, or the parts the person chose. */
+  /** The call's `causal_state`: the state and the keys it is about (the graph when none), or the parts the person chose. */
   causal(keys: string[]): CausalSpec {
     if (this.parts && Object.keys(this.parts).length > 0) return {id: this.sid, ...this.parts}
-    return keys.length > 0 ? {id: this.sid, keys} : {id: this.sid}
+    return keys.length > 0 ? {id: this.sid, keys} : {id: this.sid, graph: true}
   }
 
   /** The counts a model call reported, summed, for the report line. */

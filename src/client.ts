@@ -297,6 +297,13 @@ export class HwClient {
     return full
   }
 
+  /** The credential a request is sent with, and whether it is the saved one (so a name read with it may be cached). */
+  sentCredential(): {value: string; saved: boolean} | undefined {
+    if (this.apiKey) return {value: this.apiKey, saved: this.keySaved}
+    if (this.token) return {value: this.token, saved: this.tokenSaved}
+    return undefined
+  }
+
   authHeader(requireJwt = false): Record<string, string> {
     if (requireJwt) {
       if (!this.token) {
@@ -361,16 +368,12 @@ export class HwClient {
       resp = await once()
     }
 
-    // A saved key outranks the saved login, so once it was revoked every
-    // command failed with a 401 while whoami, trying the login, said all was
-    // well. Fall back to the login once, and say how to drop the dead key. A
-    // key passed for this run was a choice, and gets no fallback.
+    // A saved key outranks the saved login. A revoked key must not move the run onto the login
+    // (no face allowlist, no budget): the 401 stands, and the hint says how to drop the key.
     const sentKey = this.apiKey && (init.headers as Record<string, string> | undefined)?.Authorization === `Bearer ${this.apiKey}`
-    if (resp.status === 401 && sentKey && this.keySaved && this.token) {
-      process.stderr.write('warn: the saved API key was refused (revoked or expired), so the saved login was used instead. Remove the key with: hwai config:set api_key ""\n')
-      this.apiKey = undefined
-      init = {...init, headers: {...(init.headers as Record<string, string>), Authorization: `Bearer ${this.token}`}}
-      resp = await once()
+    if (resp.status === 401 && sentKey && this.keySaved) {
+      process.stderr.write('The saved API key was refused (revoked or expired); nothing was retried with another credential. ' +
+        'Remove it with: hwai config:set api_key ""   (then the saved login is used), or save a new one.\n')
     }
 
     // A refusal that a later request outlived is not why a command failed.

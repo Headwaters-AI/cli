@@ -195,7 +195,7 @@ The face's style is chosen for each request, from the face's built styles. `face
 
 A **state** is the text content you ask a virtual model to consider. It can be the same context you give a typical chat or decision model: messages, tool calls, structured prompts, retrieved document chunks, and so on.
 
-It goes in `--state` or `--state-file` on `maestro:choices` and `maestro:decide`: `state` on `/v1/choices` and `/v1/systemone`, and `input` on `/v1/decisions` (OpenAI's field name, the only exception). A model can also read a causal state itself: name it with `--causal-state <id>` on `maestro:choices`, `maestro:decide` and `maestro:chat` (with only the id, its whole graph; `--graph`, `--log`, `--query`, `--keys` and `--synopsis` choose the parts), and the call's output is written into that state's log. The reply says how many premises and log items were read.
+It goes in `--state` or `--state-file` on `maestro:choices` and `maestro:decide`: `state` on `/v1/choices` and `/v1/systemone`, and `input` on `/v1/decisions` (OpenAI's field name, the only exception). A model can also read a causal state itself: name it with `--causal-state <id>` on `maestro:choices`, `maestro:decide` and `maestro:chat` (say which parts to send with `--graph`, `--log`, `--query`, `--keys` and `--synopsis`, any mix; the id alone is refused), and the call's output is written into that state's log. The reply says how many premises and log items were read.
 
 A causal state is a proof in progress, kept on the server: a tree of premises joined by AND and OR,
 each box proved `[x]`, open `[ ]` or refuted `[-]`, and a last line that names what still stands
