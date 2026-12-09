@@ -1,6 +1,6 @@
 import {Args} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, stateIdFlag} from '../../foreman.js'
 
 export default class PremiseDelete extends ReplyCommand {
   static description = 'Remove a premise and its edges. Its history keeps it; no status changes, nothing cascades. Free.'
@@ -15,7 +15,9 @@ export default class PremiseDelete extends ReplyCommand {
     const {args, flags} = await this.parse(PremiseDelete)
     const client = this.makeClient(flags)
     const params: Record<string, string> = {}
-    if (flags.as) params.as = flags.as
+    // the delete route takes the writer as `as` only (its query has no `author` yet)
+    const author = authorOf(flags)
+    if (author) params.as = author
     return this.reply(client, 'DELETE', this.itemPath(this.stateId(flags), args.key), {params})
   }
 }

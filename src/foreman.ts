@@ -66,7 +66,23 @@ export const stateIdFlag = {
 }
 
 export const asFlag = {
-  as: Flags.string({description: 'Who writes: your name, as a claim names it. A write into a branch another has claimed is refused (409) unless it is theirs.'}),
+  author: Flags.string({description: 'Who writes: your name, as a claim names it. A write into a branch another has claimed is refused (409) unless it is theirs.'}),
+  as: Flags.string({description: 'Deprecated: the older name of --author.', hidden: true, deprecated: {to: 'author'}, exclusive: ['author']}),
+}
+
+/** Who writes: --author, or --as, its older name. */
+export function authorOf(flags: {author?: string; as?: string}): string | undefined {
+  return flags.author ?? flags.as
+}
+
+/** A log item id (msg_..., dec_..., cho_..., opt_..., a tool result's id): what a `context` entry references. */
+const LOG_ID = /^[a-z]{2,4}_[A-Za-z0-9_-]+$/
+
+/** --context as the API types it: an id as `{id}` (the server fills in its type), free text as a note,
+ * `{type: "note", text}`. */
+export function contextOf(raw: string[] | undefined): Array<{id: string} | {type: 'note'; text: string}> | undefined {
+  if (!raw || raw.length === 0) return undefined
+  return raw.map((c) => (LOG_ID.test(c.trim()) ? {id: c.trim()} : {type: 'note' as const, text: c}))
 }
 
 /** Why a premise key is refused, in the server's words, or undefined when it is fine. A key of only dots
@@ -180,7 +196,7 @@ export function compact(body: Record<string, unknown>): Record<string, unknown> 
 /** --context, --problog and --dot (and the global --json): the state's formats; the outline by default. */
 export const formatFlags = {
   context: Flags.boolean({
-    description: 'The state written for a model: each premise with its role, status, what it says, what it ' +
+    description: 'The state written for a model: each premise with its kind, status, what it says, what it ' +
       'means and what it reads, then its messages. Send this to a model as the state.',
     default: false, exclusive: ['problog', 'dot'],
   }),

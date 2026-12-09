@@ -1,7 +1,7 @@
 import {Args} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
 import {partsFlags, partsOf} from '../../causal-state.js'
 import {Loop, rank} from '../../refine.js'
 
@@ -10,7 +10,7 @@ export default class PremiseDecide extends ReplyCommand {
     'Rank a premise\'s candidates: the face decides over the state\'s text, the decision is recorded as a ' +
     'decision item, and each candidate\'s p is written on its edge, naming that decision. The p says which to ' +
     'try first. It never chooses or prunes: the top one is next to try, and its tests settle it; only a failed ' +
-    'test run on a candidate, or the human, refutes one. Billed per call.'
+    'test run on a candidate, or an authority, refutes one. Billed per call.'
 
   static examples = ['<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook']
 
@@ -22,7 +22,7 @@ export default class PremiseDecide extends ReplyCommand {
     const {args, flags} = await this.parse(PremiseDecide)
     const client = this.makeClient(flags)
     const id = this.stateId(flags)
-    const L = new Loop(client, id, faceRef(flags.face), flags.as, undefined, partsOf(flags))
+    const L = new Loop(client, id, faceRef(flags.face), authorOf(flags), undefined, partsOf(flags))
     let out: string[]
     try {
       out = await rank(L, args.key)

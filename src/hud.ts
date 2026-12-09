@@ -1,6 +1,6 @@
 /**
  * The state's heads-up display (#2091): a short, fixed-layout summary of a state's proof that
- * keeps an agent and its human oriented over a long session. It is read from the proof as
+ * keeps an agent and the people it works for oriented over a long session. It is read from the proof as
  * `state:get --json` reads it (GET /v1/states/{id}/proof?format=json), and never shows the tree;
  * the detail is one `hwai state:get "<key>"` away.
  *
@@ -13,6 +13,7 @@ import {STATE_DIR} from './foreman.js'
 
 /** One premise as the proof's JSON gives it (only the fields the HUD reads). */
 export interface ProofPremise {
+  /** The outline's number: only to find the premise the server's last line names. Never shown. */
   number: string
   key: string
   role?: string | null
@@ -102,13 +103,23 @@ export function treeOf(premises: ProofPremise[], root: ProofPremise): ProofPremi
   return out
 }
 
+/** A truth as the HUD says it: proved is verified. */
+function truthWord(t: string | null | undefined): string {
+  return t === 'proved' ? 'verified' : (t ?? 'open')
+}
+
+/** A premise as the HUD names it: its key, quoted and cut. */
+function named(p: ProofPremise): string {
+  return `"${cut(p.key)}"`
+}
+
 /** The server's last line for this root: "7 Open. ..." when there are several goals, the bare line when one. */
 export function rootSummary(proof: Proof, root: ProofPremise): string | undefined {
   const lines = (proof.summary ?? []).filter(Boolean)
   const mine = lines.find((l) => l.startsWith(root.number + ' '))
   if (mine) return mine.slice(root.number.length + 1)
   const goals = (proof.premises ?? []).filter((p) => isRoot(p) && p.role === 'goal')
-  if (goals.length <= 1 && lines[0] && /^(Open|Proved|Refuted)\b/.test(lines[0])) return lines[0]
+  if (goals.length <= 1 && lines[0] && /^(Open|Verified|Proved|Refuted)\b/.test(lines[0])) return lines[0]
   return undefined
 }
 
@@ -122,18 +133,19 @@ export function firstItem(list: string): string {
   return list
 }
 
-/** What the last line's "Proved when" asks first, as a step: "refine 7.2", "test 1.4 on 1.2.1". */
-export function stepOf(item: string): {step: string; ref: string} | undefined {
+/** What the last line's "Verified when" asks first, as a step: {verb: "refine", ref: "7.2"},
+ * {verb: "test", ref: "1.4", on: "1.2.1"}. The refs are the server's; the HUD shows keys. */
+export function stepOf(item: string): {verb: string; ref: string; on?: string} | undefined {
   const m = /^(\S+|"[^"]*") (is refined or tested|is refined|is stated|passes on (.+)|passes|waits on .+|is answered by .+)$/.exec(item.trim())
   if (!m) return undefined
   const ref = m[1]
   const what = m[2]
   if (what.startsWith('waits on') || what.startsWith('is answered by')) return undefined
-  if (what === 'is refined') return {step: `refine ${ref}`, ref}
-  if (what === 'is refined or tested') return {step: `refine or test ${ref}`, ref}
-  if (what === 'is stated') return {step: `state ${ref}`, ref}
-  if (what === 'passes') return {step: `run test ${ref}`, ref}
-  return {step: `test ${ref} on ${m[3]}`, ref}
+  if (what === 'is refined') return {verb: 'refine', ref}
+  if (what === 'is refined or tested') return {verb: 'refine or test', ref}
+  if (what === 'is stated') return {verb: 'state', ref}
+  if (what === 'passes') return {verb: 'run test', ref}
+  return {verb: 'test', ref, on: m[3]}
 }
 
 export interface Next {
@@ -143,33 +155,33 @@ export interface Next {
 
 /**
  * The next step for the root, from the server's last line: the candidate it names to try, else
- * the first thing "Proved when" asks that is not a wait. None when the goal is proved or refuted,
- * or when everything waits.
+ * the first thing "Verified when" asks that is not a wait. None when the goal is verified or
+ * refuted, or when everything waits. Premises are named by key, never by number.
  */
 export function nextStep(proof: Proof, root: ProofPremise): Next {
   const premises = proof.premises ?? []
   const byRef = (ref: string) => premises.find((p) => p.number === ref) ?? premises.find((p) => `"${p.key}"` === ref)
-  if (root.truth === 'proved') return {text: 'none, proved'}
+  const shown = (ref: string) => {
+    const p = byRef(ref)
+    return p ? named(p) : ref
+  }
+  if (root.truth === 'proved') return {text: 'none, verified'}
   if (root.truth === 'refuted') return {text: 'none, refuted'}
   const line = rootSummary(proof, root) ?? ''
-  const tryNext = /Next to try: (.+?)\.(?: Proved when|$)/.exec(line)?.[1]
+  const tryNext = /Next to try: (.+?)\.(?: (?:Verified|Proved) when|$)/.exec(line)?.[1]
   if (tryNext) {
     const first = firstItem(tryNext)
     const ref = /^(\S+|"[^"]*")/.exec(first)?.[1] ?? first
     const p = byRef(ref)
-    if (p) return {text: `try ${p.number} ${cut(p.key)}${typeof p.p === 'number' ? ` (p ${p.p.toFixed(2)})` : ''}`, premise: p}
+    if (p) return {text: `try ${named(p)}${typeof p.p === 'number' ? ` (p ${p.p.toFixed(2)})` : ''}`, premise: p}
   }
-  const when = /Proved when (.+)\.$/.exec(line)?.[1]
+  const when = /(?:Verified|Proved) when (.+)\.$/.exec(line)?.[1]
   if (when) {
     let rest = when
     while (rest) {
       const item = firstItem(rest)
       const s = stepOf(item)
-      if (s) {
-        const p = byRef(s.ref)
-        // a numbered step is followed by its key; a quoted one already is its key
-        return {text: p && !s.ref.startsWith('"') ? `${s.step} ${cut(p.key)}` : s.step, premise: p}
-      }
+      if (s) return {text: `${s.verb} ${shown(s.ref)}${s.on ? ` on ${shown(s.on)}` : ''}`, premise: byRef(s.ref)}
       rest = rest.slice(item.length).replace(/^(, | and )/, '')
     }
     return {text: 'none, everything waits'}
@@ -181,30 +193,33 @@ function list(items: string[], max = 2): string {
   return items.length <= max ? items.join(', ') : `${items.slice(0, max).join(', ')} +${items.length - max}`
 }
 
-/** What is waiting, and on whom: "human on 1.3", "environment on 2.1", "test 1.4 on 1.2". */
+/** What is waiting, and on whom: 'an authority on "the venue"', 'environment on "the menu"',
+ * 'test "each dish" on "the menu"'. */
 export function waiting(premises: ProofPremise[], all: ProofPremise[] = premises): string[] {
   const out: string[] = []
   for (const p of premises) {
     if (!p.await || p.await === 'none' || p.truth !== 'open') continue
-    if (p.await === 'human' || p.await === 'environment') {
-      out.push(`${p.await} on ${p.number}`)
+    if (p.await === 'human' || p.await === 'authority') {
+      out.push(`an authority on ${named(p)}`)
+    } else if (p.await === 'environment') {
+      out.push(`environment on ${named(p)}`)
     } else {
-      const t = all.find((q) => q.key === p.await)
-      out.push(`test ${t ? t.number : cut(p.await, 16)} on ${p.number}`)
+      out.push(`test "${cut(p.await, 16)}" on ${named(p)}`)
     }
   }
   return out
 }
 
-/** The claims: with `as`, only theirs ("you hold: 1.2"); without, every one ("held: 1.2 builder-A"). */
-export function claims(premises: ProofPremise[], as?: string): string | undefined {
+/** The claims: with `author`, only theirs ('you hold: "the menu"'); without, every one
+ * ('held: "the menu" builder-A'). */
+export function claims(premises: ProofPremise[], author?: string): string | undefined {
   const held = premises.filter((p) => p.claimed_by)
-  if (as) {
-    const mine = held.filter((p) => p.claimed_by === as).map((p) => p.number)
+  if (author) {
+    const mine = held.filter((p) => p.claimed_by === author).map(named)
     return `you hold: ${mine.length > 0 ? list(mine, 3) : 'nothing'}`
   }
   if (held.length === 0) return undefined
-  return `held: ${list(held.map((p) => `${p.number} ${cut(p.claimed_by as string, 16)}`))}`
+  return `held: ${list(held.map((p) => `${named(p)} ${cut(p.claimed_by as string, 16)}`))}`
 }
 
 /**
@@ -212,31 +227,31 @@ export function claims(premises: ProofPremise[], as?: string): string | undefine
  * about one root goal (see chooseRoot); its status is the server's truth for that root, its count
  * the root's own tree, and its next step the server's last line for that root.
  */
-export function hudLines(proof: Proof, id: string, as?: string, goal?: string): string[] {
+export function hudLines(proof: Proof, id: string, author?: string, goal?: string): string[] {
   const premises = proof.premises ?? []
   if (premises.length === 0) {
-    return [`HUD · ${shortId(id)} · empty`, 'next: add the goal: hwai state:add "<goal>" "<what it is>" --role goal']
+    return [`HUD · ${shortId(id)} · empty`, 'next: add the goal: hwai state:add "<goal>" "<what it is>" --kind goal']
   }
   const root = chooseRoot(premises, goal) as ProofPremise
   const others = premises.filter(isRoot).filter((r) => r.key !== root.key).length
   const tree = treeOf(premises, root)
-  const proved = tree.filter((p) => p.truth === 'proved').length
-  const head = `HUD · ${shortId(id)} · ${root.number} "${cut(root.key)}"${others > 0 ? ` +${others} other root${others === 1 ? '' : 's'}` : ''}` +
-    ` · ${root.truth ?? 'open'} · ${proved}/${tree.length} proved`
+  const verified = tree.filter((p) => p.truth === 'proved').length
+  const head = `HUD · ${shortId(id)} · ${named(root)}${others > 0 ? ` +${others} other root${others === 1 ? '' : 's'}` : ''}` +
+    ` · ${truthWord(root.truth)} · ${verified}/${tree.length} verified`
 
   const next = nextStep(proof, root)
   const parts = [`next: ${next.text}`]
   const w = waiting(tree, premises)
   if (w.length > 0) parts.push(`waiting: ${list(w)}`)
-  const c = claims(premises, as)
+  const c = claims(premises, author)
   if (c) parts.push(c)
 
   return [head, parts.join(' · '), `drill: hwai state:get "${(next.premise ?? root).key}"`]
 }
 
 /** One line for a status bar: the HUD's first two lines, shorter. */
-export function hudStatusLine(proof: Proof, id: string, as?: string, width?: number, goal?: string): string {
-  const [head, second] = hudLines(proof, id, as, goal)
+export function hudStatusLine(proof: Proof, id: string, author?: string, width?: number, goal?: string): string {
+  const [head, second] = hudLines(proof, id, author, goal)
   const line = `${head.replace(/^HUD · /, '')} · ${second}`
   return width && width > 10 ? cut(line, width) : line
 }
