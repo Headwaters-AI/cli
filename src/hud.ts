@@ -134,9 +134,13 @@ export function firstItem(list: string): string {
 }
 
 /** What the last line's "Verified when" asks first, as a step: {verb: "refine", ref: "7.2"},
- * {verb: "test", ref: "1.4", on: "1.2.1"}. The refs are the server's; the HUD shows keys. */
-export function stepOf(item: string): {verb: string; ref: string; on?: string} | undefined {
-  const m = /^(\S+|"[^"]*") (is refined or tested|is refined|is stated|passes on (.+)|passes|waits on .+|is answered by .+)$/.exec(item.trim())
+ * {verb: "test", ref: "1.4", on: "1.2.1"}. The refs are the server's; the HUD shows keys. Refining
+ * is the agent's own job (backend#2477): "you refine [[X]] (add its sub-goals or candidates)" is
+ * {verb: "refine", ref: "[[X]]", yourself: true}. */
+export function stepOf(item: string): {verb: string; ref: string; on?: string; yourself?: boolean} | undefined {
+  const mine = /^you refine (\[\[.+?\]\]|"[^"]*"|\S+) \(add its sub-goals or candidates\)$/.exec(item.trim())
+  if (mine) return {verb: 'refine', ref: mine[1], yourself: true}
+  const m = /^(\[\[.+?\]\]|\S+|"[^"]*") (is refined or tested|is refined|is stated|passes on (.+)|passes|waits on .+|is answered by .+)$/.exec(item.trim())
   if (!m) return undefined
   const ref = m[1]
   const what = m[2]
@@ -160,7 +164,8 @@ export interface Next {
  */
 export function nextStep(proof: Proof, root: ProofPremise): Next {
   const premises = proof.premises ?? []
-  const byRef = (ref: string) => premises.find((p) => p.number === ref) ?? premises.find((p) => `"${p.key}"` === ref)
+  const byRef = (ref: string) => premises.find((p) => p.number === ref) ??
+    premises.find((p) => `"${p.key}"` === ref || `[[${p.key}]]` === ref)
   const shown = (ref: string) => {
     const p = byRef(ref)
     return p ? named(p) : ref
@@ -181,7 +186,10 @@ export function nextStep(proof: Proof, root: ProofPremise): Next {
     while (rest) {
       const item = firstItem(rest)
       const s = stepOf(item)
-      if (s) return {text: `${s.verb} ${shown(s.ref)}${s.on ? ` on ${shown(s.on)}` : ''}`, premise: byRef(s.ref)}
+      if (s) {
+        return {text: `${s.verb} ${shown(s.ref)}${s.yourself ? ' yourself (add what it needs)' : ''}${s.on ? ` on ${shown(s.on)}` : ''}`,
+          premise: byRef(s.ref)}
+      }
       rest = rest.slice(item.length).replace(/^(, | and )/, '')
     }
     return {text: 'none, everything waits'}
@@ -306,7 +314,7 @@ export function hudShows(mode: HudMode, hasState: boolean): boolean {
 
 // ---- the post-tool throttle -------------------------------------------------------------------
 
-const WRITE = /\bhwai\s+state:(add|edit|delete|refine|choices|decide|claim)\b/
+const WRITE = /\bhwai\s+state:(add|edit|delete|choices|decide|claim)\b/
 
 /** Whether a hook event's tool call was an `hwai state:` write (Claude Code and Codex both name it Bash). */
 export function isStateWrite(event: Record<string, unknown>): boolean {

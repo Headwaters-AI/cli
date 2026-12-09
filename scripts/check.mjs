@@ -68,7 +68,7 @@ import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
-import {spentText, Loop} from '../dist/refine.js'
+import {spentText, Loop, rankQuestion} from '../dist/loop.js'
 import {causalSpec, causalLines, causalHeaderLines, partsOf} from '../dist/causal-state.js'
 import {readingLines} from '../dist/foreman.js'
 import {partLines} from '../dist/state-parts.js'
@@ -1896,13 +1896,13 @@ eq('decide 409 on an intersection', faceRefusalHint(new HwAPIError(409, 'nothing
 eq('402 key budget: not a top-up', /account:topup/.test(refusalGuidance(402, undefined, 'API key budget exhausted ($0.0102 / $0.0100 USD).') ?? ''), false)
 eq('402 key budget: names key:edit', /hwai key:edit <key_id> --budget <usd>[\s\S]*--reset-spent/.test(refusalGuidance(402, undefined, 'API key budget exhausted ($0.0102 / $0.0100 USD).') ?? ''), true)
 eq('402 no credit still says top up', refusalGuidance(402, undefined, 'Insufficient credit'), 'Add credit with: hwai account:topup --amount <usd>')
-eq('refine spend: dollars', spentText(1.5, 1.4987), '$0.0013 spent')
-eq('refine spend: unknown', spentText(undefined, 1), 'spend unknown')
-eq('refine spend: covered by the allowance', spentText(1.5, 1.5, 1000, 401000), "covered by 400k tokens of your plan's allowance, no credit spent")
-eq('refine spend: dollars plus allowance', spentText(1.5, 1.4, 0, 2000000), "$0.1000 spent, plus 2M tokens of your plan's allowance")
-eq('refine spend: Free, nothing moved', spentText(1.5, 1.5), '$0.0000 spent')
-eq('refine spend: balance unreadable, allowance moved', spentText(undefined, 1, 0, 5000), "covered by 5000 tokens of your plan's allowance")
-eq('refine spend: a new month never counts negative', spentText(1.5, 1.5, 900000, 1000), '$0.0000 spent')
+eq('spend: dollars', spentText(1.5, 1.4987), '$0.0013 spent')
+eq('spend: unknown', spentText(undefined, 1), 'spend unknown')
+eq('spend: covered by the allowance', spentText(1.5, 1.5, 1000, 401000), "covered by 400k tokens of your plan's allowance, no credit spent")
+eq('spend: dollars plus allowance', spentText(1.5, 1.4, 0, 2000000), "$0.1000 spent, plus 2M tokens of your plan's allowance")
+eq('spend: Free, nothing moved', spentText(1.5, 1.5), '$0.0000 spent')
+eq('spend: balance unreadable, allowance moved', spentText(undefined, 1, 0, 5000), "covered by 5000 tokens of your plan's allowance")
+eq('spend: a new month never counts negative', spentText(1.5, 1.5, 900000, 1000), '$0.0000 spent')
 eq('choices hint: an unknown depends_on names the listing', choicesHint(422, '`depends_on` names no premise or decision (or choices option) in this conversation: x', '@alice:maestro-1'), 'Name premise keys, decision ids and choices ids already in the state (hwai state:items).')
 eq('choices hint: another 422 adds nothing', choicesHint(422, '`model` is required', '@alice:maestro-1'), undefined)
 // state names, descriptions, list and search (#2216)
@@ -1933,23 +1933,12 @@ eq('stale decisions: what changed under each', staleDecisionLines([{call_id: 'de
   '    vendor_certified: was true, now false',
 ])
 
-// a question option as the question itself, in each form the face writes it
-{
-  const {asked} = await import('../dist/refine.js')
-  eq('asked: the prescribed form', asked({name: 'x', description: 'Ask the human: Is there a fridge?, because only they know.'}), 'Is there a fridge?')
-  eq('asked: quoted after the lead', asked({name: 'x', description: 'Ask the human: "Is there a fridge?", because only they know.'}), 'Is there a fridge?')
-  eq('asked: quoted, no lead', asked({name: 'x', description: '"Is the host happy with the menu?", because their answer settles it.'}), 'Is the host happy with the menu?')
-  eq('asked: "Ask the human," with a comma, unclosed', asked({name: 'x', description: 'Ask the human, "What drinks are you considering?'}), 'What drinks are you considering?')
-  eq('asked: not a question, kept whole', asked({name: 'x', description: 'Confirm the budget.'}), 'Confirm the budget.')
-}
-
-// a state for state:refine, kept in memory: the loop's calls are recorded in order
+// a state for state:choices and state:decide, kept in memory: the loop's calls are recorded in order
 const R = {calls: [], premises: {}}
-function refineReset() {
+function stubReset() {
   R.calls = []
   R.matches = []
   R.sameP = 0
-  R.allFail = false
   R.tie = false
   R.records = []
   R.messages = []
@@ -1958,12 +1947,12 @@ function refineReset() {
   R.premises = {g: {key: 'g', number: '1', value: 'Cold drinks', role: 'goal', origin: 'agent', status: 'unresolved', truth: 'open',
     op: null, children: [], on: [], refinement: null, await: null}}
 }
-const refineParent = (k) => Object.values(R.premises).find((p) => p.children.includes(k))?.key
-function refineText(key, up) {
+const stubParent = (k) => Object.values(R.premises).find((p) => p.children.includes(k))?.key
+function stubText(key, up) {
   if (key === null) return Object.keys(R.premises).map((k) => `[ ] ${k}`).join('\n')
   if (up) {
     const path = [key]
-    for (let x = refineParent(key); x; x = refineParent(x)) path.unshift(x)
+    for (let x = stubParent(key); x; x = stubParent(x)) path.unshift(x)
     return path.map((k) => `[ ] ${k}`).join('\n')
   }
   const out = []
@@ -1974,13 +1963,13 @@ function refineText(key, up) {
 /** The key a question is about: the first quoted text in it. */
 const aboutKey = (text) => /"([^"]+)"/.exec(text ?? '')?.[1]
 /** What a model reads for these keys (the dry read): the path down to each, and what is under it. */
-function refineInput(keys) {
-  if (!keys.length) return refineText(null, false)
+function stubInput(keys) {
+  if (!keys.length) return stubText(null, false)
   const lines = []
-  for (const k of keys) for (const l of [...refineText(k, true).split('\n'), ...refineText(k, false).split('\n')]) if (!lines.includes(l)) lines.push(l)
+  for (const k of keys) for (const l of [...stubText(k, true).split('\n'), ...stubText(k, false).split('\n')]) if (!lines.includes(l)) lines.push(l)
   return lines.join('\n')
 }
-function refineStub(req, body, send0) {
+function stateStub(req, body, send0) {
   const url = req.url
   R.calls.push({method: req.method, url, body})
   const u = new URL(url, 'http://x')
@@ -2008,7 +1997,7 @@ function refineStub(req, body, send0) {
     }
   }
   if (u.pathname === '/v1/states/fs_r' && req.method === 'GET') {
-    return send(200, {object: 'state', id: 'fs_r', input: {text: refineInput(u.searchParams.getAll('keys')), log_dropped: null}})
+    return send(200, {object: 'state', id: 'fs_r', input: {text: stubInput(u.searchParams.getAll('keys')), log_dropped: null}})
   }
   if (u.pathname === '/v1/states/fs_r/items' && req.method === 'GET') {
     const q = u.searchParams
@@ -2018,7 +2007,7 @@ function refineStub(req, body, send0) {
         candidates: p.op === 'or' ? p.children : null, next_to_try: p.op === 'or' ? (p.children[0] ?? null) : null}))
       return send(200, {object: 'list', data: [...data, ...R.messages], summary: []})
     }
-    return send(200, {object: 'state.items', format: q.get('format'), text: refineText(q.get('key'), q.get('up') === 'true')})
+    return send(200, {object: 'state.items', format: q.get('format'), text: stubText(q.get('key'), q.get('up') === 'true')})
   }
   if (u.pathname === '/v1/states/fs_r/items' && req.method === 'POST') {
     const out = []
@@ -2053,22 +2042,8 @@ function refineStub(req, body, send0) {
     for (const p of Object.values(R.premises)) p.children = p.children.filter((c) => c !== k)
     return send(200, {object: 'state.reply', result: 'Deleted.', text: 'Deleted.'})
   }
-  if (url === '/v1/billing/balance') {
-    R.balance = (R.balance ?? 10) - 0.25
-    return send(200, {balance_usd: R.balance})
-  }
   if (url === '/v1/choices') {
     const usage = {input_tokens: 10, output_tokens: 5}
-    if (/broken into the conditions/.test(body.instructions ?? '')) {
-      return send(200, {object: 'choices', usage, choices: [
-        {name: 'Chilled', description: 'It holds only if: the drinks were chilled for an hour.'},
-        {name: 'Restated', description: 'It holds only if: the drinks are cold, restated.'},
-        {name: 'Ice', description: 'It holds only if: there is ice for every glass.'}]})
-    }
-    if (/leave out a condition/.test(body.instructions ?? '')) {
-      // round 1 finds one more; round 2 re-proposes it (matched), so the loop stops
-      return send(200, {object: 'choices', usage, choices: [{name: 'Fridge', description: 'It holds only if: the fridge is on.'}]})
-    }
     if (/Which guests/.test(body.instructions ?? '')) {
       return send(200, {object: 'choices', usage, choices: [{name: 'Guests', description: 'the six guests and what each cannot eat'}]})
     }
@@ -2082,27 +2057,11 @@ function refineStub(req, body, send0) {
         {name: 'Safe menu 2', description: 'pie, bread, brownies (with a nut crust, and more words here to run the statement well past one hundred and twenty characters'},
         {name: 'Ask the guests', description: 'Ask each guest what they would like'}]})
     }
-    if (/pinned to one meaning/.test(body.instructions ?? '')) {
-      return send(200, {object: 'choices', usage, choices: [{name: 'Dishes only', description: 'Take it to mean: the dishes'},
-        {name: 'With drinks', description: 'Take it to mean: the dishes and the drinks'}]})
-    }
-    if (/settled by one test/.test(body.instructions ?? '')) {
-      return send(200, {object: 'choices', usage, choices: [{name: 'T', description: `Passes only if: ${aboutKey(body.instructions)} is checked.`}]})
-    }
-    if (/settled by asking/.test(body.instructions ?? '')) {
-      return send(200, {object: 'choices', usage, choices: [{name: 'Ask', description: 'Ask the human: "Is there a fridge?", because only they know.'}]})
-    }
     return send(200, {object: 'choices', usage, choices: []})
   }
   if (url === '/v1/decisions') {
     const usage = {input_tokens: 20, output_tokens: 1}
     const q = body.questions ?? []
-    if (q[0]?.name === 'kind') {
-      const who = aboutKey(q[0].instructions)
-      const pick = who === 'h' ? 'pin it to one meaning' : who === 'g' ? 'split it into conditions' : who === 'Fridge' ? 'ask the human' : 'one test settles it'
-      return send(200, {object: 'decision', usage, answers: [{type: 'choice', name: 'kind', choice: pick,
-        probabilities: q[0].choices.map((c) => ({value: c.value, probability: c.value === pick ? 0.8 : 0.2 / 3}))}]})
-    }
     if (q[0]?.name === 'rank') {
       const n = q[0].choices.length
       return send(200, {object: 'decision', usage, answers: [{type: 'choice', name: 'rank', choice: q[0].choices[0].value,
@@ -2111,10 +2070,9 @@ function refineStub(req, body, send0) {
     if (/the same condition as/.test(q[0]?.instructions ?? '')) {
       return send(200, {object: 'decision', usage, answers: [{type: 'predicate', name: q[0].name, probability: R.sameP}]})
     }
-    return send(200, {object: 'decision', usage, answers: q.map((x) => ({type: 'predicate', name: x.name,
-      probability: R.allFail || (/restated/.test(x.instructions) && /covers only part/.test(x.instructions)) ? 0.1 : 0.9}))})
+    return send(200, {object: 'decision', usage, answers: q.map((x) => ({type: 'predicate', name: x.name, probability: 0.9}))})
   }
-  return send(404, {detail: 'not in the refine stub'})
+  return send(404, {detail: 'not in the state stub'})
 }
 
 async function conversationsOverHttp() {
@@ -2129,11 +2087,10 @@ async function conversationsOverHttp() {
       // the state's routes answer a state.reply (writes) or a state.proof (reads); a key
       // 'held' is another's claim; 'late' and 'slow' are held open
       const fm = /^\/v1\/states\/(fs_\w+)\/(items(?:\/[^?]*)?|claim|release|release-all)(\?|$)/.exec(req.url)
-      if (fm && fm[1] === 'fs_r') return refineStub(req, body, send)
-      if (/^\/v1\/states\/fs_r\?/.test(req.url) && req.method === 'GET') return refineStub(req, body, send)
-      // the refine tests' face: /v1/choices and /v1/decisions read no state
-      if ((req.url === '/v1/choices' || req.url === '/v1/decisions') && String(body?.model ?? '').startsWith('@cook:')) return refineStub(req, body, send)
-      if (req.url === '/v1/billing/balance' && R.refining) return refineStub(req, body, send)
+      if (fm && fm[1] === 'fs_r') return stateStub(req, body, send)
+      if (/^\/v1\/states\/fs_r\?/.test(req.url) && req.method === 'GET') return stateStub(req, body, send)
+      // the choices and decide tests' face: /v1/choices and /v1/decisions read no state
+      if ((req.url === '/v1/choices' || req.url === '/v1/decisions') && String(body?.model ?? '').startsWith('@cook:')) return stateStub(req, body, send)
       if (fm) {
         const reply = (result) => ({object: 'state.reply', result, summary: ['Open. Verified when 1 is refined.'],
           text: `${result}\n\nOpen. Verified when 1 is refined.`})
@@ -2421,7 +2378,7 @@ async function conversationsOverHttp() {
       ['state:edit (old key)', ['state:edit', '..', '--value', 'v']], ['state:edit (new key)', ['state:edit', 'ok', '--key', '...']],
       ['state:get', ['state:get', '.']], ['state:get --keys', ['state:get', '--keys', 'a,x]]']],
       ['state:delete', ['state:delete', '..']], ['state:claim', ['state:claim', ' .. ', 'me']],
-      ['state:refine', ['state:refine', '.', '--face', 'cook']], ['state:choices', ['state:choices', '..', '--face', 'cook']],
+      ['state:choices', ['state:choices', '..', '--face', 'cook']],
       ['state:decide', ['state:decide', '...', '--face', 'cook']]]) {
       seen.length = 0
       r = await runIn(dir, args)
@@ -2495,112 +2452,10 @@ async function conversationsOverHttp() {
       r = await runIn(dir, [gone, 'x'])
       eq(`${gone} is gone`, r.code !== 0, true)
     }
-    // the refine loop: the judges run BEFORE the options are written, so the restatement
-    // the gate drops is never sent; the gap check sees the state; a sub-goal only an authority can
-    // settle awaits them with a question for them; the refinement is recorded
-    refineReset()
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '--author', 'lead'])
-    const model = R.calls.filter((c) => c.url === '/v1/choices' || c.url === '/v1/decisions')
-    const isWrite = (c) => c.url === '/v1/states/fs_r/items' && c.method === 'POST' && (c.body.items ?? [c.body]).some((i) => i.type === 'premise')
-    const writes = R.calls.filter(isWrite)
-    const firstJudge = R.calls.findIndex((c) => c.url === '/v1/decisions' && c.body.questions?.[0]?.type === 'predicate')
-    const firstWrite = R.calls.findIndex(isWrite)
-    eq('refine: exit 0', r.code, 0)
-    eq('refine: the needs decision first, on decisions, with the face and jev-latest', [model[0].url, model[0].body.model, model[0].body.questions[0].name],
-      ['/v1/decisions', '@cook:maestro-1/jev-latest', 'kind'])
-    const judge = (c) => c.url === '/v1/decisions' && c.body.questions?.[0]?.type === 'predicate'
-    eq('refine: no call names the retired fields; a real answer names its causal state, a yes or no judge is sent the dry text',
-      model.every((c) => ['state_id', 'state_query', 'conversation', 'premise', 'into', 'options', 'weigh', 'state'].every((f) => !(f in c.body))
-        && (judge(c) ? typeof c.body.input === 'string' && !('causal_state' in c.body)
-          : c.body.causal_state?.id === 'fs_r' && !('input' in c.body))), true)
-    const asks = R.calls.filter((c) => c.url === '/v1/choices')
-    // the loop reads json and, for a judge, the dry text; only the view printed at the end is the outline
-    const reads = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r/items?') && !/query=/.test(c.url))
-    const dry = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r?'))
-    eq('refine: the reads are json, the judges\' dry text is format=input, the closing view is the outline',
-      [reads.slice(0, -1).every((c) => /format=json/.test(c.url)), dry.length > 0 && dry.every((c) => /format=input/.test(c.url)),
-        /format=/.test(reads.at(-1).url)], [true, true, false])
-    eq('refine: the conditions prompt is about g and what relates to it', [asks[0].body.causal_state, /broken into the conditions/.test(asks[0].body.instructions)], [{id: 'fs_r', keys: ['g']}, true])
-    eq('refine: the judges run on clef before anything is written', [firstJudge < firstWrite, R.calls[firstJudge].body.model], [true, '@cook:maestro-1/clef'])
-    eq('refine: only what passed both judges is written, named by the face\'s own name for it, the lead off',
-      writes[0].body.items.map((i) => [i.key, i.value]), [['Chilled', 'the drinks were chilled for an hour.'], ['Ice', 'there is ice for every glass.']])
-    eq('refine: the children are written in one batch, under g, by lead', writes[0].body.items.map((i) => [i.type, i.and, i.author, i.status]),
-      [['premise', 'g', 'lead', 'unresolved'], ['premise', 'g', 'lead', 'unresolved']])
-    const gapAsk = asks.find((c) => /leave out/.test(c.body.instructions ?? ''))
-    eq('refine: the gap check asks about g too, and takes at most 4', [gapAsk.body.causal_state, gapAsk.body.max_choices], [{id: 'fs_r', keys: ['g']}, 4])
-    const recs = R.records
-    eq('refine: what was decided is written by the server as decision items resting on the premise, with the model; the judges are recorded here with gate',
-      [recs.some((x) => x.type === 'decision' && x.question.startsWith('Before anything is done, "g"') && x.chosen === 'split it into conditions'
-        && x.depends_on?.[0] === 'g' && x.model === '@cook:maestro-1/jev-latest'),
-      recs.filter((x) => x.type === 'decision').every((x) => x.options.length > 0 && x.p && Object.keys(x.p).every((o) => x.options.includes(o)))], [true, true])
-    const judged = recs.filter((x) => x.type === 'decision' && x.model === '@cook:maestro-1/clef')
-    eq('refine: every yes or no judge is a gate decision, nothing else is', [judged.length > 0, judged.every((x) => x.gate === true),
-      recs.filter((x) => x.type === 'decision' && x.model !== '@cook:maestro-1/clef').some((x) => x.gate)], [true, true, false])
-    eq('refine: what the face proposed is written by the server as a choices item',
-      recs.some((x) => x.type === 'choices' && x.options.map((o) => o.name).join() === 'Chilled,Restated,Ice'), true)
-    eq('refine: the gap check adds the fridge, then stops when it is re-proposed', Object.keys(R.premises).sort(),
-      ['Chilled', 'Fridge', 'Ice', 'g'])
-    eq('refine: the fridge awaits an authority, with its question as a message item about it, by lead',
-      [R.premises['Fridge'].await, R.records.find((x) => x.type === 'message' && x.about[0] === 'Fridge')?.content,
-        R.records.find((x) => x.type === 'message' && x.about[0] === 'Fridge')?.author],
-      ['authority', 'Is there a fridge?', 'lead'])
-    eq('refine: no write sends an older name (as, await human)', R.oldNames, false)
-    eq('refine: the line says an authority', /Only an authority can settle "Fridge"/.test(r.out), true)
-    eq('refine: the refinement is recorded complete', R.premises.g.refinement, 'complete')
-    eq('refine: the refinement is marked as refine\'s, not by hand',
-      R.calls.filter((c) => c.method === 'PATCH' && c.body.refinement !== undefined).map((c) => c.body.refined_by), ['refine'])
-    eq('refine: it reports the judges and counts the billed calls',
-      [/The face proposed 3 condition\(s\); 2 passed both judges\. Not written: "Restated"\./.test(r.out),
-        /\d+ billed call\(s\)/.test(r.out)], [true, true])
-    // nothing passes both judges: no refinement is recorded, and none is called sufficient
-    refineReset()
-    R.allFail = true
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r'])
-    eq('refine: nothing kept, nothing recorded', [r.code, R.premises.g.refinement, /has no refinement; nothing was recorded/.test(r.out),
-      /sufficient/.test(r.out)], [0, null, true, false])
-    // the recheck: a rewritten goal's sub-goals are checked again; only the agent's own leaves are cut
-    refineReset()
-    Object.assign(R.premises.g, {op: 'and', refinement: 'incomplete', children: ['mine', 'said', 'a test']})
-    const leaf = (k, more) => ({key: k, number: null, value: k, role: null, origin: 'agent', status: 'unresolved', truth: 'open', op: null,
-      children: [], on: [], refinement: null, await: null, ...more})
-    R.premises.mine = leaf('mine')
-    R.premises.said = leaf('said')
-    R.messages.push({type: 'message', id: 'msg_s', about: ['said'], author: 'human', kind: 'said'})
-    R.premises['a test'] = leaf('a test', {role: 'test'})
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r'])
-    const rc = R.calls.find((c) => c.url === '/v1/decisions' && /was rewritten/.test(c.body.questions?.[0]?.instructions ?? ''))
-    eq('refine recheck: only the agent\'s own leaf is checked again', [r.code, rc?.body.questions.length, /"mine: mine"/.test(rc?.body.questions[0].instructions)], [0, 1, true])
-    // -r: breadth first; the AND children are refined (each into one test); the fridge stops on its
-    // await; it ends with the calls, the dollars the balance moved by, and the awaits
-    refineReset()
-    R.refining = true
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '-r'])
-    R.refining = false
-    const kinds = R.calls.filter((c) => c.body?.questions?.[0]?.name === 'kind').map((c) => aboutKey(c.body.questions[0].instructions))
-    eq('refine -r: g first, then its children breadth first', kinds.slice(0, 1), ['g'])
-    eq('refine -r: each child refined into one test', ['Chilled', 'Ice']
-      .map((k) => R.premises[k].children.length === 1 && R.premises[R.premises[k].children[0]].role === 'test'), [true, true])
-    eq('refine -r: the last line; every branch ended before depth 3, so no limit is named',
-      [r.code, /Refined 3 premise\(s\): \d+ billed call\(s\), \$0\.2500 spent, 1 branch\(es\) stopped on an await \("Fridge"\)\./.test(r.out), /Stopped at depth/.test(r.out)],
-      [0, true, false])
-    refineReset()
-    R.refining = true
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '-r', '--depth', '1'])
-    R.refining = false
-    eq('refine -r --depth 1: only g is refined, and the depth limit is named with what it left',
-      [r.code, /Refined 1 premise\(s\)/.test(r.out),
-        /Stopped at depth 1; 2 premise\(s\) below it are not refined \("Chilled", "Ice"\)\. Run again with --depth 2, or --depth all for no limit\./.test(r.out)],
-      [0, true, true])
-    refineReset()
-    R.refining = true
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '-r', '--depth', 'all'])
-    R.refining = false
-    eq('refine -r --depth all: every branch ends, so no limit is named', [r.code, /Refined 3 premise\(s\)/.test(r.out), /Stopped at depth/.test(r.out)], [0, true, false])
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '-r', '--depth', '0'])
-    eq('refine -r --depth 0 is refused', [r.code !== 0, /whole number from 1, or all/.test(r.out)], [true, true])
     // state:choices keys each candidate by what it says, the face's label only when it says nothing
-    refineReset()
+    stubReset()
     r = await runIn(dir, ['state:choices', 'g', '--face', 'cook', '--state-id', 'fs_r', '--question', 'Which menus?'])
+    const isWrite = (c) => c.url === '/v1/states/fs_r/items' && c.method === 'POST' && (c.body.items ?? [c.body]).some((i) => i.type === 'premise')
     eq('choices: a shared label keys by content (cut at a word, no open parenthesis); a name of its own is kept',
       [r.code, R.calls.find(isWrite)?.body.items.map((o) => o.key)],
       [0, ['curry, quinoa salad, mango sorbet', 'pie, bread, brownies', 'Ask the guests']])
@@ -2609,7 +2464,7 @@ async function conversationsOverHttp() {
       [['/v1/states/fs_r/items/g', 'complete', 'choices']])
     eq('choices: the candidates are OR children, assumed', R.calls.find(isWrite).body.items.map((i) => [i.or, i.status]),
       [['g', 'assumed'], ['g', 'assumed'], ['g', 'assumed']])
-    refineReset()
+    stubReset()
     r = await runIn(dir, ['state:choices', 'g', '--face', 'cook', '--state-id', 'fs_r', '--question', 'Which dinners?'])
     eq('choices: two names for the same statement are one candidate', [r.code, R.calls.filter(isWrite).map((c) => c.body.items.map((o) => o.key))],
       [0, [['Vegan menu']]])
@@ -2617,16 +2472,7 @@ async function conversationsOverHttp() {
     // is that premise, which has its parent already, so nothing is written; a false pair at a
     // higher cosine (0.879) is written as new
     for (const [score, p, links] of [[0.878, 0.9, true], [0.879, 0.1, false]]) {
-      refineReset()
-      Object.assign(R.premises.g, {op: 'and'})
-      R.premises.h = {key: 'h', number: null, value: 'the other branch', role: 'goal', origin: 'agent', status: 'unresolved', truth: 'open', op: 'and',
-        children: ['Guest list'], on: [], refinement: 'complete', await: null}
-      R.premises['Guest list'] = {key: 'Guest list', number: null, value: 'the six guests and their needs', role: null, origin: 'agent', status: 'unresolved',
-        truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
-      R.matches = [['Guest list', score]]
-      R.sameP = p
-      r = await runIn(dir, ['state:refine', 'h', '--face', 'cook', '--state-id', 'fs_r'])
-      refineReset()
+      stubReset()
       Object.assign(R.premises.g, {op: 'or'})
       R.premises['Guest list'] = {key: 'Guest list', number: null, value: 'the six guests and their needs', role: null, origin: 'agent', status: 'unresolved',
         truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
@@ -2642,8 +2488,8 @@ async function conversationsOverHttp() {
         /"Guests" is "Guest list", a premise elsewhere in the state \(the same condition, p 0\.9\); a premise has one parent, so it was not written under "g"\./.test(r.out), links)
     }
     eq('choices: the question asks for a short name', /Name each option by what it is, in a few words/.test(R.calls.find((c) => c.url === '/v1/choices' && /Which guests/.test(c.body.instructions ?? ''))?.body.instructions ?? ''), true)
-    // state:decide only ranks: a tie leaves the premise open and not waiting; refine's meanings wait on an authority
-    refineReset()
+    // state:decide only ranks: a tie leaves the premise open and not waiting
+    stubReset()
     R.tie = true
     Object.assign(R.premises.g, {op: 'or', children: ['a', 'b']})
     R.premises.a = {key: 'a', number: null, value: 'a', role: null, origin: 'agent', status: 'unresolved', truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
@@ -2653,30 +2499,27 @@ async function conversationsOverHttp() {
     const ranked = R.records.find((x) => x.type === 'decision')
     eq('decide: the ranking is a decision item on g, and each candidate\'s p names it',
       [ranked?.question, ranked?.options, ranked?.depends_on, R.calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.body.p, c.body.decision])],
-      ['Which candidate for "g" should be tried first?', ['a', 'b'], ['g'], [['/v1/states/fs_r/items/a', 0.5, ranked?.id], ['/v1/states/fs_r/items/b', 0.5, ranked?.id]]])
-    refineReset()
+      [rankQuestion('g'), ['a', 'b'], ['g'], [['/v1/states/fs_r/items/a', 0.5, ranked?.id], ['/v1/states/fs_r/items/b', 0.5, ranked?.id]]])
+    stubReset()
     Object.assign(R.premises.g, {op: 'and', children: ['a']})
     R.premises.a = {key: 'a', number: null, value: 'a', role: null, origin: 'agent', status: 'unresolved', truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
     r = await runIn(dir, ['state:decide', 'g', '--face', 'cook', '--state-id', 'fs_r'])
     eq('decide: an AND premise has nothing to rank, refused before any call', [r.code, /no candidates to rank/.test(r.out), R.calls.filter((c) => c.url === '/v1/decisions').length], [1, true, 0])
-    refineReset()
-    R.tie = true
-    R.premises.h = {key: 'h', number: null, value: 'what it means', role: null, origin: 'agent', status: 'unresolved', truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
-    r = await runIn(dir, ['state:refine', 'h', '--face', 'cook', '--state-id', 'fs_r'])
-    eq('refine: a tie between meanings awaits an authority', [r.code, R.premises.h.await, /only an authority can settle which is meant/.test(r.out)], [0, 'authority', true])
-    // a fact (stated by an authority, its origin under either name) is refused before any call, in the new words
+    eq('decide: the ranking question asks which candidate settles it on its own', rankQuestion('g'),
+      'Which candidate for "g", if it works, settles it on its own and is most likely to work?')
+    // a fact (stated by an authority, its origin under either name) has no alternatives: refused before any call
     for (const origin of ['human', 'authority']) {
-      refineReset()
+      stubReset()
       Object.assign(R.premises.g, {role: null, origin})
-      r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r'])
-      eq(`refine: a fact (origin ${origin}) is refused, nothing billed, in the new words`,
+      r = await runIn(dir, ['state:choices', 'g', '--face', 'cook', '--state-id', 'fs_r', '--question', 'Which menus?'])
+      eq(`choices: a fact (origin ${origin}) is refused, nothing billed, in the new words`,
         [r.code, /is a fact, stated by an authority/.test(r.out), /human|axiom/.test(r.out), R.calls.filter((c) => c.url === '/v1/choices' || c.url === '/v1/decisions').length], [1, true, false, 0])
     }
-    // a test or a fact is refused before any call
-    refineReset()
-    R.premises.g.role = 'test'
+    // refine was removed (backend#2477): the command is unknown, and nothing is sent
+    stubReset()
+    seen.length = 0
     r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r'])
-    eq('refine: a test is refused, nothing billed', [r.code, R.calls.filter((c) => c.url === '/v1/choices' || c.url === '/v1/decisions').length], [1, 0])
+    eq('state:refine is gone, nothing sent', [r.code !== 0, R.calls.length, seen.length], [true, 0, 0])
     fs.rmSync(dir, {recursive: true, force: true})
   } finally {
     srv.close()
@@ -2757,7 +2600,7 @@ async function cleanStart() {
     ids.filter((id) => id !== 'help' && (!id.includes(':') || OLD_TOPICS.includes(id.split(':')[0]))), [])
   for (const id of ['face:create', 'face:list', 'face:compile', 'face:publish', 'face:share', 'face:edit', 'face:delete',
     'maestro:choices', 'maestro:decide', 'maestro:chat',
-    'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:claim', 'state:refine', 'state:choices', 'state:decide',
+    'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:claim', 'state:choices', 'state:decide',
     'account:login', 'key:create']) {
     if (!ids.includes(id)) eq(`clean start: ${id} exists`, false, true)
   }
@@ -2870,6 +2713,11 @@ await cleanStart()
     ['7.2 is refined', '"a, b and c" is refined', 'one'])
   eq('hud: a step on a quoted key finds the premise', nextStep({premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', children: ['a, b']}, {number: '1.1', key: 'a, b', truth: 'open'}],
     summary: ['Open. Verified when "a, b" is refined.']}, {number: '1', key: 'g', role: 'goal', truth: 'open'}).text, 'refine "a, b"')
+  // refining is the agent's own job (backend#2477): the server says so, and the HUD says it to do it yourself
+  const mine = {premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', children: []}],
+    summary: ['Open. Verified when you refine [[g]] (add its sub-goals or candidates).']}
+  eq('hud: the server\'s "you refine" step is the agent\'s own', [stepOf('you refine [[g]] (add its sub-goals or candidates)'), hudLines(mine, id)[1]],
+    [{verb: 'refine', ref: '[[g]]', yourself: true}, 'next: refine "g" yourself (add what it needs)'])
   const long = 'x'.repeat(120)
   const big = {premises: [{number: '1', key: long, role: 'goal', truth: 'open', children: [long + 'y'], next_to_try: long + 'y'}, {number: '1.1', key: long + 'y', truth: 'open'}],
     summary: ['Open. Next to try: 1.1. Verified when 1.1 is refined or tested.']}
@@ -2886,7 +2734,8 @@ await cleanStart()
     ['auto\nstop: on\n', 'off\ngoal: g\nstop: on\n', 'auto\n'])
 
   const bash = (command) => ({tool_name: 'Bash', tool_input: {command}})
-  eq('hud: state writes', ['add', 'edit', 'delete', 'refine', 'choices', 'decide', 'claim'].map((v) => isStateWrite(bash(`hwai state:${v} "k"`))), [true, true, true, true, true, true, true])
+  eq('hud: state writes', ['add', 'edit', 'delete', 'choices', 'decide', 'claim'].map((v) => isStateWrite(bash(`hwai state:${v} "k"`))), [true, true, true, true, true, true])
+  eq('hud: state:refine is gone, so it is no write', isStateWrite(bash('hwai state:refine "k"')), false)
   eq('hud: reads and other calls are not writes', [isStateWrite(bash('hwai state:get')), isStateWrite(bash('hwai state:hud')), isStateWrite(bash('ls')),
     isStateWrite({tool_name: 'Read', tool_input: {file_path: 'hwai state:add'}}), isStateWrite({}), isStateWrite(bash('hwai state:addx')), isStateWrite(bash('hw state:add "k"'))], [false, false, false, false, false, false, false])
   eq('hud: a write inside a longer command', isStateWrite(bash('cd x && HEADWATERS_SESSION=1 hwai state:edit "k" --status verified')), true)
@@ -2968,8 +2817,8 @@ await cleanStart()
   eq('state:get: a premise line', partLines({graph: {premises: [{key: 'a', kind: 'goal', status: 'verified', value: 'v', needs: {or: ['b', 'c']}}]}}).slice(0, 3),
     ['1 premise(s):', '[x] "a" (goal): v', '      needs: {"or":["b","c"]}'])
 
-  // the refine loop: a real answer is asked with the causal state and written by the server;
-  // a yes or no judge is asked with the dry read of the same keys and recorded here with gate
+  // the loop state:choices and state:decide share: a real answer is asked with the causal state and
+  // written by the server; a yes or no check is asked with the dry read of the same keys and recorded here with gate
   const seen = []
   const srv = http.createServer((req, res) => {
     let raw = ''
@@ -3000,23 +2849,24 @@ await cleanStart()
   try {
     const L = new Loop(client, 'fs_t', '@u~f')
     const opts = await L.propose('goal', 'q')
-    eq('refine: no key, the graph', new Loop(client, 'fs_t', '@u~f').causal([]), {id: 'fs_t', graph: true})
-    eq('refine: propose names the causal state with the premise as its key', [seen[0].path, seen[0].body.causal_state, seen[0].body.state], ['/v1/choices', {id: 'fs_t', keys: ['goal']}, undefined])
-    eq('refine: proposing writes no choices item itself', seen.filter((x) => x.path === '/v1/fs_t/items' || x.path.endsWith('/items')).length, 0)
-    eq('refine: the options come back', opts, [{name: 'a', description: 'A'}])
+    eq('loop: no key, the graph', new Loop(client, 'fs_t', '@u~f').causal([]), {id: 'fs_t', graph: true})
+    eq('loop: propose names the causal state with the premise as its key', [seen[0].path, seen[0].body.causal_state, seen[0].body.state], ['/v1/choices', {id: 'fs_t', keys: ['goal']}, undefined])
+    eq('loop: proposing writes no choices item itself', seen.filter((x) => x.path === '/v1/fs_t/items' || x.path.endsWith('/items')).length, 0)
+    eq('loop: the options come back', opts, [{name: 'a', description: 'A'}])
     seen.length = 0
-    const probs = await L.choice('kind', 'how?', [['one', 'd1'], ['two', 'd2']], ['goal'])
-    eq('refine: a real decision is asked with the causal state and depends_on', [seen[0].body.causal_state, seen[0].body.depends_on, seen[0].body.input], [{id: 'fs_t', keys: ['goal']}, ['goal'], undefined])
-    eq('refine: and the server writes it: nothing is recorded here', seen.filter((x) => x.method === 'POST' && x.path.endsWith('/items')).length, 0)
-    eq('refine: its probabilities', probs, {x: 0.7, y: 0.3})
+    const [ans] = await L.decide([{type: 'choice', name: 'rank', instructions: 'which?', choices: [{value: 'x'}, {value: 'y'}]}], ['goal'])
+    const probs = Object.fromEntries(ans.probabilities.map((x) => [x.value, x.probability]))
+    eq('loop: a real decision is asked with the causal state and depends_on', [seen[0].body.causal_state, seen[0].body.depends_on, seen[0].body.input], [{id: 'fs_t', keys: ['goal']}, ['goal'], undefined])
+    eq('loop: and the server writes it: nothing is recorded here', seen.filter((x) => x.method === 'POST' && x.path.endsWith('/items')).length, 0)
+    eq('loop: its probabilities', probs, {x: 0.7, y: 0.3})
     seen.length = 0
     await L.predicates(['Is it needed?'], ['goal', 'part'])
     const dry = seen.find((x) => x.method === 'GET')
     const dec = seen.find((x) => x.path === '/v1/decisions')
     const rec = seen.find((x) => x.method === 'POST' && x.path.endsWith('/items'))
-    eq('refine: a yes or no judge reads the dry text of its keys', [dry.query.get('format'), dry.query.getAll('keys'), dec.body.input, dec.body.causal_state], ['input', ['goal', 'part'], 'THE GRAPH FOR goal+part', undefined])
-    eq('refine: and is recorded with gate', [rec.body.items[0].type, rec.body.items[0].gate, rec.body.items[0].depends_on], ['decision', true, ['goal', 'part']])
-    eq('refine: the read counts add up', L.readLine(), 'Read from the state over 2 call(s): 6 premises, 2 log items (1 left out to fit).')
+    eq('loop: a yes or no check reads the dry text of its keys', [dry.query.get('format'), dry.query.getAll('keys'), dec.body.input, dec.body.causal_state], ['input', ['goal', 'part'], 'THE GRAPH FOR goal+part', undefined])
+    eq('loop: and is recorded with gate', [rec.body.items[0].type, rec.body.items[0].gate, rec.body.items[0].depends_on], ['decision', true, ['goal', 'part']])
+    eq('loop: the read counts add up', L.readLine(), 'Read from the state over 2 call(s): 6 premises, 2 log items (1 left out to fit).')
     seen.length = 0
     const P = new Loop(client, 'fs_t', '@u~f', undefined, undefined, {graph: true, log: true})
     await P.propose('goal', 'q')
