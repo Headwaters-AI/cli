@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+### 0.2.0
+
+Refining a goal is now your agent's own job, guided by the skill.
+
+- **Removed: `state:refine`.** Write sub-goals yourself with `state:add --and` (all are needed) or `--or` (one is enough). To find what a split may leave out, ask a face in chat (`maestro:chat`) to name any condition still needed. It always names something, so treat the reply as candidates and add one only when the goal's own wording requires it. Only tests with evidence verify a premise.
+- **`state:choices` and `state:decide` are unchanged,** except that `state:decide` now asks which candidate settles the goal on its own and is most likely to work.
+- **Older CLIs:** running `state:refine` from an older CLI now stops with "refine was removed: add sub-goals yourself; choices proposes options, decide ranks them (see the skill)", and nothing is charged.
+
 ## 0.1.1
 
 ### 0.1.1
