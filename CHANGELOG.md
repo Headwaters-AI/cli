@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0
+
+### 0.1.0
+
+A causal state is now one record you can read in parts and hand to a virtual model, and premises say exactly what they need.
+
+- **Premises:** `state:add` and `state:edit` take `--kind goal|condition|fact|test`, `--needs` (an AND/OR expression over other premises), `--reads` (what a test checks), `--context` (references to items in the state's log), and `--said` with an authority's words or a message id. A write shows what the premise was before and which premises it reopened.
+- **Reading:** `state:get` takes `--graph`, `--log`, `--keys`, `--query`, `--synopsis`, `--at` and `--input` (the exact text a model would receive).
+- **Virtual models:** `maestro:choices`, `maestro:decide`, `maestro:chat`, `state:choices` and `state:decide` take `--causal-state <id>` with at least one part flag (`--graph`, `--log`, `--keys`, `--query`, `--synopsis`); naming no part is refused before any request. The counts the server reports are printed.
+- **Refine:** asks with the state itself (`causal_state`) and marks its own yes/no checks so they are never shown to a model.
+- **Sign-in:** a refused saved API key no longer falls back to the saved login; the refusal stands with a hint to remove the key. The cached username is used only for the credential actually sent.
+- **Fixes:** `face:style:make` and `face:get` no longer point to an option `maestro:chat` does not have.
+
 ## 0.0.10
 
 - **One meaning of state:** a state is the text content you ask a virtual model to consider. The help for `--state` and `--state-file`, the errors and the README now say "state" everywhere they said "situation", and the README's States section defines it once. A virtual model never reads a causal state itself: send its text, as `hwai state:get --context` prints it, as the state. Nothing you type changes.
