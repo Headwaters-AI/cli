@@ -16,6 +16,7 @@ import {
 import {maestroModel, parseModel} from './model.js'
 import {resolveEndpoint} from './routing.js'
 import {faceRefusalHint, parseTemperature} from './utils.js'
+import {causalHeaderLines, causalLines, causalSpec, causalStateFlags} from './causal-state.js'
 
 /** The chat flags, with the face: maestro:chat is stateless. */
 export function statelessChatFlags() {
@@ -37,6 +38,7 @@ export abstract class ChatCommand extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     ...statelessChatFlags(),
+    ...causalStateFlags,
   }
 
   /** The endpoint this command always uses, or undefined to route from the catalog. */
@@ -80,11 +82,16 @@ export abstract class ChatCommand extends BaseCommand {
       this.error(err instanceof Error ? err.message : String(err))
     }
 
+    // A causal state: send only the new messages, the server writes them and the reply into its log
+    const causal = causalSpec(flags, (m) => this.error(m))
+    if (causal) payload.causal_state = causal
+
     try {
       const res = await sendChat(client, endpoint, payload, (d) => process.stdout.write(d), json)
       if (payload.stream) {
         if (!res.text) this.error('The reply stream ended with no answer. Run it again with --no-stream to see what the server said.')
         process.stdout.write('\n')
+        for (const l of causalHeaderLines(res.headers, causal?.id)) this.log(l)
         return {}
       }
       if (json) {
@@ -93,6 +100,7 @@ export abstract class ChatCommand extends BaseCommand {
         return body
       }
       this.log(res.text)
+      for (const l of causalLines(res.body)) this.log(l)
       return res.body
     } catch (err) {
       if (err instanceof HwAPIError) this.error(await chatRefusal(err, model, endpoint, route.freeWhenConnected, client))

@@ -9,6 +9,7 @@ import {maestroModel, parseModel} from '../../model.js'
 import {resolveEndpoint} from '../../routing.js'
 import {type Thread, listThreads, loadThread, saveThread, threadPath} from '../../thread.js'
 import {parseTemperature} from '../../utils.js'
+import {causalStateFlags} from '../../causal-state.js'
 
 export default class MaestroChat extends ChatCommand {
   static description =
@@ -34,6 +35,7 @@ export default class MaestroChat extends ChatCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     ...statelessChatFlags(),
+    ...causalStateFlags,
     responses: Flags.boolean({description: 'Send it to /v1/responses whatever the catalog says (routing is automatic otherwise).', default: false, exclusive: ['messages']}),
     messages: Flags.boolean({description: 'Send it to /v1/messages, in the Messages format. Not every decoder is served there; a refusal names the route to use.', default: false, exclusive: ['responses']}),
     thread: Flags.string({
@@ -56,6 +58,7 @@ export default class MaestroChat extends ChatCommand {
     const {flags} = await this.parse(MaestroChat)
     if (flags.threads) return this.listAll()
     if (flags.thread === undefined) return super.run()
+    if (flags['causal-state']) this.error('--causal-state does not go with --thread: the state\'s log is the conversation. Send only the new message.')
     let saved: Thread | null
     try {
       saved = loadThread(flags.thread)

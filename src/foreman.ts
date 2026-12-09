@@ -10,7 +10,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import {Flags} from '@oclif/core'
+import {Flags, Interfaces} from '@oclif/core'
 import {BaseCommand} from './base.js'
 import {HwAPIError, HwClient} from './client.js'
 import {CONVERSATIONS_PATH, parseDependsOn, premiseValue} from './conversation.js'
@@ -69,8 +69,38 @@ export const asFlag = {
   as: Flags.string({description: 'Who writes: your name, as a claim names it. A write into a branch another has claimed is refused (409) unless it is theirs.'}),
 }
 
+/** Why a premise key is refused, in the server's words, or undefined when it is fine. A key of only dots
+ * is a path segment that fetch folds out of a URL even percent-encoded (`..` would address the state
+ * itself); `[[` and `]]` are the marks a key is written in where it is named in text. */
+export function keyProblem(key: string): string | undefined {
+  const k = key.trim()
+  if (k.replace(/\./g, '') === '' || k.includes('[[') || k.includes(']]')) {
+    return `a premise \`key\` is plain text of 1 to 120 characters on one line, with no control characters, not only dots, and without [[ or ]] (got ${JSON.stringify(key)})`
+  }
+  return undefined
+}
+
 /** A command that sends one foreman request and prints the server's reply text. */
 export abstract class ReplyCommand extends BaseCommand {
+  /** A premise key in a URL path (state:edit, delete, get, ...) is refused before any request. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  protected async parse<F extends {[name: string]: any}, B extends {[name: string]: any}, A extends {[name: string]: any}>(
+    options?: Interfaces.Input<F, B, A>,
+    argv?: string[],
+  ): Promise<Interfaces.ParserOutput<F, B, A>> {
+    const out = await super.parse(options, argv)
+    // state:add reads its key from the first argument or --key (then the argument is the value): it checks itself
+    if (!(this.id ?? '').startsWith('state:') || this.id === 'state:add') return out
+    const args = out.args as Record<string, unknown>
+    const flags = out.flags as Record<string, unknown>
+    const keys = [args.key, flags.key, ...(Array.isArray(flags.keys) ? flags.keys.flatMap((k) => parseDependsOn(String(k), '--keys')) : [])]
+    for (const k of keys) {
+      const why = typeof k === 'string' ? keyProblem(k) : undefined
+      if (why) this.error(why)
+    }
+    return out
+  }
+
   protected stateId(flags: {'state-id'?: string}, positional?: string): string {
     const id = positional || flags['state-id'] || findStateFile()?.id
     if (!id) {
@@ -112,14 +142,33 @@ export abstract class ReplyCommand extends BaseCommand {
     if (!got.ok) process.exitCode = 1
     if (this.jsonEnabled()) return got.ok ? data : {...data, error: {message: data.error, status: got.status}}
     const text = typeof data.text === 'string' ? data.text : JSON.stringify(data)
-    if (got.ok) this.log(text)
-    else process.stderr.write(text + '\n')
+    if (got.ok) {
+      this.log(text)
+      for (const l of readingLines(data)) this.log(l)
+    } else process.stderr.write(text + '\n')
     return data
   }
 }
 
+/** What a premise write says it changed: the value it replaced (`was`) and what it reopened, from the
+ * reply's `reading` (or `readings`, one per premise written). The server's own text is printed first. */
+export function readingLines(data: Record<string, unknown>): string[] {
+  const one = data.reading ? [data.reading] : ((data.readings as unknown[] | undefined) ?? [])
+  const out: string[] = []
+  const shown = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+  for (const r of one as Array<Record<string, unknown>>) {
+    if (!r || typeof r !== 'object') continue
+    if (r.was !== undefined && r.was !== null) out.push(`was: ${shown(r.was)}`)
+  }
+  const reopened = (data.reopened as string[] | undefined) ?? (one.length === 1 ? ((one[0] as Record<string, unknown>).reopened as string[] | undefined) : undefined) ?? []
+  if (reopened.length > 0) out.push(`Reopened by this: ${reopened.map((k) => (/^dec_/.test(k) ? k : JSON.stringify(k))).join(', ')}. Run the tests among them again.`)
+  return out
+}
+
 /** /v1/states/{id}/items/{key}, the key URL-encoded (it may hold a `/`). */
 export function itemPath(id: string, key: string): string {
+  const why = keyProblem(key)
+  if (why) throw new Error(why)
   return `${CONVERSATIONS_PATH}/${seg(id)}/items/${seg(key)}`
 }
 

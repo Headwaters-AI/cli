@@ -5,6 +5,7 @@ import {CHOICES_PATH, MAX_CHOICES, choicesHint, choicesLines, type ChoicesRespon
 import {CHOICES_DECODER, maestroModel, parseModel} from '../../model.js'
 import {heldDecisionError, readStateFlags} from '../../decisions.js'
 import {retryOnceOnWarmUp, sayWarmUp} from '../../utils.js'
+import {causalLines, causalSpec, causalStateFlags} from '../../causal-state.js'
 
 export default class MaestroChoices extends BaseCommand {
   static description =
@@ -13,7 +14,7 @@ export default class MaestroChoices extends BaseCommand {
     'strongest first. Leave --question out and it proposes the question it would ask. --face names the face ' +
     '(@you~alice for your own, @owner~alice for one shared with you, or a composite such as "(@you~alice | @you~bob)"); it runs on ' +
     'maestro-1, or maestro-1-fast with --fast, which answers sooner and costs 10 times more. ' +
-    'In a causal state, use state:choices. Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
+    '--causal-state <id> has it read a causal state beside --state (or instead of it): name the parts to send with --graph --log --query --keys --synopsis (any mix, at least one); the options are written into that state\'s log (state:choices does that for one premise). Billed on the tokens it processes (see hwai models:list --kind upstream). ' +
     'Takes about 10 to 30 seconds.'
 
   static examples = [
@@ -35,6 +36,7 @@ export default class MaestroChoices extends BaseCommand {
     question: Flags.string({char: 'q', description: 'The question. Leave it out to have the face propose the question it would ask.'}),
     state: Flags.string({description: 'The state: the text a virtual model considers, as prose, at most 3,000 tokens. See https://docs.headwaters.ai/concepts/virtual-models#state', exclusive: ['state-file']}),
     'state-file': Flags.string({description: 'Read the state from this file. See https://docs.headwaters.ai/concepts/virtual-models#state', exclusive: ['state']}),
+    ...causalStateFlags,
     'max-choices': Flags.integer({description: `The most options to return, 1 to ${MAX_CHOICES}. Default 8.`, min: 1, max: MAX_CHOICES}),
   }
 
@@ -57,7 +59,9 @@ export default class MaestroChoices extends BaseCommand {
       if (typeof state === 'string' && state.trim() === '') this.error('The state is empty.')
       body.state = state
     }
-    if (body.state === undefined) this.error('Describe the state: --state "..." (or --state-file). In a causal state, use state:choices.')
+    const causal = causalSpec(flags, (m) => this.error(m))
+    if (causal) body.causal_state = causal
+    if (body.state === undefined && !causal) this.error('Describe the state: --state "..." (or --state-file), or name a causal state with --causal-state <id>.')
     if (flags.question !== undefined) {
       if (flags.question.trim() === '') this.error('--question is empty. Leave it out to have the face propose the question.')
       body.instructions = flags.question
@@ -82,6 +86,7 @@ export default class MaestroChoices extends BaseCommand {
 
     if (json) return data
     for (const line of choicesLines(data)) this.log(line)
+    for (const line of causalLines(data)) this.log(line)
     return data
   }
 }

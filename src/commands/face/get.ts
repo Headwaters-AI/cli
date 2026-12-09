@@ -122,11 +122,9 @@ export default class FaceGet extends BaseCommand {
       // When the face itself last changed. Its compiled material moves on its
       // own schedule, which face:sources reports.
       if (f.updated_at) this.log(`updated:   ${f.updated_at.slice(0, 10)}`)
-      // The media it has a built style for, which are what --style may ask
-      // for. Asking for one not listed is refused rather than quietly answered
-      // in the ordinary voice.
+      // The media it has a built style for, which chat can be asked for.
       const media = faceStyles(f)
-      if (media.length > 0) this.log(`styles:    ${media.join(', ')}  (ask for one with --style)`)
+      if (media.length > 0) this.log(`styles:    ${media.join(', ')}  (chat uses one when a request asks for that medium)`)
       if (typeof f.fidelity === 'number') {
         const against = f.fidelity_competitor ? ` against ${f.fidelity_competitor}` : ''
         const when = f.fidelity_at ? `, ${f.fidelity_at.slice(0, 10)}` : ''

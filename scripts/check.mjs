@@ -68,11 +68,15 @@ import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
 import {choicesLines, choicesHint} from '../dist/choices.js'
-import {spentText} from '../dist/refine.js'
+import {spentText, Loop} from '../dist/refine.js'
+import {causalSpec, causalLines, causalHeaderLines, partsOf} from '../dist/causal-state.js'
+import {readingLines} from '../dist/foreman.js'
+import {partLines} from '../dist/state-parts.js'
 import {compileHint, hintFace, serverFaceArg, shownFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
 import {parseModel, modelProblem, asFace, maestroModel} from '../dist/model.js'
-import {withOwner} from '../dist/me.js'
+import {withOwner, myUsername} from '../dist/me.js'
+import {loadConfig} from '../dist/config.js'
 import {chatPayload, replyText} from '../dist/chat.js'
 
 let failed = 0
@@ -1095,7 +1099,7 @@ await bareStream()
   eq('temperature: out of range or not a number', [t('-1'), t('2.1'), t('abc'), t('')], ['refused', 'refused', 'refused', 'refused'])
 }
 
-// --- a refused saved key falls back to the saved login; a chosen one does not
+// --- a refused saved key fails closed: it never moves the run onto the saved login
 async function keyFallback() {
   const srv = http.createServer((req, res) => {
     const ok = req.headers.authorization === 'Bearer jwt-ok'
@@ -1108,7 +1112,7 @@ async function keyFallback() {
   process.stderr.write = () => true
   try {
     const saved = new HwClient(base, 'jwt-ok', 'sk-faces-dead', undefined, true)
-    eq('fallback: a dead saved key uses the login', (await saved.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 'ok')
+    eq('fail closed: a dead saved key is not replaced by the saved login', (await saved.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 401)
     const chosen = new HwClient(base, 'jwt-ok', 'sk-faces-dead', undefined, false)
     eq('fallback: a key chosen for the run does not', (await chosen.get('/v1/faces').then(() => 'ok', (e) => e.statusCode)), 401)
   } finally {
@@ -1117,6 +1121,16 @@ async function keyFallback() {
   }
 }
 await keyFallback()
+
+// --- the username belongs to the credential actually sent (CLI-2)
+{
+  const before = JSON.stringify(loadConfig())
+  const asked = []
+  const other = {get: async (p) => { asked.push(p); return {data: {username: 'other'}} }, sentCredential: () => ({value: 'sk-from-a-flag', saved: false})}
+  eq('username: a credential from a flag is read from the server and never cached', [await myUsername(other), await myUsername(other), asked.length, JSON.stringify(loadConfig()) === before], ['other', 'other', 2, true])
+  eq('username: no credential, no name', await myUsername({get: async () => ({}), sentCredential: () => undefined}), undefined)
+  eq('username: an unreadable name leaves the face as typed', await myUsername({get: async () => { throw new Error('x') }, sentCredential: () => ({value: 'k', saved: false})}), undefined)
+}
 
 // --- catalog files keep what they did not write, and never stack blocks ------
 {
@@ -1958,10 +1972,43 @@ function refineText(key, up) {
 }
 /** The key a question is about: the first quoted text in it. */
 const aboutKey = (text) => /"([^"]+)"/.exec(text ?? '')?.[1]
-function refineStub(req, body, send) {
+/** What a model reads for these keys (the dry read): the path down to each, and what is under it. */
+function refineInput(keys) {
+  if (!keys.length) return refineText(null, false)
+  const lines = []
+  for (const k of keys) for (const l of [...refineText(k, true).split('\n'), ...refineText(k, false).split('\n')]) if (!lines.includes(l)) lines.push(l)
+  return lines.join('\n')
+}
+function refineStub(req, body, send0) {
   const url = req.url
   R.calls.push({method: req.method, url, body})
   const u = new URL(url, 'http://x')
+  // a call that names a causal state is written into its log by the server, which reports the ids
+  let send = send0
+  if (body?.causal_state && (u.pathname === '/v1/choices' || u.pathname === '/v1/decisions')) {
+    send = (status, out) => {
+      const written = []
+      if (u.pathname === '/v1/choices' && out.choices?.length) {
+        const id = `cho_${++R.n}`
+        R.records.push({type: 'choices', id, question: body.instructions, model: body.model, options: out.choices, author: req.headers['x-headwaters-agent']})
+        written.push(id)
+      }
+      if (u.pathname === '/v1/decisions') {
+        out.answers.forEach((a, i) => {
+          const q = body.questions[i]
+          const id = `dec_${++R.n}`
+          const probs = a.type === 'predicate' ? {true: a.probability, false: 1 - a.probability} : Object.fromEntries(a.probabilities.map((x) => [x.value, x.probability]))
+          R.records.push({type: 'decision', id, question: q.instructions, options: Object.keys(probs), p: probs, chosen: a.choice ?? (a.probability >= 0.5 ? 'true' : 'false'),
+            depends_on: body.depends_on, model: body.model, author: req.headers['x-headwaters-agent']})
+          written.push(id)
+        })
+      }
+      return send0(status, {...out, causal_state: {id: body.causal_state.id, premises: Object.keys(R.premises).length, log_items: 0, log_dropped: 0, tokens: 7, written}})
+    }
+  }
+  if (u.pathname === '/v1/states/fs_r' && req.method === 'GET') {
+    return send(200, {object: 'state', id: 'fs_r', input: {text: refineInput(u.searchParams.getAll('keys')), log_dropped: null}})
+  }
   if (u.pathname === '/v1/states/fs_r/items' && req.method === 'GET') {
     const q = u.searchParams
     if (q.get('query') !== null) return send(200, {object: 'list', data: [], summary: [], matches: (R.matches ?? []).map(([key, score]) => ({key, score}))})
@@ -2079,6 +2126,7 @@ async function conversationsOverHttp() {
       // 'held' is another's claim; 'late' and 'slow' are held open
       const fm = /^\/v1\/states\/(fs_\w+)\/(items(?:\/[^?]*)?|claim|release|release-all)(\?|$)/.exec(req.url)
       if (fm && fm[1] === 'fs_r') return refineStub(req, body, send)
+      if (/^\/v1\/states\/fs_r\?/.test(req.url) && req.method === 'GET') return refineStub(req, body, send)
       // the refine tests' face: /v1/choices and /v1/decisions read no state
       if ((req.url === '/v1/choices' || req.url === '/v1/decisions') && String(body?.model ?? '').startsWith('@cook:')) return refineStub(req, body, send)
       if (req.url === '/v1/billing/balance' && R.refining) return refineStub(req, body, send)
@@ -2173,6 +2221,13 @@ async function conversationsOverHttp() {
     eq('state:close --state-id', JSON.parse(r.stdout).deleted, true)
     fs.rmSync(sdir, {recursive: true, force: true})
 
+    await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--causal-state', 'fs_1', '--log', '--keys', 'a', '--json'])
+    eq('maestro:chat --causal-state: sent as causal_state with the parts named', last('/v1/chat/completions').causal_state, {id: 'fs_1', log: true, keys: ['a']})
+    seen.length = 0
+    r = await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--causal-state', 'fs_1'])
+    eq('maestro:chat: --causal-state with no part is refused before any request', [r.code !== 0, /Say which parts of the causal state/.test(r.out), seen.length], [true, true, 0])
+    r = await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--log'])
+    eq('maestro:chat: a part without --causal-state is refused', r.code !== 0, true)
     await run(['maestro:chat', '--face', 'alice', '--decoder', 'gpt-x', '-m', 'one', '--json'])
     eq('maestro:chat: --face and --decoder make the model', [last('/v1/chat/completions').model, 'conversation' in last('/v1/chat/completions')], ['@alice:maestro-1/gpt-x', false])
     await run(['maestro:chat', '--face', '@dana~alice', '--fast', '--decoder', 'gpt-x', '-m', 'one', '--json'])
@@ -2336,6 +2391,35 @@ async function conversationsOverHttp() {
     await runIn(dir, ['state:edit', 't', '--status', 'verified', '--tested', 'Menu 2', '--evidence', 'ok', '--as', 'b1'])
     eq('premise:edit: a test run, the key in the path', [seen.at(-1).method, last('/v1/states/fs_1/items/t')],
       ['PATCH', {status: 'verified', tested: 'Menu 2', evidence: 'ok', as: 'b1'}])
+    await runIn(dir, ['state:add', 'q', 'Pass if ok', '--kind', 'test', '--needs', '"a" & ("b" | "c")', '--reads', 'a,"b, c"', '--context', 'dec_h1', '--context', 'a paraphrase', '--said', 'msg_h3'])
+    eq('state:add: kind, needs, reads, context (ids and text) and said (an id) are sent as given', last('/v1/states/fs_1/items'),
+      {type: 'premise', key: 'q', value: 'Pass if ok', kind: 'test', needs: '"a" & ("b" | "c")', reads: ['a', 'b, c'], context: ['dec_h1', 'a paraphrase'], said: 'msg_h3'})
+    await runIn(dir, ['state:edit', 'q', '--status', 'verified', '--context', 'msg_h4', '--complete'])
+    eq('state:edit: a result with its evidence by reference, and complete', last('/v1/states/fs_1/items/q'), {status: 'verified', context: ['msg_h4'], complete: true})
+    // #2409, #2411: a key of only dots, or with [[ or ]], is refused before any request, in every command that names one
+    for (const [name, args] of [
+      ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
+      ['state:edit (old key)', ['state:edit', '..', '--value', 'v']], ['state:edit (new key)', ['state:edit', 'ok', '--key', '...']],
+      ['state:get', ['state:get', '.']], ['state:get --keys', ['state:get', '--keys', 'a,x]]']],
+      ['state:delete', ['state:delete', '..']], ['state:claim', ['state:claim', ' .. ', 'me']],
+      ['state:refine', ['state:refine', '.', '--face', 'cook']], ['state:choices', ['state:choices', '..', '--face', 'cook']],
+      ['state:decide', ['state:decide', '...', '--face', 'cook']]]) {
+      seen.length = 0
+      r = await runIn(dir, args)
+      eq(`${name}: a key of only dots or with [[ ]] is refused before any request`, [r.code !== 0, /not only dots, and without \[\[ or \]\]/.test(r.out), seen.length], [true, true, 0])
+    }
+    fs.writeFileSync(path.join(dir, 'bad.jsonl'), JSON.stringify({key: '..', value: 'v'}) + '\n')
+    seen.length = 0
+    r = await runIn(dir, ['state:add', '--jsonl', path.join(dir, 'bad.jsonl')])
+    eq('state:add --jsonl: a bad key is refused naming the line', [r.code !== 0, /line 1/.test(r.out), seen.length], [true, true, 0])
+    r = await runIn(dir, ['state:add', 'q', 'x', '--kind', 'plan'])
+    eq('state:add: an unknown kind is refused', r.code !== 0, true)
+    r = await runIn(dir, ['state:get', '--keys', 'a', '--keys', '"b, c"', '--log', '--limit', '5', '--at', 'ci_3'])
+    eq('state:get: the parts are one GET on the state, keys repeated', seen.at(-1).url, '/v1/states/fs_1?log=true&keys=a&keys=b%2C+c&at=ci_3&limit=5')
+    await runIn(dir, ['state:get', '--synopsis', '--input', '--chat'])
+    eq('state:get --input --chat: the dry read for the chat route', seen.at(-1).url, '/v1/states/fs_1?synopsis=true&format=input&route=chat')
+    r = await runIn(dir, ['state:get', 'g', '--graph'])
+    eq('state:get: a premise argument with the parts is refused', r.code !== 0, true)
     await runIn(dir, ['state:edit', 'the menu', '--key', 'what we serve', '--value', '"x"', '--await', 'none', '--on', ''])
     eq('premise:edit: rename, value, await, inputs cleared', last('/v1/states/fs_1/items/the%20menu'),
       {value: 'x', to: 'what we serve', await: 'none', on: []})
@@ -2403,30 +2487,36 @@ async function conversationsOverHttp() {
     eq('refine: exit 0', r.code, 0)
     eq('refine: the needs decision first, on decisions, with the face and jev-latest', [model[0].url, model[0].body.model, model[0].body.questions[0].name],
       ['/v1/decisions', '@cook:maestro-1/jev-latest', 'kind'])
-    eq('refine: no model call names a state; each is sent the state\'s text',
-      model.every((c) => ['state_id', 'conversation', 'depends_on', 'premise', 'into', 'kind', 'options', 'weigh'].every((f) => !(f in c.body))
-        && typeof (c.url === '/v1/choices' ? c.body.state : c.body.input) === 'string'), true)
+    const judge = (c) => c.url === '/v1/decisions' && c.body.questions?.[0]?.type === 'predicate'
+    eq('refine: no call names the retired fields; a real answer names its causal state, a yes or no judge is sent the dry text',
+      model.every((c) => ['state_id', 'state_query', 'conversation', 'premise', 'into', 'options', 'weigh', 'state'].every((f) => !(f in c.body))
+        && (judge(c) ? typeof c.body.input === 'string' && !('causal_state' in c.body)
+          : c.body.causal_state?.id === 'fs_r' && !('input' in c.body))), true)
     const asks = R.calls.filter((c) => c.url === '/v1/choices')
-    // every read the loop makes is context or json; only the view printed at the end is the outline
+    // the loop reads json and, for a judge, the dry text; only the view printed at the end is the outline
     const reads = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r/items?') && !/query=/.test(c.url))
-    eq('refine: every input state is the causal state as a model reads it (format context); the closing view is the outline',
-      [reads.slice(0, -1).every((c) => /format=(context|json)/.test(c.url)), reads.some((c) => /format=context/.test(c.url)),
+    const dry = R.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/v1/states/fs_r?'))
+    eq('refine: the reads are json, the judges\' dry text is format=input, the closing view is the outline',
+      [reads.slice(0, -1).every((c) => /format=json/.test(c.url)), dry.length > 0 && dry.every((c) => /format=input/.test(c.url)),
         /format=/.test(reads.at(-1).url)], [true, true, false])
-    eq('refine: the conditions prompt is shown the path down to g, not what refines it', [asks[0].body.state, /broken into the conditions/.test(asks[0].body.instructions)], ['[ ] g', true])
+    eq('refine: the conditions prompt is about g and what relates to it', [asks[0].body.causal_state, /broken into the conditions/.test(asks[0].body.instructions)], [{id: 'fs_r', keys: ['g']}, true])
     eq('refine: the judges run on clef before anything is written', [firstJudge < firstWrite, R.calls[firstJudge].body.model], [true, '@cook:maestro-1/clef'])
     eq('refine: only what passed both judges is written, named by the face\'s own name for it, the lead off',
       writes[0].body.items.map((i) => [i.key, i.value]), [['Chilled', 'the drinks were chilled for an hour.'], ['Ice', 'there is ice for every glass.']])
     eq('refine: the children are written in one batch, under g, as lead', writes[0].body.items.map((i) => [i.type, i.and, i.as, i.status]),
       [['premise', 'g', 'lead', 'unresolved'], ['premise', 'g', 'lead', 'unresolved']])
     const gapAsk = asks.find((c) => /leave out/.test(c.body.instructions ?? ''))
-    eq('refine: the gap check sees g\'s branch, what is listed under it', [/\[ \] g/.test(gapAsk.body.state), /\[ \] Chilled/.test(gapAsk.body.state), gapAsk.body.max_choices], [true, true, 4])
+    eq('refine: the gap check asks about g too, and takes at most 4', [gapAsk.body.causal_state, gapAsk.body.max_choices], [{id: 'fs_r', keys: ['g']}, 4])
     const recs = R.records
-    eq('refine: what was decided is recorded as decision items resting on the premise, with the model',
+    eq('refine: what was decided is written by the server as decision items resting on the premise, with the model; the judges are recorded here with gate',
       [recs.some((x) => x.type === 'decision' && x.question.startsWith('Before anything is done, "g"') && x.chosen === 'split it into conditions'
-        && x.depends_on?.[0] === 'g' && x.model === '@cook:maestro-1/jev-latest' && x.as === 'lead'),
+        && x.depends_on?.[0] === 'g' && x.model === '@cook:maestro-1/jev-latest'),
       recs.filter((x) => x.type === 'decision').every((x) => x.options.length > 0 && x.p && Object.keys(x.p).every((o) => x.options.includes(o)))], [true, true])
-    eq('refine: what the face proposed is recorded as choices items about the premise',
-      recs.some((x) => x.type === 'choices' && x.about[0] === 'g' && x.options.map((o) => o.name).join() === 'Chilled,Restated,Ice'), true)
+    const judged = recs.filter((x) => x.type === 'decision' && x.model === '@cook:maestro-1/clef')
+    eq('refine: every yes or no judge is a gate decision, nothing else is', [judged.length > 0, judged.every((x) => x.gate === true),
+      recs.filter((x) => x.type === 'decision' && x.model !== '@cook:maestro-1/clef').some((x) => x.gate)], [true, true, false])
+    eq('refine: what the face proposed is written by the server as a choices item',
+      recs.some((x) => x.type === 'choices' && x.options.map((o) => o.name).join() === 'Chilled,Restated,Ice'), true)
     eq('refine: the gap check adds the fridge, then stops when it is re-proposed', Object.keys(R.premises).sort(),
       ['Chilled', 'Fridge', 'Ice', 'g'])
     eq('refine: the fridge awaits the human, with its question as a note (a message item about it)',
@@ -2815,6 +2905,87 @@ await cleanStart()
   eq('hud: session start names the agent for the session', fs.readFileSync(envFile, 'utf8'), 'export HEADWATERS_AGENT=claude-code:s\n')
   fs.rmSync(none, {recursive: true})
   eq('hud: hook output', JSON.parse(contextOutput('PostToolUse', 'x')), {hookSpecificOutput: {hookEventName: 'PostToolUse', additionalContext: 'x'}})
+}
+
+// --- a causal state on the model calls (#2317) ---------------------------------------
+{
+  eq('causal: no --causal-state, no causal_state', causalSpec({graph: true}), undefined)
+  eq('causal: the id alone is refused, before any request',
+    (() => { try { causalSpec({'causal-state': 'fs_a'}); return 'sent' } catch (e) { return e.message } })(),
+    'Say which parts of the causal state to send: graph, log, query, keys or synopsis (any mix).')
+  eq('causal: one part is enough', causalSpec({'causal-state': 'fs_a', synopsis: true}), {id: 'fs_a', synopsis: true})
+  eq('causal: the parts', causalSpec({'causal-state': 'fs_a', graph: true, log: true, query: 'cost', keys: ['"a, b",c'], synopsis: true}),
+    {id: 'fs_a', graph: true, log: true, query: 'cost', keys: ['a, b', 'c'], synopsis: true})
+  eq('causal: no part flags for a loop', partsOf({graph: false}), undefined)
+  eq('causal: part flags for a loop', partsOf({graph: true, keys: ['x']}), {graph: true, keys: ['x']})
+  eq('causal: the counts the server reports', causalLines({causal_state: {id: 'fs_a', premises: 12, log_items: 32, log_dropped: 167, tokens: 3984, written: ['dec_h2']}}),
+    ['Read from fs_a: 12 premises, 32 log items (167 left out to fit), 3,984 tokens.', 'Written to its log: dec_h2.'])
+  eq('causal: no causal_state, no lines', causalLines({choices: []}), [])
+  eq('causal: the header of a streamed reply', causalHeaderLines({'headwaters-causal-state': 'premises=3; log_items=0; log_dropped=0'}, 'fs_a'),
+    ['Read from fs_a: 3 premises, 0 log items.'])
+  eq('state:add: was and reopened from a reply', readingLines({reading: {key: 'k', was: '40 people', reopened: ['t', 'dec_h1']}}),
+    ['was: 40 people', 'Reopened by this: "t", dec_h1. Run the tests among them again.'])
+  eq('state:add: a reply with nothing to say', readingLines({reading: {key: 'k', reopened: []}}), [])
+  eq('state:get: the input is the model text', partLines({input: {text: 'GOAL/OPEN [a] x', log_dropped: null}}), ['GOAL/OPEN [a] x'])
+  eq('state:get: a premise line', partLines({graph: {premises: [{key: 'a', kind: 'goal', status: 'verified', value: 'v', needs: {or: ['b', 'c']}}]}}).slice(0, 3),
+    ['1 premise(s):', '[x] "a" (goal): v', '      needs: {"or":["b","c"]}'])
+
+  // the refine loop: a real answer is asked with the causal state and written by the server;
+  // a yes or no judge is asked with the dry read of the same keys and recorded here with gate
+  const seen = []
+  const srv = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c))
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x')
+      const body = raw ? JSON.parse(raw) : undefined
+      seen.push({method: req.method, path: u.pathname, query: u.searchParams, body})
+      res.setHeader('content-type', 'application/json')
+      if (u.pathname === '/v1/choices') {
+        res.end(JSON.stringify({choices: [{name: 'a', description: 'A'}], usage: {input_tokens: 5, output_tokens: 5},
+          causal_state: {id: 'fs_t', premises: 3, log_items: 2, log_dropped: 1, tokens: 10, written: ['cho_1']}}))
+      } else if (u.pathname === '/v1/decisions') {
+        const q = body.questions[0]
+        const ans = q.type === 'predicate' ? {name: q.name, type: 'predicate', probability: 0.9}
+          : {name: q.name, type: 'choice', choice: 'x', probabilities: [{value: 'x', probability: 0.7}, {value: 'y', probability: 0.3}]}
+        res.end(JSON.stringify({answers: [ans], usage: {input_tokens: 5, output_tokens: 5},
+          ...(body.causal_state ? {causal_state: {id: 'fs_t', premises: 3, log_items: 0, log_dropped: 0, tokens: 10, written: ['dec_9']}} : {})}))
+      } else if (u.pathname === '/v1/states/fs_t' && req.method === 'GET') {
+        res.end(JSON.stringify({input: {text: 'THE GRAPH FOR ' + u.searchParams.getAll('keys').join('+')}}))
+      } else {
+        res.end(JSON.stringify({items: [{id: 'ci_1'}]}))
+      }
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'k')
+  try {
+    const L = new Loop(client, 'fs_t', '@u~f')
+    const opts = await L.propose('goal', 'q')
+    eq('refine: no key, the graph', new Loop(client, 'fs_t', '@u~f').causal([]), {id: 'fs_t', graph: true})
+    eq('refine: propose names the causal state with the premise as its key', [seen[0].path, seen[0].body.causal_state, seen[0].body.state], ['/v1/choices', {id: 'fs_t', keys: ['goal']}, undefined])
+    eq('refine: proposing writes no choices item itself', seen.filter((x) => x.path === '/v1/fs_t/items' || x.path.endsWith('/items')).length, 0)
+    eq('refine: the options come back', opts, [{name: 'a', description: 'A'}])
+    seen.length = 0
+    const probs = await L.choice('kind', 'how?', [['one', 'd1'], ['two', 'd2']], ['goal'])
+    eq('refine: a real decision is asked with the causal state and depends_on', [seen[0].body.causal_state, seen[0].body.depends_on, seen[0].body.input], [{id: 'fs_t', keys: ['goal']}, ['goal'], undefined])
+    eq('refine: and the server writes it: nothing is recorded here', seen.filter((x) => x.method === 'POST' && x.path.endsWith('/items')).length, 0)
+    eq('refine: its probabilities', probs, {x: 0.7, y: 0.3})
+    seen.length = 0
+    await L.predicates(['Is it needed?'], ['goal', 'part'])
+    const dry = seen.find((x) => x.method === 'GET')
+    const dec = seen.find((x) => x.path === '/v1/decisions')
+    const rec = seen.find((x) => x.method === 'POST' && x.path.endsWith('/items'))
+    eq('refine: a yes or no judge reads the dry text of its keys', [dry.query.get('format'), dry.query.getAll('keys'), dec.body.input, dec.body.causal_state], ['input', ['goal', 'part'], 'THE GRAPH FOR goal+part', undefined])
+    eq('refine: and is recorded with gate', [rec.body.items[0].type, rec.body.items[0].gate, rec.body.items[0].depends_on], ['decision', true, ['goal', 'part']])
+    eq('refine: the read counts add up', L.readLine(), 'Read from the state over 2 call(s): 6 premises, 2 log items (1 left out to fit).')
+    seen.length = 0
+    const P = new Loop(client, 'fs_t', '@u~f', undefined, undefined, {graph: true, log: true})
+    await P.propose('goal', 'q')
+    eq('state:choices: chosen parts replace the keys', seen[0].body.causal_state, {id: 'fs_t', graph: true, log: true})
+  } finally {
+    srv.close()
+  }
 }
 
 // --- signing in by device code: its own process, HOME in a temporary folder ------

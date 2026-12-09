@@ -2,6 +2,7 @@ import {Args} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
+import {partsFlags, partsOf} from '../../causal-state.js'
 import {Loop, rank} from '../../refine.js'
 
 export default class PremiseDecide extends ReplyCommand {
@@ -13,7 +14,7 @@ export default class PremiseDecide extends ReplyCommand {
 
   static examples = ['<%= config.bin %> <%= command.id %> "the menu" --face @you~home-cook']
 
-  static flags = {...BaseCommand.baseFlags, ...stateIdFlag, ...asFlag, ...faceFlag}
+  static flags = {...BaseCommand.baseFlags, ...stateIdFlag, ...asFlag, ...faceFlag, ...partsFlags}
 
   static args = {key: Args.string({description: 'The OR premise whose candidates to rank.', required: true})}
 
@@ -21,7 +22,7 @@ export default class PremiseDecide extends ReplyCommand {
     const {args, flags} = await this.parse(PremiseDecide)
     const client = this.makeClient(flags)
     const id = this.stateId(flags)
-    const L = new Loop(client, id, faceRef(flags.face), flags.as)
+    const L = new Loop(client, id, faceRef(flags.face), flags.as, undefined, partsOf(flags))
     let out: string[]
     try {
       out = await rank(L, args.key)
@@ -34,8 +35,8 @@ export default class PremiseDecide extends ReplyCommand {
       throw err
     }
     const got = await client.stateReply('GET', this.statePath(id, '/items'), {params: {key: args.key}})
-    const text = [...out, `${L.calls} billed call(s).`, '', String(got.data.text ?? '')].join('\n')
+    const text = [...out, `${L.calls} billed call(s).`, ...(L.readLine() ? [L.readLine()] : []), '', String(got.data.text ?? '')].join('\n')
     if (!this.jsonEnabled()) this.log(text)
-    return {result: out, calls: L.calls, usage: L.usage, text}
+    return {result: out, calls: L.calls, usage: L.usage, read: L.read, text}
   }
 }

@@ -146,7 +146,11 @@ export async function sendChat(
 ): Promise<ChatResult> {
   if (payload.stream) {
     let text = ''
-    const onHeaders = (headers: Record<string, string>) => warnDroppedParams(headers, CHAT_PARAM_FLAGS)
+    let seen: Record<string, string> | undefined
+    const onHeaders = (headers: Record<string, string>) => {
+      seen = headers
+      warnDroppedParams(headers, CHAT_PARAM_FLAGS)
+    }
     for await (const line of streamChat(client, endpoint, payload, onHeaders)) {
       if (!line.startsWith('data: ')) continue
       const chunk = line.slice(6).trim()
@@ -170,7 +174,7 @@ export async function sendChat(
         onDelta(delta)
       }
     }
-    return {text}
+    return {text, headers: seen}
   }
 
   const say = quiet ? undefined : sayWarmUp

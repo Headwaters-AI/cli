@@ -20,7 +20,7 @@ export const PROFILE_ADDENDUM_MAX_CHARS = 100_000
  * `.` and `..` come through encoding unchanged, so they are refused outright.
  */
 export function seg(value: string): string {
-  if (value === '' || value === '.' || value === '..') {
+  if (value.trim().replace(/\./g, '') === '') {
     throw new Error(`"${value}" is not an id or alias.`)
   }
 
@@ -961,7 +961,7 @@ export function yamlScalar(entry: YamlEntry): string {
 
 /**
  * The media a face has a built style for, from its `styles` field. Empty
- * means it has none; each one listed can be asked for with --style.
+ * means it has none; each one listed is used when a request asks for that medium.
  */
 export function faceStyles(face: {styles?: unknown}): string[] {
   return Array.isArray(face.styles) ? face.styles.filter((m): m is string => typeof m === 'string') : []

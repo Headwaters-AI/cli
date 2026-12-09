@@ -18,6 +18,7 @@ import {
 } from '../../decisions.js'
 import {compileHint, hintFace, isCompileRefusal, sayWarmUp} from '../../utils.js'
 import {maestroModel, parseModel} from '../../model.js'
+import {causalLines, causalSpec, causalStateFlags} from '../../causal-state.js'
 
 /** What /v1/decisions answers with `weigh`. */
 export interface WeighResponse {
@@ -54,7 +55,7 @@ export default class MaestroDecide extends BaseCommand {
     '(score). maestro:choices gives you the options a face would weigh; this gives you what it would decide, for ' +
     'routing, simulations or panels. --face names the face; it runs on maestro-1 (--fast: maestro-1-fast), and ' +
     '--decoder names the decision model that answers (default jev-latest). The face steers the decision model\'s ' +
-    'answer. In a causal state, use state:decide. An answer takes about 10 to 20 seconds; one that runs long is held open ' +
+    'answer. --causal-state <id> has it read a causal state beside --state (or instead of it): name the parts to send with --graph --log --query --keys --synopsis (any mix, at least one); each answer is written into that state\'s log. In one premise, state:decide. An answer takes about 10 to 20 seconds; one that runs long is held open ' +
     'by the server and can take a minute or more. The steering is billed per input token plus a small fee per ' +
     'call (see hwai models:list --kind upstream), and the decision model at its listed price. A face needs ' +
     'something compiled.'
@@ -96,6 +97,7 @@ export default class MaestroDecide extends BaseCommand {
         'so the state can be an object or an array.',
       exclusive: ['state'],
     }),
+    ...causalStateFlags,
     question: Flags.string({
       description:
         'One question to ask. Its type follows from what comes with it: --option makes it a choice, --level a ' +
@@ -168,8 +170,9 @@ export default class MaestroDecide extends BaseCommand {
     const face = name.faces as string
     let downstream = name.downstream as string
 
-    const state = this.readState(flags)
-    if (state === undefined) this.error('Describe the state: --state "..." or --state-file. In a causal state, use state:decide.')
+    const state = flags.state === undefined && flags['state-file'] === undefined ? undefined : this.readState(flags)
+    const causal = causalSpec(flags, (m) => this.error(m))
+    if (state === undefined && !causal) this.error('Describe the state: --state "..." or --state-file, or name a causal state with --causal-state <id>.')
     const questions = this.readQuestions(flags)
     if (!questions) this.error('Ask at least one question, with --question or --questions-file.')
     const openaiOnly = (OPENAI_FORMAT_ONLY as readonly string[]).includes(downstream.toLowerCase())
@@ -193,10 +196,13 @@ export default class MaestroDecide extends BaseCommand {
     if (flags.format === 'openai') {
       try {
         body = toOpenAIDecision(model, state, questions)
+        if (state === undefined) delete body.input
       } catch (err) {
         this.error(err instanceof Error ? err.message : String(err))
       }
     }
+
+    if (causal) body.causal_state = causal
 
     if (!json) {
       process.stderr.write(`Asking ${face}. Decision model: ${downstream}. This usually takes 10 to 20 seconds, sometimes a minute or more.\n`)
@@ -224,6 +230,7 @@ export default class MaestroDecide extends BaseCommand {
       this.log('')
       for (const [q, id] of ids) this.log(`decision id (${q}): ${id}`)
     }
+    for (const line of causalLines(data)) this.log(line)
     return data
   }
 

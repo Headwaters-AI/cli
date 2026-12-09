@@ -1,18 +1,23 @@
 import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, compact, keyList, premiseValue, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, compact, keyList, keyProblem, premiseValue, stateIdFlag} from '../../foreman.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
-    'Add a premise to the state; fails if the key exists (state:edit changes one). --and: a sub-goal of that ' +
-    'parent (it needs all its AND children). --or: a candidate for it (one proved candidate settles it). --on: ' +
-    'inputs it reads (support, not refinement). No --role is a fact, a leaf. Free.'
+    'Add a premise to the state; fails if the key exists (state:edit changes one). --kind: goal (what is wanted), ' +
+    'condition (what must hold; the default), fact (the person\'s word, verified by being written) or test (a check ' +
+    'whose result settles it). --needs: what it needs, one AND/OR expression over premise keys, e.g. ' +
+    '\'"a" & ("b" | "c")\'. --reads: what a test checks. --said: the person\'s words, or the id (msg_...) of a message ' +
+    'of theirs already in the log. --context: what it was written from, by reference: ids of log items (a message, ' +
+    'a tool result, a decision, a set of choices) and/or free text. The reply says what the write reopened. ' +
+    '--and and --or still join a parent\'s needs. --role and --on are the older names of --kind and --reads. Free.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> "the dinner is planned" "A dinner party for six" --role goal --said "Plan a dinner party for six."',
-    '<%= config.bin %> <%= command.id %> "the guests" "Six, one vegan" --and "the dinner is planned" --origin human',
-    '<%= config.bin %> <%= command.id %> "each guest can eat each dish" "Pass if ..." --role test --and "the dinner is planned" --on "the menu,the guests"',
+    '<%= config.bin %> <%= command.id %> "the dinner is planned" "A dinner party for six" --kind goal --said "Plan a dinner party for six."',
+    '<%= config.bin %> <%= command.id %> "the guests" "Six, one vegan" --kind fact --said msg_abc123',
+    '<%= config.bin %> <%= command.id %> "the venue" "Where we meet" --needs \'"the hotel" | "the town hall"\' --context dec_h1',
+    '<%= config.bin %> <%= command.id %> "each guest can eat each dish" "Pass if ..." --kind test --and "the dinner is planned" --reads "the menu,the guests"',
     '<%= config.bin %> <%= command.id %> --jsonl premises.jsonl',
   ]
 
@@ -25,13 +30,17 @@ export default class PremiseAdd extends ReplyCommand {
     and: Flags.string({description: 'The parent it is a sub-goal of (AND).', exclusive: ['or']}),
     or: Flags.string({description: 'The parent it is a candidate for (OR).', exclusive: ['and']}),
     on: Flags.string({description: 'Inputs it reads: premise keys, or decision, choices or option ids (dec_, cho_, opt_), comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
-    role: Flags.string({description: 'goal or test. None: a fact, a leaf.', options: ['goal', 'test']}),
-    status: Flags.string({description: 'stated, verified, assumed, unresolved or invalidated.'}),
+    kind: Flags.string({description: 'What it is: goal, condition (the default), fact (the person\'s word) or test.', options: ['goal', 'condition', 'fact', 'test']}),
+    needs: Flags.string({description: 'What it needs: one AND/OR expression over premise keys, quoted keys joined by & and | (parentheses where they mix): \'"a" & ("b" | "c")\'.'}),
+    reads: Flags.string({description: 'A test only: the premise keys it checks, comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
+    context: Flags.string({description: 'What it was written from, by reference: the id of a log item (msg_, dec_, cho_, a tool result) or free text (repeatable). An id not in the log is a 404.', multiple: true}),
+    role: Flags.string({description: 'Older name of --kind: goal or test. None: a fact, a leaf.', options: ['goal', 'test']}),
+    status: Flags.string({description: 'verified, refuted or open (older words, stated, assumed, unresolved, invalidated, still work).'}),
     origin: Flags.string({description: 'Who it comes from: human, agent, tool or web. Default: human with --said, else agent.'}),
     description: Flags.string({description: 'What the premise is, in a line.'}),
-    said: Flags.string({description: 'The human\'s words it comes from, as they said them (stored once, linked).'}),
+    said: Flags.string({description: 'The person\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),
     await: Flags.string({description: 'What it waits on: human, environment, a test\'s key, or none.'}),
-    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, and, or, on, role, status, origin, description, said, await, as); on is a JSON array of keys or a comma list. A line with a type (message, decision, choices) is that item instead.'}),
+    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, and, or, on, role, status, origin, description, said, await, as); on is a JSON array of keys or a comma list. A line with a type (message, decision, choices) is that item instead.'}),
   }
 
   static args = {
@@ -54,6 +63,7 @@ export default class PremiseAdd extends ReplyCommand {
         } catch {
           this.error(`--jsonl line ${i + 1} is not JSON: ${line.slice(0, 80)}`)
         }
+        if (typeof body.key === 'string' && keyProblem(body.key)) this.error(`--jsonl line ${i + 1}: ${keyProblem(body.key)}`)
         // `on` as a JSON array is taken as it is; as text it is a comma list, read as --on reads it
         // (a key holding a comma goes in double quotes)
         if (typeof body.on === 'string') {
@@ -71,6 +81,7 @@ export default class PremiseAdd extends ReplyCommand {
       return out
     }
     const key = flags.key ?? args.key
+    if (typeof key === 'string' && keyProblem(key)) this.error(keyProblem(key) as string)
     const rawValue = flags.value ?? (flags.key === undefined ? args.value : args.key)
     const body = compact({
       type: 'premise',
@@ -79,6 +90,10 @@ export default class PremiseAdd extends ReplyCommand {
       and: flags.and,
       or: flags.or,
       on: keyList(flags.on, '--on'),
+      kind: flags.kind,
+      needs: flags.needs,
+      reads: keyList(flags.reads, '--reads'),
+      context: flags.context,
       role: flags.role,
       status: flags.status,
       origin: flags.origin,

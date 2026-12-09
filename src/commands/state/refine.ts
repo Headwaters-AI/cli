@@ -10,8 +10,9 @@ export default class PremiseRefine extends ReplyCommand {
     'what it needs (conditions that must all hold, meanings to pick from, one test, or the human); the face ' +
     'proposes; each condition must pass two judges; a gap check adds what they leave out. A goal rewritten since ' +
     'is checked again against its new value. -r refines what it refines into too, breadth first. Each call is ' +
-    'sent the state\'s text, and what comes back is written into the state: the new premises, what the face ' +
-    'proposed (choices items) and what was decided (decision items). Billed per model call; prints how many it made.'
+    'sent the state as a causal state, and what comes back is written into the state: the new premises, what the face ' +
+    'proposed (choices items) and what was decided (decision items; the yes or no checks it asks of itself are kept ' +
+    'in the log and marked, so a model that reads the log is not shown them). Billed per model call; prints how many it made.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "the dinner is planned" --face @you~home-cook',
@@ -71,7 +72,7 @@ export default class PremiseRefine extends ReplyCommand {
     const spent = flags.recursive ? undefined : spentText(before, await balance(client), usedBefore, await allowanceUsed(client))
     const text = flags.recursive
       ? [...steps, '', view, '', ...lines].join('\n')
-      : [...steps, ...lines, `${L.calls} billed call(s) (${L.usage.input_tokens} in, ${L.usage.output_tokens} out), ${spent}.`, '', view].join('\n')
+      : [...steps, ...lines, `${L.calls} billed call(s) (${L.usage.input_tokens} in, ${L.usage.output_tokens} out), ${spent}.`, ...(L.readLine() ? [L.readLine() as string] : []), '', view].join('\n')
     if (!this.jsonEnabled()) this.log(text)
     return {steps, result: lines, calls: L.calls, usage: L.usage, text}
   }
