@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1
+
+### 0.1.1
+
+Premises use one set of names everywhere.
+
+- **Names:** `--kind` (goal, condition, fact or test) replaces `--role`; writes are signed with `--author`; a premise waiting on an authority uses `--await authority`. The old flags still work and are hidden.
+- **Context:** `--context` references items by id and `--note` adds free text; both come back as typed context.
+- **Display:** premises are named by their key, never by a number. Text says "an authority", "Verified" and "fact".
+
 ## 0.1.0
 
 ### 0.1.0
