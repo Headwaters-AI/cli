@@ -44,10 +44,10 @@ async function readEvent(): Promise<Record<string, unknown>> {
 export default class StateHud extends ReplyCommand {
   static description =
     'The state\'s heads-up display: three short lines, fixed layout, never the tree: the state, one root goal ' +
-    '(--goal pins it; else the open root goal with children written last), proved, refuted or open as state:get ' +
-    'shows it, how many premises in its tree are proved; the next step (the candidate to try, else the first thing ' +
-    'its last line asks, such as "refine 7.2"), what waits on the human, the environment or a test, and the claims ' +
-    '(with --as, yours); then the command that shows the detail. "on", "off" or "auto" sets when the hooks show it, ' +
+    '(--goal pins it; else the open root goal with children written last), verified, refuted or open as state:get ' +
+    'shows it, how many premises in its tree are verified; the next step (the candidate to try, else the first thing ' +
+    'its last line asks, such as refine "the menu"), what waits on an authority, the environment or a test, and the ' +
+    'claims (with --author, yours); then the command that shows the detail. "on", "off" or "auto" sets when the hooks show it, ' +
     'in .headwaters/hud next to the state file, with the pinned goal (auto, the default: when the directory has a ' +
     'state). --hook <event> reads a hook event on stdin and prints that ' +
     'hook\'s output (Claude Code and Codex): user-prompt each user message, post-tool after an hwai state: write or ' +
@@ -57,7 +57,7 @@ export default class StateHud extends ReplyCommand {
 
   static examples = [
     '<%= config.bin %> <%= command.id %>',
-    '<%= config.bin %> <%= command.id %> --as builder-A',
+    '<%= config.bin %> <%= command.id %> --author builder-A',
     '<%= config.bin %> <%= command.id %> --goal "the dinner is planned"',
     '<%= config.bin %> <%= command.id %> --goal ""',
     '<%= config.bin %> <%= command.id %> off',
@@ -69,7 +69,8 @@ export default class StateHud extends ReplyCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     ...stateIdFlag,
-    as: Flags.string({description: 'Whose claims to show as "you hold": the name their writes carry as --as.', env: 'HEADWATERS_AS'}),
+    author: Flags.string({description: 'Whose claims to show as "you hold": the name their writes carry as --author.', env: 'HEADWATERS_AUTHOR'}),
+    as: Flags.string({description: 'Deprecated: the older name of --author.', env: 'HEADWATERS_AS', hidden: true}),
     goal: Flags.string({description: 'Pin the root goal the HUD is about (a premise key), kept in .headwaters/hud; "" unpins it.'}),
     stop: Flags.string({description: 'Whether the stop hook prints the state\'s last line when the agent stops, kept in .headwaters/hud. Off by default: harnesses show it as an alert ("Stop says: ...").', options: ['on', 'off']}),
     hook: Flags.string({description: 'Run as a hook: read the hook event on stdin and print the hook\'s output.', options: [...HOOKS]}),
@@ -128,7 +129,7 @@ export default class StateHud extends ReplyCommand {
     if (settings.goal && !(proof.premises ?? []).some((p) => p.key === settings.goal)) {
       process.stderr.write(`warn: the pinned goal "${settings.goal}" is not a premise of this state; showing the default goal.\n`)
     }
-    const lines = hudLines(proof, id, flags.as, settings.goal)
+    const lines = hudLines(proof, id, (flags.author ?? flags.as), settings.goal)
     if (!this.jsonEnabled()) this.log(lines.join('\n'))
     return {state_id: id, ...settings, lines}
   }
@@ -139,7 +140,7 @@ export default class StateHud extends ReplyCommand {
     return proofOf(got.data)
   }
 
-  private async hook(hook: Hook, flags: {'state-id'?: string; as?: string; harness: string; 'base-url'?: string; token?: string; 'api-key'?: string}): Promise<void> {
+  private async hook(hook: Hook, flags: {'state-id'?: string; author?: string; as?: string; harness: string; 'base-url'?: string; token?: string; 'api-key'?: string}): Promise<void> {
     const event = await readEvent()
     const ws = event.workspace as Record<string, unknown> | undefined
     const cwd = (typeof event.cwd === 'string' && event.cwd) || (typeof ws?.current_dir === 'string' && ws.current_dir) || process.cwd()
@@ -173,7 +174,7 @@ export default class StateHud extends ReplyCommand {
     const client = this.makeClient(flags)
 
     if (hook === 'session-end') {
-      if (agent) await within(client.stateReply('POST', this.statePath(id, '/release-all'), {body: {agent}}), NETWORK_MS)
+      if (agent) await within(client.stateReply('POST', this.statePath(id, '/release-all'), {body: {author: agent}}), NETWORK_MS)
       return
     }
     if (hook === 'stop') {
@@ -208,9 +209,9 @@ export default class StateHud extends ReplyCommand {
     if (hook === 'statusline') {
       // Claude Code passes the terminal width in COLUMNS
       const cols = Number(process.env.COLUMNS)
-      out(hudStatusLine(proof, id, flags.as, Number.isFinite(cols) && cols > 0 ? cols - 4 : undefined, settings.goal))
+      out(hudStatusLine(proof, id, (flags.author ?? flags.as), Number.isFinite(cols) && cols > 0 ? cols - 4 : undefined, settings.goal))
       return
     }
-    out(contextOutput(hook === 'user-prompt' ? 'UserPromptSubmit' : 'PostToolUse', hudLines(proof, id, flags.as, settings.goal).join('\n')))
+    out(contextOutput(hook === 'user-prompt' ? 'UserPromptSubmit' : 'PostToolUse', hudLines(proof, id, (flags.author ?? flags.as), settings.goal).join('\n')))
   }
 }

@@ -8,10 +8,10 @@ import {ReplyCommand, formatFlags, formatOf, stateIdFlag} from '../../foreman.js
 
 export default class StateGet extends ReplyCommand {
   static description =
-    'Read a state. With no key, the whole proof: one line per premise, numbered (1, 1.2, 1.2.1), [x] proved, ' +
-    '[ ] open, [-] refuted, the operator on each parent, candidates highest p first; then the last line: proved, ' +
-    'refuted or open, the next candidate to try, and what would prove it. With a key, that premise and its ' +
-    'branch, numbered the same way, then every message linked to it in full (what the human said, notes, ' +
+    'Read a state. With no key, the whole proof: one line per premise, [x] verified, ' +
+    '[ ] open, [-] refuted, the operator on each parent, candidates highest p first; then the last line: verified, ' +
+    'refuted or open, the next candidate to try, and what would verify it. With a key, that premise and its ' +
+    'branch, then every message linked to it in full (what an authority said, notes, ' +
     'evidence): --depth N levels (default all), --up the path from its root down to it. --query: the premises ' +
     'that best match a text, by meaning (limited to the branch when a key is given). --context writes the same ' +
     'selection for a model, each premise with what it says: send that to a model as the state. ' +

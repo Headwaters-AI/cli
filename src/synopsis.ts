@@ -21,7 +21,9 @@ export interface Claim {
   object?: string
   id: string
   key: string
-  agent: string
+  /** Who holds it: `agent` today; `author` once the server sends it under that name. */
+  agent?: string
+  author?: string
   since?: string
   expires_at?: string
 }
@@ -72,7 +74,7 @@ export function pickParallel(s: Synopsis, n: number): FrontierItem[] {
 export function nextLines(s: Synopsis, picked: FrontierItem[], claimed: Claim[] = []): string[] {
   if (s.done) return ['Every goal is achieved: you can stop.']
   if (picked.length === 0) {
-    const held = (s.claims ?? []).map((c) => `${c.key} (${c.agent})`)
+    const held = (s.claims ?? []).map((c) => `${c.key} (${c.author ?? c.agent})`)
     return [held.length > 0 ? `Nothing ready: every ready item is claimed: ${held.join(', ')}.` : 'Nothing ready.']
   }
   const lines: string[] = []

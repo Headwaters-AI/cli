@@ -1,9 +1,9 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
 import {partsFlags, partsOf} from '../../causal-state.js'
-import {Loop, named, rank, stripOptions} from '../../refine.js'
+import {Loop, isFact, named, rank, stripOptions} from '../../refine.js'
 
 export default class PremiseChoices extends ReplyCommand {
   static description =
@@ -11,7 +11,7 @@ export default class PremiseChoices extends ReplyCommand {
     '(what it needs, and what rests on it); --graph, --log, --query, --keys and --synopsis choose other parts of the ' +
     'state to show instead. The options it proposes are written into the state\'s log by the server. With no --question the face asks its own first. What it proposes is recorded ' +
     'as a choices item; a candidate that says what one already there says is matched, not written twice, and one ' +
-    'that is a premise elsewhere is not written (a premise has one parent). A test or the human\'s fact has no ' +
+    'that is a premise elsewhere is not written (a premise has one parent). A test or a fact has no ' +
     'candidates. Billed per call.'
 
   static examples = [
@@ -37,13 +37,13 @@ export default class PremiseChoices extends ReplyCommand {
     const client = this.makeClient(flags)
     const id = this.stateId(flags)
     const out: string[] = []
-    const L = new Loop(client, id, faceRef(flags.face), flags.as, (l) => out.push(l), partsOf(flags))
+    const L = new Loop(client, id, faceRef(flags.face), authorOf(flags), (l) => out.push(l), partsOf(flags))
     try {
-      // refused before any billed call: a test or the human's fact has no candidates
+      // refused before any billed call: a test or a fact has no candidates
       const n = (await L.premises())[args.key]
       if (!n) throw new HwAPIError(404, `no premise "${args.key}" in this state`)
       if (n.role === 'test') throw new HwAPIError(422, `"${args.key}" is a test: a test has no alternatives; it is settled by its status`)
-      if (n.role === null && n.origin === 'human') throw new HwAPIError(422, `"${args.key}" is the human's word, an axiom: it has no alternatives`)
+      if (isFact(n)) throw new HwAPIError(422, `"${args.key}" is a fact, stated by an authority: it has no alternatives`)
       if (n.op === 'and') throw new HwAPIError(422, `"${args.key}" is an AND premise: a premise has one operator, so it takes no OR child`)
       let q = flags.question
       if (!q) {
@@ -52,7 +52,7 @@ export default class PremiseChoices extends ReplyCommand {
       }
       const opts = stripOptions(await L.propose(args.key, named(q), flags.max))
       const w = await L.write(args.key, 'or', opts)
-      // the candidates are its OR-refinement: a premise with children is proved only once refined;
+      // the candidates are its OR-refinement: a premise with children is verified only once refined;
       // the state records that state:choices set it, not a hand edit
       if (w.new.length || w.matched.length) await L.edit(args.key, {refinement: 'complete', refined_by: 'choices'})
       out.push(`Wrote ${w.new.length} candidate(s) under "${args.key}"${w.new.length ? ': ' + w.new.map((k) => `"${k}"`).join(', ') : ''}.` +

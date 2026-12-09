@@ -1,17 +1,17 @@
 import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, compact, keyList, keyProblem, premiseValue, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag} from '../../foreman.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
     'Add a premise to the state; fails if the key exists (state:edit changes one). --kind: goal (what is wanted), ' +
-    'condition (what must hold; the default), fact (the person\'s word, verified by being written) or test (a check ' +
+    'condition (what must hold; the default), fact (stated by an authority, verified by being written) or test (a check ' +
     'whose result settles it). --needs: what it needs, one AND/OR expression over premise keys, e.g. ' +
-    '\'"a" & ("b" | "c")\'. --reads: what a test checks. --said: the person\'s words, or the id (msg_...) of a message ' +
+    '\'"a" & ("b" | "c")\'. --reads: what a test checks. --said: an authority\'s words, or the id (msg_...) of a message ' +
     'of theirs already in the log. --context: what it was written from, by reference: ids of log items (a message, ' +
-    'a tool result, a decision, a set of choices) and/or free text. The reply says what the write reopened. ' +
-    '--and and --or still join a parent\'s needs. --role and --on are the older names of --kind and --reads. Free.'
+    'a tool result, a decision, a set of choices); --note: free text it was written from. The reply says what the ' +
+    'write reopened. --and and --or still join a parent\'s needs. --author: who writes it. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "the dinner is planned" "A dinner party for six" --kind goal --said "Plan a dinner party for six."',
@@ -29,18 +29,19 @@ export default class PremiseAdd extends ReplyCommand {
     value: Flags.string({description: 'Its value (instead of the second argument): JSON when it is JSON, text otherwise.'}),
     and: Flags.string({description: 'The parent it is a sub-goal of (AND).', exclusive: ['or']}),
     or: Flags.string({description: 'The parent it is a candidate for (OR).', exclusive: ['and']}),
-    on: Flags.string({description: 'Inputs it reads: premise keys, or decision, choices or option ids (dec_, cho_, opt_), comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
-    kind: Flags.string({description: 'What it is: goal, condition (the default), fact (the person\'s word) or test.', options: ['goal', 'condition', 'fact', 'test']}),
+    on: Flags.string({description: 'Deprecated: inputs it reads (a test\'s go in --reads, a record it was written from in --context).', multiple: true, hidden: true}),
+    kind: Flags.string({description: 'What it is: goal, condition (the default), fact (stated by an authority) or test.', options: ['goal', 'condition', 'fact', 'test']}),
     needs: Flags.string({description: 'What it needs: one AND/OR expression over premise keys, quoted keys joined by & and | (parentheses where they mix): \'"a" & ("b" | "c")\'.'}),
     reads: Flags.string({description: 'A test only: the premise keys it checks, comma separated (repeatable). A key holding a comma goes in double quotes.', multiple: true}),
-    context: Flags.string({description: 'What it was written from, by reference: the id of a log item (msg_, dec_, cho_, a tool result) or free text (repeatable). An id not in the log is a 404.', multiple: true}),
-    role: Flags.string({description: 'Older name of --kind: goal or test. None: a fact, a leaf.', options: ['goal', 'test']}),
+    context: Flags.string({description: 'What it was written from, by reference: the id of a log item (msg_, dec_, cho_, opt_, a tool result) (repeatable). Free text is sent as a note. An id not in the log is a 404.', multiple: true}),
+    note: Flags.string({description: 'Free text it was written from (a paraphrase or a remark), kept in its context as a note.'}),
+    role: Flags.string({description: 'Deprecated: the older name of --kind (goal or test).', options: ['goal', 'test'], hidden: true, exclusive: ['kind']}),
     status: Flags.string({description: 'verified, refuted or open (older words, stated, assumed, unresolved, invalidated, still work).'}),
-    origin: Flags.string({description: 'Who it comes from: human, agent, tool or web. Default: human with --said, else agent.'}),
+    origin: Flags.string({description: 'Deprecated: use --kind (fact for an authority\'s word, condition otherwise).', hidden: true, exclusive: ['kind']}),
     description: Flags.string({description: 'What the premise is, in a line.'}),
-    said: Flags.string({description: 'The person\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),
-    await: Flags.string({description: 'What it waits on: human, environment, a test\'s key, or none.'}),
-    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, and, or, on, role, status, origin, description, said, await, as); on is a JSON array of keys or a comma list. A line with a type (message, decision, choices) is that item instead.'}),
+    said: Flags.string({description: 'An authority\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),
+    await: Flags.string({description: 'What it waits on: authority, environment, a test\'s key, or none.'}),
+    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, note, and, or, status, description, said, await, author). A line with a type (message, decision, choices) is that item instead.'}),
   }
 
   static args = {
@@ -90,17 +91,19 @@ export default class PremiseAdd extends ReplyCommand {
       and: flags.and,
       or: flags.or,
       on: keyList(flags.on, '--on'),
-      kind: flags.kind,
+      // --role is sent as the kind it names, unless --origin (an older name too) comes with it
+      kind: flags.kind ?? (flags.role && !flags.origin ? flags.role : undefined),
       needs: flags.needs,
       reads: keyList(flags.reads, '--reads'),
-      context: flags.context,
-      role: flags.role,
+      context: contextOf(flags.context),
+      note: flags.note,
+      role: flags.origin ? flags.role : undefined,
       status: flags.status,
-      origin: flags.origin,
+      origin: flags.origin === 'human' ? 'authority' : flags.origin,
       description: flags.description,
       said: flags.said,
-      await: flags.await,
-      as: flags.as,
+      await: flags.await === 'human' ? 'authority' : flags.await,
+      author: authorOf(flags),
     })
     return this.reply(client, 'POST', p, {body})
   }

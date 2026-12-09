@@ -1,13 +1,13 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
-import {ReplyCommand, asFlag, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
 import {Loop, refine, refineTree, spentText} from '../../refine.js'
 
 export default class PremiseRefine extends ReplyCommand {
   static description =
     'Break a goal into sub-goals: a fixed loop of billed /v1/choices and /v1/decisions calls. A decision judges ' +
-    'what it needs (conditions that must all hold, meanings to pick from, one test, or the human); the face ' +
+    'what it needs (conditions that must all hold, meanings to pick from, one test, or an authority); the face ' +
     'proposes; each condition must pass two judges; a gap check adds what they leave out. A goal rewritten since ' +
     'is checked again against its new value. -r refines what it refines into too, breadth first. Each call is ' +
     'sent the state as a causal state, and what comes back is written into the state: the new premises, what the face ' +
@@ -24,7 +24,7 @@ export default class PremiseRefine extends ReplyCommand {
     ...stateIdFlag,
     ...asFlag,
     ...faceFlag,
-    recursive: Flags.boolean({char: 'r', description: 'Refine what it refines into too, breadth first: a branch stops at a test, the human\'s fact or an await; on an OR only the next candidate to try is refined.', default: false}),
+    recursive: Flags.boolean({char: 'r', description: 'Refine what it refines into too, breadth first: a branch stops at a test, a fact or an await; on an OR only the next candidate to try is refined.', default: false}),
     depth: Flags.string({description: 'With -r: how many levels to refine, a whole number from 1, or all for no limit. Default 3. Every level\'s calls are billed.', dependsOn: ['recursive']}),
   }
 
@@ -35,7 +35,7 @@ export default class PremiseRefine extends ReplyCommand {
     const client = this.makeClient(flags)
     const id = this.stateId(flags)
     const steps: string[] = []
-    const L = new Loop(client, id, faceRef(flags.face), flags.as, (l) => steps.push(l))
+    const L = new Loop(client, id, faceRef(flags.face), authorOf(flags), (l) => steps.push(l))
     let lines: string[]
     const depth = flags.depth === undefined ? 3 : flags.depth.trim().toLowerCase() === 'all' ? Number.POSITIVE_INFINITY : Number(flags.depth)
     if (!(depth === Number.POSITIVE_INFINITY || (Number.isInteger(depth) && depth >= 1))) {

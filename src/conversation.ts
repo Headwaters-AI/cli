@@ -101,6 +101,9 @@ export interface PremiseState {
 
 /** One effective status a write changed. */
 export interface StatusChange {
+  /** premise or decision. */
+  type?: string
+  /** The older name of `type`. */
   kind?: string
   key?: string
   id?: string
@@ -494,7 +497,7 @@ export function statusChangeLines(changes: StatusChange[] | undefined): string[]
   if (!changes || changes.length === 0) return []
   const lines = [`${changes.length === 1 ? '1 status changed' : `${changes.length} statuses changed`}:`]
   for (const c of changes) {
-    const what = c.kind === 'decision' ? `decision ${c.id ?? '?'}` : `premise ${c.key ?? '?'}`
+    const what = (c.type ?? c.kind) === 'decision' ? `decision ${c.id ?? '?'}` : `premise ${c.key ?? '?'}`
     lines.push(`  ${what}: ${c.from ?? '-'} -> ${c.to ?? '-'}${c.because ? ` (because ${c.because})` : ''}`)
   }
   return lines
@@ -616,12 +619,12 @@ export function itemLines(items: Array<Record<string, unknown>>): string[] {
 }
 
 /**
- * Who a history message is from, by its role: user is the human; assistant is an agent's note,
+ * Who a history message is from, by its role: user is a user's words; assistant is an agent's note,
  * a test run's evidence or a face. The premises it is about follow.
  */
 export function messageWho(it: Record<string, unknown>): string {
   const about = Array.isArray(it.about) && it.about.length ? ` on ${(it.about as string[]).map((k) => keyArg(k)).join(', ')}` : ''
-  if (it.role === 'user') return `human${about}`
+  if (it.role === 'user') return `user${about}`
   if (it.kind === 'evidence') return `evidence${about}`
   if (it.kind === 'note' || it.author === 'agent') return `note${about}`
   if (it.name || it.model || it.author === 'face') return `${String(it.name ?? 'face')}${it.model ? ` (${it.model})` : ''}`

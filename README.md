@@ -213,24 +213,24 @@ hwai state:get "the dinner is planned" --depth 2
 ```
 
 `state:add` writes a premise: `--kind goal|condition|fact|test` (a condition by default; a fact is
-the person's word, given with `--said`, their words or the id of a message of theirs). What it
+stated by an authority, given with `--said`, their words or the id of a message of theirs). What it
 needs is `--needs '"a" & ("b" | "c")'`, one AND/OR expression over keys; `--and` or `--or` joins
 a parent's needs. A test checks what it `--reads`. `--context` says what it was written from, by
-reference: ids of log items (a message, a decision, a set of choices) or free text. `--role` and
-`--on` are the older names of `--kind` and `--reads`. `state:edit` changes one: a new value, a
-test's result (`--status verified|refuted --context <what it showed>`), the person's verdict on
-any other premise (`--status refuted --said "..."`), or what it needs. A write that replaces a
-value prints it (`was`) and what the change reopened: run those tests again. `state:get` shows the
-whole proof, or with a key one box, its branch and its messages; `--context` writes the same
+reference: ids of log items (a message, a decision, a set of choices), and `--note` the free text it
+was written from. `state:edit` changes one: a new value, a test's result
+(`--status verified|refuted --context <id of what it showed>`), an authority's verdict on any other
+premise (`--status refuted --said "..."`), or what it needs. A write that replaces a value prints it
+(`was`) and what the change reopened: run those tests again. `state:get` shows the whole proof, or
+with a key one premise, its branch and its messages; `--context` writes the same
 selection for a model. `--graph`, `--log`, `--keys`, `--query` and `--synopsis` read the same parts
 a model call can read, `--at <id>` as they stood after a log item, and `--input` the exact text a
 model would read for them. `state:delete` removes one. Writing and reading a state are free.
 
 `state:refine "<key>" --face <alias>` asks the face to refine a premise: it decides whether
 the premise needs conditions (AND), a pinned meaning (OR, its candidates ranked), one test, or
-the human's answer, and writes one tier of children (`-r` goes on down). `state:choices` asks the
+an authority's answer, and writes one tier of children (`-r` goes on down). `state:choices` asks the
 face for candidates, and `state:decide` ranks them; a ranking never rules a candidate out, only a
-failed test or the human does. These three are billed per call. Each call names the state as its
+failed test or an authority does. These three are billed per call. Each call names the state as its
 causal state (the premise and what relates to it; `state:choices` and `state:decide` take
 `--graph`, `--log`, `--query`, `--keys` and `--synopsis` to show other parts), and what comes back
 is written into the state: the new premises, and, by the server, what the face proposed and what
@@ -239,11 +239,12 @@ reads the log is not shown them.
 
 Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
 and writes into it by anyone else are refused until it is released (`--release`) or expires.
-`state:claim --release --agent <name>` releases every claim that agent holds. Every write takes
-`--as <name>`.
+`state:claim --release --author <name>` releases every claim that author holds. Every write takes
+`--author <name>`. The older flag names (`--as`, `--agent`, `--role`, `--origin`, `--on`) still work
+and are hidden.
 
 `state:add --jsonl <file>` adds many items at once (premises, or a line with a `type`: a message,
-a decision or a choices item), and `state:edit --note` adds a note about one, as a message item.
+a decision or a choices item), and `state:edit --note` adds a note to one, kept in its context.
 Name a state with `state:create --name "..." --description "..."` or later with `state:rename`
 (`--name` up to 128 characters, `--description` up to 1024; `""` clears one). `state:list` shows
 your states, newest first, with their names and descriptions; `--search "dinner friday"` keeps those
@@ -257,14 +258,14 @@ command, they work on this directory's state unless `--state-id` names another.
 `hwai state:hud` prints the state in three short lines, the same size whatever the size of the
 proof. It is about one root goal: the one `--goal "<key>"` pins (kept in `.headwaters/hud`;
 `--goal ""` unpins it), else the open root goal with children written last. It shows that goal's
-status as `state:get` shows it and how many premises in its tree are proved, the next step (the
-candidate to try, else the first thing its last line asks, such as "refine 7.2"), what waits on
-the human, the environment or a test, and the claims (`--as <name>` shows yours). The last line
-is the command that shows the detail.
+status as `state:get` shows it and how many premises in its tree are verified, the next step (the
+candidate to try, else the first thing its last line asks, such as refine "the menu"), what waits
+on an authority, the environment or a test, and the claims (`--author <name>` shows yours). It names
+premises by key. The last line is the command that shows the detail.
 
 ```
-HUD · fs_cm7j… · 1 "the dinner is planned" +2 other roots · open · 1/6 proved
-next: try 1.3.1 pasta primavera · waiting: human on 1.2
+HUD · fs_cm7j… · "the dinner is planned" +2 other roots · open · 1/6 verified
+next: try "pasta primavera" · waiting: an authority on "the venue is booked"
 drill: hwai state:get "pasta primavera"
 ```
 
@@ -276,7 +277,7 @@ hook files for Claude Code and Codex are one line each:
 | `session-start` | SessionStart | the whole proof, and sets `HEADWATERS_AGENT`, the name the session's writes carry (Claude Code) |
 | `user-prompt` | UserPromptSubmit | the HUD, as added context, on each user message |
 | `post-tool` | PostToolUse | the HUD, after an `hwai state:` write or every 15 tool calls |
-| `statusline` | Claude Code `statusLine` | the HUD in one line, for the human |
+| `statusline` | Claude Code `statusLine` | the HUD in one line, in the status bar |
 | `stop` | Stop, SubagentStop | the proof's last line |
 | `session-end` | SessionEnd | nothing; releases every claim that agent holds |
 

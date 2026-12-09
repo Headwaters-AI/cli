@@ -1756,10 +1756,10 @@ eq('an input it reads has no operator; a record in it reads as one', [entryText(
 eq('premise lines: children it rests on, then the inputs it reads, records included',
   premiseLines({w: {value: 'Red', status: 'unresolved', depends_on: [{id: 'c', kind: 'and', link: 'under'}, {id: 'the menu', kind: 'and', link: 'on'}, {id: 'opt_1', kind: 'and', link: 'on'}]}}),
   ['premises:', '  w = "Red"  [unresolved; rests on c (and); reads the menu, option opt_1]'])
-eq('history messages by role: the human, a note, evidence, a face',
+eq('history messages by role: a user, a note, evidence, a face',
   [messageWho({role: 'user', about: ['g']}), messageWho({role: 'assistant', kind: 'note', author: 'agent', about: ['g']}),
     messageWho({role: 'assistant', kind: 'evidence', about: ['t']}), messageWho({role: 'assistant', name: 'alice', model: 'gpt-x'})],
-  ['human on g', 'note on g', 'evidence on t', 'alice (gpt-x)'])
+  ['user on g', 'note on g', 'evidence on t', 'alice (gpt-x)'])
 eq('state:get formats: --context, else the outline; --json wins', [formatOf({context: true}, false), formatOf({}, false), formatOf({context: true}, true)],
   ['context', 'text', 'json'])
 eq('an edge prints with its kind and p', [entryText('a'), entryText({id: 'b', kind: 'or', p: 0.7}), entryText({id: 'c', kind: 'and', p: 0.5, decision: 'dec_1'})],
@@ -1804,7 +1804,7 @@ const loggedItems = [
 ]
 eq('item lines: each message, decision and premise once, in order', itemLines(loggedItems), [
   'ci_2   premise  budget_usd = 50000   (the most we can spend)',
-  'ci_3   human: Worth a look?',
+  'ci_3   user: Worth a look?',
   'ci_4   alice (gpt-x): Yes, carefully.',
   '       cause: Money is tight.',
   'ci_6   alice (jev-1) decided: Sign the contract? -> no',
@@ -1954,6 +1954,7 @@ function refineReset() {
   R.records = []
   R.messages = []
   R.n = 0
+  R.oldNames = false
   R.premises = {g: {key: 'g', number: '1', value: 'Cold drinks', role: 'goal', origin: 'agent', status: 'unresolved', truth: 'open',
     op: null, children: [], on: [], refinement: null, await: null}}
 }
@@ -2023,14 +2024,16 @@ function refineStub(req, body, send0) {
     const out = []
     for (const it of body.items ?? [body]) {
       if ((it.type ?? 'premise') === 'premise') {
-        R.premises[it.key] = {key: it.key, number: null, value: it.value, role: it.role ?? null, origin: 'agent', status: it.status ?? 'unresolved',
-          truth: 'open', op: null, children: [], on: it.on ?? [], refinement: null, await: null}
+        // the old json shape the server still reads back: `kind` goal or test is its `role`, `reads` its `on`
+        R.premises[it.key] = {key: it.key, number: null, value: it.value, role: it.role ?? (['goal', 'test'].includes(it.kind) ? it.kind : null), origin: 'agent', status: it.status ?? 'unresolved',
+          truth: 'open', op: null, children: [], on: it.reads ?? it.on ?? [], refinement: null, await: null}
         for (const kind of ['and', 'or']) if (it[kind]) { R.premises[it[kind]].children.push(it.key); R.premises[it[kind]].op = kind }
         out.push({type: 'premise', key: it.key})
       } else {
         const id = `${{decision: 'dec', choices: 'cho', message: 'msg'}[it.type]}_${++R.n}`
         R.records.push({...it, id})
         if (it.type === 'message') R.messages.push({type: 'message', id, about: it.about, author: it.role === 'user' ? 'human' : 'agent', kind: it.role === 'user' ? 'said' : 'note'})
+        if (it.as !== undefined) R.oldNames = true
         out.push({type: it.type, id})
       }
     }
@@ -2039,6 +2042,7 @@ function refineStub(req, body, send0) {
   const one = /^\/v1\/states\/fs_r\/items\/(.+)$/.exec(u.pathname)
   if (one && req.method === 'PATCH') {
     const k = decodeURIComponent(one[1])
+    if (body.as !== undefined || body.await === 'human') R.oldNames = true
     Object.assign(R.premises[k], body.refinement !== undefined ? {refinement: body.refinement} : {}, body.await ? {await: body.await} : {},
       body.p !== undefined ? {p: body.p} : {})
     return send(200, {object: 'state.reply', result: 'Edited.', text: 'Edited.'})
@@ -2131,8 +2135,8 @@ async function conversationsOverHttp() {
       if ((req.url === '/v1/choices' || req.url === '/v1/decisions') && String(body?.model ?? '').startsWith('@cook:')) return refineStub(req, body, send)
       if (req.url === '/v1/billing/balance' && R.refining) return refineStub(req, body, send)
       if (fm) {
-        const reply = (result) => ({object: 'state.reply', result, summary: ['Open. Proved when 1 is refined.'],
-          text: `${result}\n\nOpen. Proved when 1 is refined.`})
+        const reply = (result) => ({object: 'state.reply', result, summary: ['Open. Verified when 1 is refined.'],
+          text: `${result}\n\nOpen. Verified when 1 is refined.`})
         if (body?.key === 'late' || body?.key === 'slow') {
           res.writeHead(200, {'content-type': 'application/json', 'x-headwaters-held': '1'})
           res.write('   ')
@@ -2143,7 +2147,7 @@ async function conversationsOverHttp() {
         if (fm[2] === 'items' && req.method === 'GET') {
           const fmt = new URL(req.url, 'http://x').searchParams.get('format')
           if (fmt === 'json') return send(200, {object: 'list', data: [], summary: ['The state is empty.']})
-          return send(200, {object: 'state.items', format: fmt, text: `[ ] 1 g (not refined)\n\nOpen. Proved when 1 is refined.`})
+          return send(200, {object: 'state.items', format: fmt, text: `[ ] 1 g (not refined)\n\nOpen. Verified when 1 is refined.`})
         }
         return send(200, reply(`did ${req.method} ${fm[2]} on ${fm[1]}`))
       }
@@ -2321,7 +2325,7 @@ async function conversationsOverHttp() {
     eq('state:get with no state here is refused before sending', [r.code !== 0, /No state here/.test(r.out)], [true, true])
     r = await runIn(dir, ['state:create', '--use'])
     eq('state:create --use: writes .headwaters/state and prints the proof', [fs.readFileSync(path.join(dir, '.headwaters', 'state'), 'utf8').trim(),
-      /^Created an empty state, fs_1\./.test(r.out), /Open\. Proved when 1 is refined\./.test(r.out)], ['fs_1', true, true])
+      /^Created an empty state, fs_1\./.test(r.out), /Open\. Verified when 1 is refined\./.test(r.out)], ['fs_1', true, true])
     // state:create is the new surface only; its help names no face and no premise flags
     r = await runIn(dir, ['state:create', '--help'])
     eq('state:create --help: the new surface only', [r.code, /--use/.test(r.out), /--local/.test(r.out),
@@ -2365,11 +2369,23 @@ async function conversationsOverHttp() {
     r = await runIn(dir, ['state:add', '--jsonl', jl])
     eq('state:add --jsonl: a bad on list is refused before sending, naming the line', [r.code !== 0, /line 1/.test(r.out), seen.length], [true, true, 0])
     fs.mkdirSync(path.join(dir, 'sub'))
-    r = await runIn(path.join(dir, 'sub'), ['state:add', 'the dinner', 'Dinner for six', '--role', 'goal', '--said', 'Plan a dinner.',
-      '--and', 'g', '--on', 'a,"b, c"', '--as', 'lead'], {HEADWATERS_AGENT: 'check:1'})
+    r = await runIn(path.join(dir, 'sub'), ['state:add', 'the dinner', 'Dinner for six', '--kind', 'goal', '--said', 'Plan a dinner.',
+      '--and', 'g', '--reads', 'a,"b, c"', '--author', 'lead'], {HEADWATERS_AGENT: 'check:1'})
     eq('premise:add: the body, the agent header (and not the old one), the text verbatim', [last('/v1/states/fs_1/items'), seen.at(-1).agent, seen.at(-1).session, r.stdout],
-      [{type: 'premise', key: 'the dinner', value: 'Dinner for six', and: 'g', on: ['a', 'b, c'], role: 'goal', said: 'Plan a dinner.', as: 'lead'}, 'check:1', undefined,
-        'did POST items on fs_1\n\nOpen. Proved when 1 is refined.\n'])
+      [{type: 'premise', key: 'the dinner', value: 'Dinner for six', and: 'g', kind: 'goal', reads: ['a', 'b, c'], said: 'Plan a dinner.', author: 'lead'}, 'check:1', undefined,
+        'did POST items on fs_1\n\nOpen. Verified when 1 is refined.\n'])
+    // #2404: the older flags still work, hidden, and are sent under the new names where the API has one
+    r = await runIn(dir, ['state:add', 'old', 'x', '--role', 'test', '--on', 'a', '--as', 'lead', '--await', 'human'])
+    eq('state:add: --role is sent as kind, --as as author, await human as authority; --on as it was',
+      [r.code, last('/v1/states/fs_1/items')], [0, {type: 'premise', key: 'old', value: 'x', on: ['a'], kind: 'test', await: 'authority', author: 'lead'}])
+    r = await runIn(dir, ['state:add', 'old', 'x', '--role', 'goal', '--origin', 'human'])
+    eq('state:add: --role with --origin are sent as the older pair, origin human as authority',
+      last('/v1/states/fs_1/items'), {type: 'premise', key: 'old', value: 'x', role: 'goal', origin: 'authority'})
+    r = await runIn(dir, ['state:add', 'n', 'x', '--note', 'a remark'])
+    eq('state:add --note: free text it was written from', last('/v1/states/fs_1/items'), {type: 'premise', key: 'n', value: 'x', note: 'a remark'})
+    r = await runIn(dir, ['state:add', '--help'])
+    eq('state:add --help: the older flags are hidden, and no text names the human or the person',
+      [/--author/.test(r.out), /--as\b|--role|--origin|--on\b/.test(r.out), /the human|the person/.test(r.out)], [true, false, false])
     r = await runIn(dir, ['state:add', 'x', '1', '--and', 'a', '--or', 'b'])
     eq('premise:add: --and and --or together are refused', r.code !== 0, true)
     r = await runIn(dir, ['state:add', 'held', 'x'])
@@ -2388,14 +2404,17 @@ async function conversationsOverHttp() {
     eq('state:get --context: the same selection, written for a model', seen.at(-1).url, '/v1/states/fs_1/items?key=g&format=context&up=true')
     r = await runIn(dir, ['state:get', '--context', '--problog'])
     eq('state:get --context and --problog together are refused', r.code !== 0, true)
-    await runIn(dir, ['state:edit', 't', '--status', 'verified', '--tested', 'Menu 2', '--evidence', 'ok', '--as', 'b1'])
+    await runIn(dir, ['state:edit', 't', '--status', 'verified', '--tested', 'Menu 2', '--evidence', 'ok', '--author', 'b1'])
     eq('premise:edit: a test run, the key in the path', [seen.at(-1).method, last('/v1/states/fs_1/items/t')],
-      ['PATCH', {status: 'verified', tested: 'Menu 2', evidence: 'ok', as: 'b1'}])
+      ['PATCH', {status: 'verified', tested: 'Menu 2', evidence: 'ok', author: 'b1'}])
+    await runIn(dir, ['state:edit', 't', '--await', 'human', '--as', 'b1'])
+    eq('premise:edit: --as is author, await human is authority', last('/v1/states/fs_1/items/t'), {await: 'authority', author: 'b1'})
     await runIn(dir, ['state:add', 'q', 'Pass if ok', '--kind', 'test', '--needs', '"a" & ("b" | "c")', '--reads', 'a,"b, c"', '--context', 'dec_h1', '--context', 'a paraphrase', '--said', 'msg_h3'])
-    eq('state:add: kind, needs, reads, context (ids and text) and said (an id) are sent as given', last('/v1/states/fs_1/items'),
-      {type: 'premise', key: 'q', value: 'Pass if ok', kind: 'test', needs: '"a" & ("b" | "c")', reads: ['a', 'b, c'], context: ['dec_h1', 'a paraphrase'], said: 'msg_h3'})
+    eq('state:add: kind, needs, reads, context (an id as {id}, text as a note) and said (an id)', last('/v1/states/fs_1/items'),
+      {type: 'premise', key: 'q', value: 'Pass if ok', kind: 'test', needs: '"a" & ("b" | "c")', reads: ['a', 'b, c'],
+        context: [{id: 'dec_h1'}, {type: 'note', text: 'a paraphrase'}], said: 'msg_h3'})
     await runIn(dir, ['state:edit', 'q', '--status', 'verified', '--context', 'msg_h4', '--complete'])
-    eq('state:edit: a result with its evidence by reference, and complete', last('/v1/states/fs_1/items/q'), {status: 'verified', context: ['msg_h4'], complete: true})
+    eq('state:edit: a result with its evidence by reference, and complete', last('/v1/states/fs_1/items/q'), {status: 'verified', context: [{id: 'msg_h4'}], complete: true})
     // #2409, #2411: a key of only dots, or with [[ or ]], is refused before any request, in every command that names one
     for (const [name, args] of [
       ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
@@ -2422,29 +2441,31 @@ async function conversationsOverHttp() {
     eq('state:get: a premise argument with the parts is refused', r.code !== 0, true)
     await runIn(dir, ['state:edit', 'the menu', '--key', 'what we serve', '--value', '"x"', '--await', 'none', '--on', ''])
     eq('premise:edit: rename, value, await, inputs cleared', last('/v1/states/fs_1/items/the%20menu'),
-      {value: 'x', to: 'what we serve', await: 'none', on: []})
+      {value: 'x', key: 'what we serve', await: 'none', on: []})
     await runIn(dir, ['state:edit', 'the dinner is planned', '--op', 'and'])
     eq('premise:edit: --op switches the split', last('/v1/states/fs_1/items/the%20dinner%20is%20planned'), {op: 'and'})
     await runIn(dir, ['state:edit', 'the wine', '--or', 'the menu'])
     eq('premise:edit: --or moves it', last('/v1/states/fs_1/items/the%20wine'), {or: 'the menu'})
     seen.length = 0
-    await runIn(dir, ['state:edit', 'a/b', '--note', 'checked', '--as', 'b1'])
-    eq('premise:edit --note alone: one message item about it, nothing patched', seen.map((x) => [x.method, x.url, x.body]),
-      [['POST', '/v1/states/fs_1/items', {type: 'message', role: 'assistant', content: 'checked', about: ['a/b'], as: 'b1'}]])
+    await runIn(dir, ['state:edit', 'a/b', '--note', 'checked', '--author', 'b1'])
+    eq('premise:edit --note: one PATCH, the note in its body (a slash in the key encoded)', seen.map((x) => [x.method, x.url, x.body]),
+      [['PATCH', '/v1/states/fs_1/items/a%2Fb', {note: 'checked', author: 'b1'}]])
     seen.length = 0
     await runIn(dir, ['state:edit', 'a/b', '--key', 'c', '--note', 'renamed'])
-    eq('premise:edit with --note: the edit (a slash in the key encoded), then the note about the new key', seen.map((x) => [x.method, x.url, x.body?.about]),
-      [['PATCH', '/v1/states/fs_1/items/a%2Fb', undefined], ['POST', '/v1/states/fs_1/items', ['c']]])
+    eq('premise:edit with --key and --note: one PATCH', seen.map((x) => [x.method, x.url, x.body]),
+      [['PATCH', '/v1/states/fs_1/items/a%2Fb', {key: 'c', note: 'renamed'}]])
     r = await runIn(dir, ['state:edit', 'a'])
     eq('premise:edit with nothing to change is refused', [r.code !== 0, /Nothing to change/.test(r.out)], [true, true])
-    await runIn(dir, ['state:delete', 'old', '--as', 'b1'])
-    eq('state:delete', [seen.at(-1).method, seen.at(-1).url], ['DELETE', '/v1/states/fs_1/items/old?as=b1'])
+    await runIn(dir, ['state:delete', 'old', '--author', 'b1'])
+    eq('state:delete: the delete route takes the writer as `as` only', [seen.at(-1).method, seen.at(-1).url], ['DELETE', '/v1/states/fs_1/items/old?as=b1'])
     await runIn(dir, ['state:claim', 'the menu', 'builder-A', '--ttl', '600'])
-    eq('state:claim', last('/v1/states/fs_1/claim'), {key: 'the menu', agent: 'builder-A', ttl_seconds: 600})
+    eq('state:claim', last('/v1/states/fs_1/claim'), {key: 'the menu', author: 'builder-A', ttl_seconds: 600})
     await runIn(dir, ['state:claim', 'the menu', '--release'])
     eq('state:claim --release', last('/v1/states/fs_1/release'), {key: 'the menu'})
-    await runIn(dir, ['state:claim', '--release', '--agent', 'check:1'])
-    eq('state:claim --release --agent: every claim the agent holds', last('/v1/states/fs_1/release-all'), {agent: 'check:1'})
+    await runIn(dir, ['state:claim', '--release', '--author', 'check:1'])
+    eq('state:claim --release --author: every claim the author holds', last('/v1/states/fs_1/release-all'), {author: 'check:1'})
+    await runIn(dir, ['state:claim', '--release', '--agent', 'check:3'])
+    eq('state:claim --release --agent: the older flag, sent as author', last('/v1/states/fs_1/release-all'), {author: 'check:3'})
     r = await runIn(dir, ['state:claim', '--release', '--session', 'check:2'])
     eq('state:claim --session is gone', [r.code !== 0, /--session/.test(r.out)], [true, true])
     await runIn(dir, ['state:add', 'k', 'v'], {HEADWATERS_AGENT: '', HEADWATERS_SESSION: 'old:1'})
@@ -2455,7 +2476,7 @@ async function conversationsOverHttp() {
         (err, stdout) => done({code: err?.code ?? 0, stdout}))
       child.stdin.end(JSON.stringify({session_id: 's1', cwd: dir, hook_event_name: 'SessionEnd'}))
     })
-    eq('hud: session-end releases the agent\'s claims', [endHook.code, last('/v1/states/fs_1/release-all')], [0, {agent: 'claude-code:s1'}])
+    eq('hud: session-end releases the agent\'s claims', [endHook.code, last('/v1/states/fs_1/release-all')], [0, {author: 'claude-code:s1'}])
     r = await runIn(dir, ['state:claim', 'the menu'])
     eq('state:claim needs who', [r.code !== 0, /Name who claims it/.test(r.out)], [true, true])
     r = await runIn(dir, ['state:add', 'late', 'x'])
@@ -2475,10 +2496,10 @@ async function conversationsOverHttp() {
       eq(`${gone} is gone`, r.code !== 0, true)
     }
     // the refine loop: the judges run BEFORE the options are written, so the restatement
-    // the gate drops is never sent; the gap check sees the state; a sub-goal only the human can
+    // the gate drops is never sent; the gap check sees the state; a sub-goal only an authority can
     // settle awaits them with a question for them; the refinement is recorded
     refineReset()
-    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '--as', 'lead'])
+    r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r', '--author', 'lead'])
     const model = R.calls.filter((c) => c.url === '/v1/choices' || c.url === '/v1/decisions')
     const isWrite = (c) => c.url === '/v1/states/fs_r/items' && c.method === 'POST' && (c.body.items ?? [c.body]).some((i) => i.type === 'premise')
     const writes = R.calls.filter(isWrite)
@@ -2503,7 +2524,7 @@ async function conversationsOverHttp() {
     eq('refine: the judges run on clef before anything is written', [firstJudge < firstWrite, R.calls[firstJudge].body.model], [true, '@cook:maestro-1/clef'])
     eq('refine: only what passed both judges is written, named by the face\'s own name for it, the lead off',
       writes[0].body.items.map((i) => [i.key, i.value]), [['Chilled', 'the drinks were chilled for an hour.'], ['Ice', 'there is ice for every glass.']])
-    eq('refine: the children are written in one batch, under g, as lead', writes[0].body.items.map((i) => [i.type, i.and, i.as, i.status]),
+    eq('refine: the children are written in one batch, under g, by lead', writes[0].body.items.map((i) => [i.type, i.and, i.author, i.status]),
       [['premise', 'g', 'lead', 'unresolved'], ['premise', 'g', 'lead', 'unresolved']])
     const gapAsk = asks.find((c) => /leave out/.test(c.body.instructions ?? ''))
     eq('refine: the gap check asks about g too, and takes at most 4', [gapAsk.body.causal_state, gapAsk.body.max_choices], [{id: 'fs_r', keys: ['g']}, 4])
@@ -2519,9 +2540,12 @@ async function conversationsOverHttp() {
       recs.some((x) => x.type === 'choices' && x.options.map((o) => o.name).join() === 'Chilled,Restated,Ice'), true)
     eq('refine: the gap check adds the fridge, then stops when it is re-proposed', Object.keys(R.premises).sort(),
       ['Chilled', 'Fridge', 'Ice', 'g'])
-    eq('refine: the fridge awaits the human, with its question as a note (a message item about it)',
-      [R.premises['Fridge'].await, R.records.find((x) => x.type === 'message' && x.about[0] === 'Fridge')?.content],
-      ['human', 'Is there a fridge?'])
+    eq('refine: the fridge awaits an authority, with its question as a message item about it, by lead',
+      [R.premises['Fridge'].await, R.records.find((x) => x.type === 'message' && x.about[0] === 'Fridge')?.content,
+        R.records.find((x) => x.type === 'message' && x.about[0] === 'Fridge')?.author],
+      ['authority', 'Is there a fridge?', 'lead'])
+    eq('refine: no write sends an older name (as, await human)', R.oldNames, false)
+    eq('refine: the line says an authority', /Only an authority can settle "Fridge"/.test(r.out), true)
     eq('refine: the refinement is recorded complete', R.premises.g.refinement, 'complete')
     eq('refine: the refinement is marked as refine\'s, not by hand',
       R.calls.filter((c) => c.method === 'PATCH' && c.body.refinement !== undefined).map((c) => c.body.refined_by), ['refine'])
@@ -2618,7 +2642,7 @@ async function conversationsOverHttp() {
         /"Guests" is "Guest list", a premise elsewhere in the state \(the same condition, p 0\.9\); a premise has one parent, so it was not written under "g"\./.test(r.out), links)
     }
     eq('choices: the question asks for a short name', /Name each option by what it is, in a few words/.test(R.calls.find((c) => c.url === '/v1/choices' && /Which guests/.test(c.body.instructions ?? ''))?.body.instructions ?? ''), true)
-    // state:decide only ranks: a tie leaves the premise open and not waiting; refine's meanings wait on the human
+    // state:decide only ranks: a tie leaves the premise open and not waiting; refine's meanings wait on an authority
     refineReset()
     R.tie = true
     Object.assign(R.premises.g, {op: 'or', children: ['a', 'b']})
@@ -2639,7 +2663,15 @@ async function conversationsOverHttp() {
     R.tie = true
     R.premises.h = {key: 'h', number: null, value: 'what it means', role: null, origin: 'agent', status: 'unresolved', truth: 'open', op: null, children: [], on: [], refinement: null, await: null}
     r = await runIn(dir, ['state:refine', 'h', '--face', 'cook', '--state-id', 'fs_r'])
-    eq('refine: a tie between meanings awaits the human', [r.code, R.premises.h.await, /only the human can settle which is meant/.test(r.out)], [0, 'human', true])
+    eq('refine: a tie between meanings awaits an authority', [r.code, R.premises.h.await, /only an authority can settle which is meant/.test(r.out)], [0, 'authority', true])
+    // a fact (stated by an authority, its origin under either name) is refused before any call, in the new words
+    for (const origin of ['human', 'authority']) {
+      refineReset()
+      Object.assign(R.premises.g, {role: null, origin})
+      r = await runIn(dir, ['state:refine', 'g', '--face', 'cook', '--state-id', 'fs_r'])
+      eq(`refine: a fact (origin ${origin}) is refused, nothing billed, in the new words`,
+        [r.code, /is a fact, stated by an authority/.test(r.out), /human|axiom/.test(r.out), R.calls.filter((c) => c.url === '/v1/choices' || c.url === '/v1/decisions').length], [1, true, false, 0])
+    }
     // a test or a fact is refused before any call
     refineReset()
     R.premises.g.role = 'test'
@@ -2758,19 +2790,20 @@ await cleanStart()
       {number: '1.3', key: 'the venue is booked', role: 'goal', truth: 'open', await: 'human'},
       {number: '1.4', key: 'each guest can eat each dish', role: 'test', truth: 'open', await: 'environment'},
     ],
-    summary: ['Open. Next to try: 1.2.1 (p 0.71). Proved when 1 is refined, 1.2 is refined, 1.4 passes on 1.2.1 and 1.3 is answered by the human.'],
+    summary: ['Open. Next to try: 1.2.1 (p 0.71). Verified when 1 is refined, 1.2 is refined, 1.4 passes on 1.2.1 and 1.3 is answered by an authority.'],
   }
   const id = 'fs_5bDabcdefghijkl'
   eq('hud: three lines, fixed layout', hudLines(proof, id), [
-    'HUD · fs_5bDa… · 1 "the dinner is planned" · open · 1/7 proved',
-    'next: try 1.2.1 pasta primavera (p 0.71) · waiting: human on 1.3, environment on 1.4 · held: 1.2 builder-A',
+    'HUD · fs_5bDa… · "the dinner is planned" · open · 1/7 verified',
+    'next: try "pasta primavera" (p 0.71) · waiting: an authority on "the venue is booked", environment on "each guest can eat each dish" · held: "the menu" builder-A',
     'drill: hwai state:get "pasta primavera"',
   ])
-  eq('hud: --as shows what you hold', hudLines(proof, id, 'builder-A')[1].endsWith('you hold: 1.2'), true)
-  eq('hud: --as holding nothing', hudLines(proof, id, 'someone')[1].endsWith('you hold: nothing'), true)
+  eq('hud: --author shows what you hold', hudLines(proof, id, 'builder-A')[1].endsWith('you hold: "the menu"'), true)
+  eq('hud: --author holding nothing', hudLines(proof, id, 'someone')[1].endsWith('you hold: nothing'), true)
   eq('hud: an empty state', hudLines({premises: []}, id)[0], 'HUD · fs_5bDa… · empty')
-  const proved = {premises: [{number: '1', key: 'g', role: 'goal', truth: 'proved'}], summary: ['Proved.']}
-  eq('hud: proved, nothing next', hudLines(proved, id), ['HUD · fs_5bDa… · 1 "g" · proved · 1/1 proved', 'next: none, proved', 'drill: hwai state:get "g"'])
+  const proved = {premises: [{number: '1', key: 'g', role: 'goal', truth: 'proved'}], summary: ['Verified.']}
+  eq('hud: verified, nothing next', hudLines(proved, id), ['HUD · fs_5bDa… · "g" · verified · 1/1 verified', 'next: none, verified', 'drill: hwai state:get "g"'])
+  eq('hud: an empty state says --kind goal', hudLines({premises: []}, id)[1], 'next: add the goal: hwai state:add "<goal>" "<what it is>" --kind goal')
 
   // a messy state, shaped like a real one (fs_5bD…): 9 roots listed out of number order, stray
   // open leaves, refuted roots, a proved root, and the working goal (7) written last, an AND
@@ -2797,44 +2830,49 @@ await cleanStart()
       {number: '7.4', key: 'each task costs less', truth: 'open', children: []},
     ],
     summary: [
-      '1 Open. Proved when 1 is refined and 1.1 is refined.',
-      '2 Open. Proved when 2 is refined.',
-      '5 Open. Proved when 5 is refined.',
-      '7 Open. Proved when 7.2 is refined, 7.3 is answered by the human and 7.4 is refined or tested.',
+      '1 Open. Verified when 1 is refined and 1.1 is refined.',
+      '2 Open. Verified when 2 is refined.',
+      '5 Open. Verified when 5 is refined.',
+      '7 Open. Verified when 7.2 is refined, 7.3 is answered by an authority and 7.4 is refined or tested.',
       '7.1 was marked complete by hand; premise:refine would check that its children are sufficient.',
     ],
   }
   eq('hud: a messy state: the working goal, its own status, count and next step', hudLines(messy, id), [
-    'HUD · fs_5bDa… · 7 "strong agents with hwai solve T…" +8 other roots · open · 2/6 proved',
-    'next: refine 7.2 the Maestro skill is written · waiting: human on 7.3',
+    'HUD · fs_5bDa… · "strong agents with hwai solve T…" +8 other roots · open · 2/6 verified',
+    'next: refine "the Maestro skill is written" · waiting: an authority on "the docs describe Maestro"',
     'drill: hwai state:get "the Maestro skill is written"',
   ])
   eq('hud: a refuted stray root does not make the goal refuted', hudLines(messy, id)[0].includes('refuted'), false)
   eq('hud: the default root is the open goal with children written last', chooseRoot(messy.premises).number, '7')
   eq('hud: a pinned goal', hudLines(messy, id, undefined, 'the backend renders the state'), [
-    'HUD · fs_5bDa… · 2 "the backend renders the state" +8 other roots · open · 1/2 proved',
-    'next: refine 2 the backend renders the state',
+    'HUD · fs_5bDa… · "the backend renders the state" +8 other roots · open · 1/2 verified',
+    'next: refine "the backend renders the state"',
     'drill: hwai state:get "the backend renders the state"',
   ])
   eq('hud: a pinned refuted root says so', hudLines(messy, id, undefined, 'the state is a live blueprint').slice(0, 2), [
-    'HUD · fs_5bDa… · 21 "the state is a live blueprint" +8 other roots · refuted · 0/2 proved', 'next: none, refuted'])
+    'HUD · fs_5bDa… · "the state is a live blueprint" +8 other roots · refuted · 0/2 verified', 'next: none, refuted'])
   eq('hud: a pin that is not a premise falls back', chooseRoot(messy.premises, 'gone').number, '7')
-  eq('hud: one other root is singular', hudLines({premises: [{number: '1', key: 'a', role: 'goal', truth: 'open', children: []}, {number: '2', key: 'b', truth: 'proved'}], summary: ['Open. Proved when 1 is refined.']}, id)[0],
-    'HUD · fs_5bDa… · 1 "a" +1 other root · open · 0/1 proved')
+  eq('hud: one other root is singular', hudLines({premises: [{number: '1', key: 'a', role: 'goal', truth: 'open', children: []}, {number: '2', key: 'b', truth: 'proved'}], summary: ['Open. Verified when 1 is refined.']}, id)[0],
+    'HUD · fs_5bDa… · "a" +1 other root · open · 0/1 verified')
   const waits = {premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', children: ['t'], await: null}, {number: '1.1', key: 't', role: 'test', truth: 'open', await: 'human'}],
-    summary: ['Open. Proved when 1.1 is answered by the human.']}
-  eq('hud: everything waits', hudLines(waits, id)[1], 'next: none, everything waits · waiting: human on 1.1')
+    summary: ['Open. Verified when 1.1 is answered by an authority.']}
+  eq('hud: everything waits', hudLines(waits, id)[1], 'next: none, everything waits · waiting: an authority on "t"')
+  eq('hud: an older summary (Proved, the human) still reads', hudLines({...waits, summary: ['Open. Proved when 1.1 is answered by the human.']}, id)[1],
+    'next: none, everything waits · waiting: an authority on "t"')
   eq('hud: waiting on a test names the test', hudLines({premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', await: 't', children: ['t']}, {number: '1.1', key: 't', role: 'test', truth: 'open'}],
-    summary: ['Open. Proved when 1 waits on 1.1 and 1.1 passes.']}, id)[1], 'next: run test 1.1 t · waiting: test 1.1 on 1')
-  eq('hud: steps', [stepOf('7.2 is refined'), stepOf('1.4 passes on 1.2.1'), stepOf('1.1.3 is stated'), stepOf('1.3 is answered by the human'), stepOf('"a, b" is refined or tested')],
-    [{step: 'refine 7.2', ref: '7.2'}, {step: 'test 1.4 on 1.2.1', ref: '1.4'}, {step: 'state 1.1.3', ref: '1.1.3'}, undefined, {step: 'refine or test "a, b"', ref: '"a, b"'}])
+    summary: ['Open. Verified when 1 waits on 1.1 and 1.1 passes.']}, id)[1], 'next: run test "t" · waiting: test "t" on "g"')
+  eq('hud: steps', [stepOf('7.2 is refined'), stepOf('1.4 passes on 1.2.1'), stepOf('1.1.3 is stated'), stepOf('1.3 is answered by an authority'), stepOf('"a, b" is refined or tested')],
+    [{verb: 'refine', ref: '7.2'}, {verb: 'test', ref: '1.4', on: '1.2.1'}, {verb: 'state', ref: '1.1.3'}, undefined, {verb: 'refine or test', ref: '"a, b"'}])
+  eq('hud: a test step names both premises by key', nextStep({...proof, summary: ['Open. Verified when 1.4 passes on 1.2.1.']}, proof.premises[0]).text,
+    'test "each guest can eat each dish" on "pasta primavera"')
+  eq('hud: no line holds a premise number', [...hudLines(proof, id), ...hudLines(messy, id), ...hudLines(waits, id)].some((l) => /(^|[\s(])\d+(\.\d+)+(\s|$)|\b(?:on|try|test|refine) \d+\b/.test(l)), false)
   eq('hud: first item, outside quotes', [firstItem('7.2 is refined, 7.3 is refined and 7.4 is refined'), firstItem('"a, b and c" is refined and 2 is refined'), firstItem('one')],
     ['7.2 is refined', '"a, b and c" is refined', 'one'])
   eq('hud: a step on a quoted key finds the premise', nextStep({premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', children: ['a, b']}, {number: '1.1', key: 'a, b', truth: 'open'}],
-    summary: ['Open. Proved when "a, b" is refined.']}, {number: '1', key: 'g', role: 'goal', truth: 'open'}).text, 'refine "a, b"')
+    summary: ['Open. Verified when "a, b" is refined.']}, {number: '1', key: 'g', role: 'goal', truth: 'open'}).text, 'refine "a, b"')
   const long = 'x'.repeat(120)
   const big = {premises: [{number: '1', key: long, role: 'goal', truth: 'open', children: [long + 'y'], next_to_try: long + 'y'}, {number: '1.1', key: long + 'y', truth: 'open'}],
-    summary: ['Open. Next to try: 1.1. Proved when 1.1 is refined or tested.']}
+    summary: ['Open. Next to try: 1.1. Verified when 1.1 is refined or tested.']}
   eq('hud: long keys are cut, the drill keeps the whole key', [hudLines(big, id)[0].length < 80, hudLines(big, id)[1].length < 60, hudLines(big, id)[2].includes(long + 'y')], [true, true, true])
   eq('hud: cut', [cut('abc', 5), cut('abcdefgh', 5)], ['abc', 'abcd…'])
   eq('hud: short id', shortId('fs_QPSOHe8tyWKtwJfgiNEvsW2A'), 'fs_QPSO…')
