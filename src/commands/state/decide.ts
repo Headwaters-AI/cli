@@ -3,7 +3,7 @@ import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {ReplyCommand, asFlag, authorOf, faceFlag, faceRef, stateIdFlag} from '../../foreman.js'
 import {partsFlags, partsOf} from '../../causal-state.js'
-import {Loop, rank} from '../../refine.js'
+import {Loop, rank} from '../../loop.js'
 
 export default class PremiseDecide extends ReplyCommand {
   static description =

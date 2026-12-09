@@ -1,7 +1,7 @@
 /**
  * A state as a boolean proof: state:* on /v1/states, whose one resource is its items (premises,
- * messages, decisions and choices). The routes call no model: state:refine, state:choices and
- * state:decide read the state's text, ask /v1/choices and /v1/decisions with it as the state,
+ * messages, decisions and choices). The routes call no model: state:choices and state:decide
+ * read the state's text, ask /v1/choices and /v1/decisions with it as the state,
  * and write what comes back as items. The CLI prints the server's `text` as it is.
  *
  * Which state: --state-id, else HEADWATERS_STATE_ID, else the nearest `.headwaters/state.local` or

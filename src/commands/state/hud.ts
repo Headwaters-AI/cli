@@ -46,7 +46,7 @@ export default class StateHud extends ReplyCommand {
     'The state\'s heads-up display: three short lines, fixed layout, never the tree: the state, one root goal ' +
     '(--goal pins it; else the open root goal with children written last), verified, refuted or open as state:get ' +
     'shows it, how many premises in its tree are verified; the next step (the candidate to try, else the first thing ' +
-    'its last line asks, such as refine "the menu"), what waits on an authority, the environment or a test, and the ' +
+    'its last line asks, such as refine "the menu" yourself), what waits on an authority, the environment or a test, and the ' +
     'claims (with --author, yours); then the command that shows the detail. "on", "off" or "auto" sets when the hooks show it, ' +
     'in .headwaters/hud next to the state file, with the pinned goal (auto, the default: when the directory has a ' +
     'state). --hook <event> reads a hook event on stdin and prints that ' +

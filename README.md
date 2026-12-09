@@ -77,7 +77,7 @@ hwai maestro:chat                   # chat with a face on any chat model; --thre
 
 hwai state:create --use / use / get # a state for this directory (.headwaters/state) and its proof
 hwai state:add / edit / delete / claim
-hwai state:refine / choices / decide # billed: refine a premise with a face, its candidates, their ranking
+hwai state:choices / decide        # billed: a premise's candidates from a face, and their ranking
 hwai state:items / close           # a state's history, every write in order; closing it
 hwai state:rename / list           # name and describe a state; list yours, or --search by words
 hwai state:hud                     # the state in three lines; on / off / auto; --hook for the harness hooks
@@ -207,7 +207,7 @@ here or below works on it.
 hwai state:create --use
 hwai state:add "the dinner is planned" "A dinner party for six" --kind goal --said "Plan a dinner party for six."
 hwai state:add "the guests" "Six, one vegan" --kind fact --said "Six of us, one vegan."
-hwai state:refine "the dinner is planned" --face alice
+hwai state:add "the menu" "What we serve" --and "the dinner is planned"
 hwai state:get
 hwai state:get "the dinner is planned" --depth 2
 ```
@@ -226,16 +226,18 @@ selection for a model. `--graph`, `--log`, `--keys`, `--query` and `--synopsis` 
 a model call can read, `--at <id>` as they stood after a log item, and `--input` the exact text a
 model would read for them. `state:delete` removes one. Writing and reading a state are free.
 
-`state:refine "<key>" --face <alias>` asks the face to refine a premise: it decides whether
-the premise needs conditions (AND), a pinned meaning (OR, its candidates ranked), one test, or
-an authority's answer, and writes one tier of children (`-r` goes on down). `state:choices` asks the
-face for candidates, and `state:decide` ranks them; a ranking never rules a candidate out, only a
-failed test or an authority does. These three are billed per call. Each call names the state as its
-causal state (the premise and what relates to it; `state:choices` and `state:decide` take
-`--graph`, `--log`, `--query`, `--keys` and `--synopsis` to show other parts), and what comes back
-is written into the state: the new premises, and, by the server, what the face proposed and what
-was decided. The yes or no checks refine asks of itself stay in the log, marked so a model that
-reads the log is not shown them.
+Refining a goal is your job: split it with `state:add --and` (sub-goals that must all hold) or
+`--or` (candidates, any one enough), check the split with a decide question from a face
+(`maestro:decide`), and mark it with `state:edit --complete` when you judge the children are
+enough. The skill says how. `state:choices "<key>" --face <alias>` asks the face for candidates, a
+cheap, fast brainstorm of competing approaches, and `state:decide` ranks them by which one settles it
+on its own and is most likely to work; a ranking never rules a candidate out, only a failed test or
+an authority does. These two are billed per call. Each call names the state as its causal state
+(the premise and what relates to it; `--graph`, `--log`, `--query`, `--keys` and `--synopsis` show
+other parts), and what comes back is written into the state: the candidates, and, by the server,
+what the face proposed and what was decided. A yes or no check `state:choices` asks of itself (is a
+candidate the same as a premise elsewhere?) stays in the log, marked so a model that reads the log is
+not shown it.
 
 Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
 and writes into it by anyone else are refused until it is released (`--release`) or expires.
@@ -259,7 +261,7 @@ command, they work on this directory's state unless `--state-id` names another.
 proof. It is about one root goal: the one `--goal "<key>"` pins (kept in `.headwaters/hud`;
 `--goal ""` unpins it), else the open root goal with children written last. It shows that goal's
 status as `state:get` shows it and how many premises in its tree are verified, the next step (the
-candidate to try, else the first thing its last line asks, such as refine "the menu"), what waits
+candidate to try, else the first thing its last line asks, such as refine "the menu" yourself), what waits
 on an authority, the environment or a test, and the claims (`--author <name>` shows yours). It names
 premises by key. The last line is the command that shows the detail.
 

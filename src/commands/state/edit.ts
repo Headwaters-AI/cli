@@ -42,7 +42,7 @@ export default class PremiseEdit extends ReplyCommand {
     evidence: Flags.string({description: 'What a test run showed (stored as a message).'}),
     note: Flags.string({description: 'Free text it was changed from (a paraphrase or a remark), kept in its context as a note.'}),
     on: Flags.string({description: 'Deprecated: replace the inputs it reads (a test\'s go in --reads).', multiple: true, hidden: true}),
-    refinement: Flags.string({description: 'complete or incomplete: whether its refinement is sufficient (what state:refine records).', options: ['complete', 'incomplete']}),
+    refinement: Flags.string({description: 'complete or incomplete: whether you judge its children are enough.', options: ['complete', 'incomplete']}),
     said: Flags.string({description: 'An authority\'s words behind this change, or the id (msg_...) of a message of theirs already in the log.'}),
     op: Flags.string({description: 'Switch all its children to sub-goals that are all needed (and) or alternatives, one of which settles it (or).', options: ['and', 'or']}),
     and: Flags.string({description: 'Move it under this parent as a sub-goal (AND), off the parent it had.', exclusive: ['or']}),
