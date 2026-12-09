@@ -1862,6 +1862,7 @@ eq('model problem: chat needs a downstream', /@alice:maestro-1\/<model>/.test(mo
 eq('model problem: choices takes the choices decoder', modelProblem('@alice:maestro-1/gpt-5.4', 'upstream'), 'maestro:choices takes the choices decoder after the maestro: @alice:maestro-1/choices')
 eq('model problem: the choices decoder is fine', modelProblem('@alice:maestro-1/choices', 'upstream'), undefined)
 eq('maestro model: choices sends /choices', [maestroModel('@alice', {decoder: 'choices', needsDecoder: true}).model, maestroModel('@alice', {fast: true, decoder: 'choices', needsDecoder: true}).model, maestroModel('@alice:maestro-1', {decoder: 'choices', needsDecoder: true}).model, maestroModel('(@a | @b):maestro-1/choices', {needsDecoder: true}).model], ['@alice:maestro-1/choices', '@alice:maestro-1-fast/choices', '@alice:maestro-1/choices', '(@a | @b):maestro-1/choices'])
+eq('maestro model: the same decoder in --face and --decoder is taken (#2485)', [maestroModel('@a~f:maestro-1/jev-latest', {decoder: 'JEV-latest', needsDecoder: true}).model, maestroModel('@a~f:maestro-1/jev-latest', {decoder: 'clef', needsDecoder: true}).problem], ['@a~f:maestro-1/jev-latest', '--face names the decoder jev-latest and --decoder names clef: keep one. Drop --decoder, or name the face alone (--face @a~f) with --decoder clef.'])
 eq('model problem: a bare face on choices', modelProblem('alice', 'upstream'), 'Write the face with its owner: @<you>~alice:maestro-1')
 eq('model problem: fine', [modelProblem('@alice:maestro-1', 'upstream'), modelProblem('(@a|@b):maestro-1-fast/jev-latest', 'both')], [undefined, undefined])
 eq('face: @ added once', [asFace('alice'), asFace('@alice'), asFace('(@a | @b)')], ['@alice', '@alice', '(@a | @b)'])
@@ -2875,6 +2876,62 @@ await cleanStart()
     srv.close()
   }
 }
+
+// --- maestro:decide away from a terminal (#2485) -------------------------------------------
+// In an agent's sandbox decide runs with stdin an open pipe that is never closed, often as a
+// background job. It must never wait on stdin: it sends one request and exits. A flag it refuses
+// under --json, with stdout sent to a file, must still say why on stderr.
+async function decideWithoutTerminal() {
+  const seen = []
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      seen.push({method: req.method, path: req.url.split('?')[0], body: body ? JSON.parse(body) : undefined})
+      res.writeHead(200, {'content-type': 'application/json'})
+      if (req.url.startsWith('/v1/models')) return res.end(JSON.stringify({data: [{id: 'jev-latest'}, {id: 'clef'}]}))
+      if (req.url === '/v1/systemone') return res.end(JSON.stringify({answers: {answer: {type: 'choice', choice: 'no', confidence: 0.9, probabilities: {yes: 0.05, no: 0.95}}}}))
+      res.end('{}')
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'headwaters-check-'))
+  const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check', HEADWATERS_TOKEN: ''}
+  const ask = ['maestro:decide', '--state', 'A colleague asks you to sign a proposal you have not read.', '--question', 'Does the speaker sign?', '--option', 'yes=signs it', '--option', 'no=declines']
+  // execFile gives the child an open stdin pipe that this side never writes to or closes:
+  // the call must end anyway (the timeout kills a hang, and the check then fails)
+  const run = (args) => new Promise((r) => {
+    execFile(process.execPath, ['bin/run.js', ...args], {env, timeout: 20_000}, (err, stdout, stderr) => r({code: err ? (err.killed ? 'killed' : err.code) : 0, stdout, stderr}))
+  })
+  try {
+    let r = await run([...ask, '--face', '@u~alice'])
+    eq('decide: stdin left open, it answers and exits', [r.code, /answer: no/.test(r.stdout)], [0, true])
+    eq('decide: one request reached the API', seen.filter((s) => s.path === '/v1/systemone').length, 1)
+    seen.length = 0
+    r = await run([...ask, '--face', '@u~alice:maestro-1/jev-latest', '--decoder', 'jev-latest', '--json'])
+    eq('decide: the decoder named twice, the same, is taken', [r.code, seen.find((s) => s.path === '/v1/systemone')?.body?.model], [0, '@u~alice:maestro-1/jev-latest'])
+    seen.length = 0
+    r = await run([...ask, '--face', '@u~alice:maestro-1/jev-latest', '--decoder', 'clef', '--json'])
+    let err
+    try { err = JSON.parse(r.stdout).error } catch { err = undefined }
+    eq('decide: two different decoders are refused, naming both', [r.code, /jev-latest/.test(err?.message ?? ''), /clef/.test(err?.message ?? ''), /keep one/.test(err?.message ?? '')], [2, true, true, true])
+    eq('decide: a refusal under --json is also on stderr when stdout goes elsewhere', /Error: --face names the decoder/.test(r.stderr), true)
+    eq('decide: nothing refused was sent', seen.filter((s) => s.path === '/v1/systemone').length, 0)
+    // stdout and stderr the same file (2>&1): the JSON stays the only thing in it
+    const file = path.join(home, 'out.json')
+    const fd = fs.openSync(file, 'w')
+    const same = spawnSync(process.execPath, ['bin/run.js', ...ask, '--face', '@u~alice:maestro-1/jev-latest', '--decoder', 'clef', '--json'], {env, stdio: ['ignore', fd, fd], timeout: 20_000})
+    fs.closeSync(fd)
+    let parsed
+    try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')) } catch { parsed = undefined }
+    eq('decide: with 2>&1 the output is still one JSON object', [same.status, typeof parsed?.error?.message], [2, 'string'])
+  } finally {
+    srv.close()
+    fs.rmSync(home, {recursive: true, force: true})
+  }
+}
+
+await decideWithoutTerminal()
 
 // --- signing in by device code: its own process, HOME in a temporary folder ------
 {

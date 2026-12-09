@@ -115,9 +115,14 @@ export function maestroModel(face: string, opts: {fast?: boolean; decoder?: stri
   const p = parseModel(raw)
   if (p.upstream) {
     if (opts.fast) return {problem: `--face already names its maestro (${p.maestro}): drop --fast, or name the face alone.`}
-    if (p.downstream && opts.decoder) return {problem: `--face already names its decoder (${p.downstream}): drop --decoder, or name the face alone.`}
+    // The same decoder named twice is no conflict: take it (#2485). Two different ones are.
+    const decoder = opts.decoder?.trim()
+    const same = Boolean(p.downstream && decoder && p.downstream.toLowerCase() === decoder.toLowerCase())
+    if (p.downstream && decoder && !same) {
+      return {problem: `--face names the decoder ${p.downstream} and --decoder names ${decoder}: keep one. Drop --decoder, or name the face alone (--face ${p.faces}) with --decoder ${decoder}.`}
+    }
     if (!opts.needsDecoder && p.downstream) return {problem: `This takes no decoder after the maestro: --face ${p.upstream}`}
-    const model = opts.decoder ? `${p.upstream}/${opts.decoder.trim()}` : raw
+    const model = decoder && !same ? `${p.upstream}/${decoder}` : raw
     if (opts.needsDecoder && !parseModel(model).downstream) return {problem: `Name the decoder: --decoder <model>, or --face ${p.upstream}/<model>.`}
     return {model}
   }

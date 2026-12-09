@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import {createInterface} from 'node:readline'
 import {Command, Flags, Interfaces, ux} from '@oclif/core'
 import {encode as encodeToon} from '@toon-format/toon'
@@ -5,6 +6,18 @@ import {HwAPIError, HwClient} from './client.js'
 import {resolveBaseUrl, resolveCredentials} from './config.js'
 import {myUsername} from './me.js'
 import {compileFieldLine, faceArgOwner, serverFaceArg} from './utils.js'
+
+/** Whether stdout and stderr are the same file or pipe (`2>&1`), so a line on stderr would land
+ * inside the JSON on stdout. Unknown counts as the same: then nothing extra is written. */
+export function sameOutput(): boolean {
+  try {
+    const out = fs.fstatSync(1)
+    const err = fs.fstatSync(2)
+    return out.dev === err.dev && out.ino === err.ino
+  } catch {
+    return true
+  }
+}
 
 export abstract class BaseCommand extends Command {
   static enableJsonFlag = true
@@ -141,6 +154,10 @@ export abstract class BaseCommand extends Command {
       process.stdout.write(
         (this.toonEnabled() ? encodeToon(payload) : JSON.stringify(payload)) + '\n',
       )
+      // A caller who sends stdout to a file (`--json > out.json`) would otherwise see nothing,
+      // and the next run overwrites the file (#2485). Say it on stderr too, unless stderr is
+      // the very same file or pipe, where the JSON must stay the only thing written.
+      if (!sameOutput()) process.stderr.write(`Error: ${err.message}\n`)
       process.exit(code)
     }
     throw err
