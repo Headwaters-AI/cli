@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- `maestro:decide` now accepts the decoder when it is named in both `--face` and `--decoder` (the same one), and refuses two different ones by naming both.
+- With `--json`, a refusal is also written to stderr, so it is not lost when stdout goes to a file.
+
 ## 0.2.0
 
 ### 0.2.0
