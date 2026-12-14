@@ -53,6 +53,7 @@ import {
   renameFaceFields,
 } from '../dist/utils.js'
 import fs from 'node:fs'
+import {parseEvery, contentOf, step, due, cronWith, plist, CRON_MARK} from '../dist/thing-feed.js'
 import {HwClient, HwAPIError, refusalGuidance, parseRetryAfter, readableDetail, streamErrorOf, heldChatError, looksOutOfDate, missingFieldsNote, outOfDateHint, rateLimitWait, compareVersions, CLI_VERSION} from '../dist/client.js'
 import {parseDecisionOption, questionsProblem, toOpenAIDecision, fromOpenAIAnswers, decisionLines, warmUpWait, MAX_WARM_UP_WAIT_S, heldDecisionError} from '../dist/decisions.js'
 import {allowanceLines, cardLine, tokens, percentUsed, llmCostLab} from '../dist/billing.js'
@@ -2945,6 +2946,38 @@ await decideWithoutTerminal()
   process.stderr.write(r.stderr)
   eq('device sign-in checks', r.status, 0)
   fs.rmSync(home, {recursive: true, force: true})
+}
+
+// --- state:thing:feed: what a check records, and the scheduler entry ----------
+{
+  eq('feed: every', [parseEvery('15m'), parseEvery('6h'), parseEvery('1d'), parseEvery('0s'), parseEvery('5'), parseEvery('x')], [900, 21600, 86400, 0, undefined, undefined])
+  const fs = await import('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-'))
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one')
+  fs.writeFileSync(path.join(dir, '.DS_Store'), 'x')
+  const h1 = contentOf(dir).hash
+  fs.writeFileSync(path.join(dir, '.DS_Store'), 'y')
+  eq('feed: dot-files do not count', contentOf(dir).hash, h1)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'two')
+  eq('feed: a change does', contentOf(dir).hash !== h1, true)
+  eq('feed: a file hashes', /^sha256:[0-9a-f]{64}$/.test(contentOf(path.join(dir, 'a.txt')).hash), true)
+  fs.rmSync(dir, {recursive: true})
+  const t = {state_id: 's', handle: 'deck', path: '/x', every_s: 900, settle_s: 600}
+  eq('feed: first sight records at once without settle', step({...t, settle_s: 0}, 1000, 'h1').record, true)
+  eq('feed: a change waits to settle', [step(t, 1000, 'h1'), t.seen_at], [{record: false, why: 'settling'}, 1000])
+  eq('feed: still settling', step(t, 1500, 'h1').record, false)
+  eq('feed: settled', step(t, 1600, 'h1').record, true)
+  t.recorded = 'h1'
+  eq('feed: recorded is unchanged', step(t, 2000, 'h1'), {record: false, why: 'unchanged'})
+  eq('feed: a new save restarts the wait', [step(t, 2100, 'h2').record, step(t, 2500, 'h3').record, step(t, 3100, 'h3').record], [false, false, true])
+  eq('feed: due', [due({every_s: 900}, 0), due({every_s: 900, checked_at: 100}, 500), due({every_s: 900, checked_at: 100}, 980)], [true, false, true])
+  const args = ['/n/node', "/b/it's/hwai", 'state:thing:feed', '--run']
+  const tab = cronWith('0 1 * * * other\n', args, '/l/feeds.log')
+  eq('feed: cron keeps other lines', tab.split('\n')[0], '0 1 * * * other')
+  eq('feed: cron quotes', tab.includes("'/b/it'\\''s/hwai'") && tab.includes(CRON_MARK), true)
+  eq('feed: cron replaces its own line', cronWith(tab, args, '/l/feeds.log'), tab)
+  eq('feed: cron removes its own line', cronWith(tab, undefined, '/l/feeds.log'), '0 1 * * * other\n')
+  eq('feed: plist escapes', plist(['a&b'], '/l').includes('<string>a&amp;b</string>'), true)
 }
 
 console.log(`${ran - failed}/${ran} checks passed`)
