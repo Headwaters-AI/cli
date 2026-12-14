@@ -66,7 +66,7 @@ export const stateIdFlag = {
 }
 
 export const asFlag = {
-  author: Flags.string({description: 'Who writes: your name, as a claim names it. A write into a branch another has claimed is refused (409) unless it is theirs.'}),
+  author: Flags.string({description: 'Who writes: your name, as a task names it. A write into a branch another holds as a task is refused (409) unless it is theirs.'}),
   as: Flags.string({description: 'Deprecated: the older name of --author.', hidden: true, deprecated: {to: 'author'}, exclusive: ['author']}),
 }
 

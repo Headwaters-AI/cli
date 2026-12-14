@@ -508,6 +508,14 @@ export class HwClient {
    * outstanding, so a caller can say so rather than present a partial list as
    * complete.
    */
+  /** A streaming GET (server-sent events): the response, its body not yet read. */
+  async watch(path: string): Promise<Response> {
+    const resp = await this.send(path, this.url(path),
+      {headers: {...this.authHeader(), Accept: 'text/event-stream'}})
+    if (!resp.ok) throw await this.parseError(resp)
+    return resp
+  }
+
   async getAll(
     path: string,
     opts: {requireJwt?: boolean; pageSize?: number; maxPages?: number} = {},

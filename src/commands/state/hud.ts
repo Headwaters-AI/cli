@@ -47,7 +47,7 @@ export default class StateHud extends ReplyCommand {
     '(--goal pins it; else the open root goal with children written last), verified, refuted or open as state:get ' +
     'shows it, how many premises in its tree are verified; the next step (the candidate to try, else the first thing ' +
     'its last line asks, such as refine "the menu" yourself), what waits on an authority, the environment or a test, and the ' +
-    'claims (with --author, yours); then the command that shows the detail. "on", "off" or "auto" sets when the hooks show it, ' +
+    'tasks (with --author, yours); then the command that shows the detail. "on", "off" or "auto" sets when the hooks show it, ' +
     'in .headwaters/hud next to the state file, with the pinned goal (auto, the default: when the directory has a ' +
     'state). --hook <event> reads a hook event on stdin and prints that ' +
     'hook\'s output (Claude Code and Codex): user-prompt each user message, post-tool after an hwai state: write or ' +
@@ -69,7 +69,7 @@ export default class StateHud extends ReplyCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     ...stateIdFlag,
-    author: Flags.string({description: 'Whose claims to show as "you hold": the name their writes carry as --author.', env: 'HEADWATERS_AUTHOR'}),
+    author: Flags.string({description: 'Whose tasks to show as "you hold": the name their writes carry as --author.', env: 'HEADWATERS_AUTHOR'}),
     as: Flags.string({description: 'Deprecated: the older name of --author.', env: 'HEADWATERS_AS', hidden: true}),
     goal: Flags.string({description: 'Pin the root goal the HUD is about (a premise key), kept in .headwaters/hud; "" unpins it.'}),
     stop: Flags.string({description: 'Whether the stop hook prints the state\'s last line when the agent stops, kept in .headwaters/hud. Off by default: harnesses show it as an alert ("Stop says: ...").', options: ['on', 'off']}),
@@ -150,7 +150,7 @@ export default class StateHud extends ReplyCommand {
     const out = (s: string) => process.stdout.write(s + '\n')
 
     if (hook === 'session-start') {
-      // every hwai write in the session then records it as the writer, and session-end releases its claims
+      // every hwai write in the session then records it as the writer, and session-end releases its tasks
       const envFile = process.env.CLAUDE_ENV_FILE
       if (agent && envFile) fs.appendFileSync(envFile, `export HEADWATERS_AGENT=${agent}\n`)
       if (!id) {

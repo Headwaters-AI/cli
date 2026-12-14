@@ -70,13 +70,16 @@ hwai face:fidelity:start / turn / pick / get / run / save-thread
 hwai face:benchmark:start / get / list
 hwai face:avatar:list / get / make / upload / delete
 hwai face:tag:add / list / remove / set / all
+hwai face:identity:add / list / remove # the names, emails, phones and handles that mean a face of yours
+hwai face:whois                     # which of your faces a name, email, phone or handle means
 
 hwai maestro:choices                # what a face would do: its options, or the question it would ask
 hwai maestro:decide                 # what a face would decide: yes/no, a choice, or a score
 hwai maestro:chat                   # chat with a face on any chat model; --thread <name> keeps a multi-turn chat
 
 hwai state:create --use / use / get # a state for this directory (.headwaters/state) and its proof
-hwai state:add / edit / delete / claim
+hwai state:add / edit / delete / task
+hwai state:share / publish / watch # who else reads and writes it; every account reads it; its writes, live
 hwai state:choices / decide        # billed: a premise's candidates from a face, and their ranking
 hwai state:items / close           # a state's history, every write in order; closing it
 hwai state:rename / list           # name and describe a state; list yours, or --search by words
@@ -239,9 +242,11 @@ what the face proposed and what was decided. A yes or no check `state:choices` a
 candidate the same as a premise elsewhere?) stays in the log, marked so a model that reads the log is
 not shown it.
 
-Several agents can work one state: `state:claim "<key>" <name>` gives a branch to one of them,
-and writes into it by anyone else are refused until it is released (`--release`) or expires.
-`state:claim --release --author <name>` releases every claim that author holds. Every write takes
+Several agents can work one state: `state:task "<key>" <name>` gives a branch to one of them,
+with the prompt it was given (`--prompt`), the virtual models or faces it may call (`--model`), the
+cookbooks it reads (`--cookbook`) and rules for using them (`--rules`). Writes into the branch by
+anyone else are refused until it is released (`--release`) or expires.
+`state:task --release --author <name>` releases every task that author holds. Every write takes
 `--author <name>`. The older flag names (`--as`, `--agent`, `--role`, `--origin`, `--on`) still work
 and are hidden.
 
@@ -262,7 +267,7 @@ proof. It is about one root goal: the one `--goal "<key>"` pins (kept in `.headw
 `--goal ""` unpins it), else the open root goal with children written last. It shows that goal's
 status as `state:get` shows it and how many premises in its tree are verified, the next step (the
 candidate to try, else the first thing its last line asks, such as refine "the menu" yourself), what waits
-on an authority, the environment or a test, and the claims (`--author <name>` shows yours). It names
+on an authority, the environment or a test, and the tasks (`--author <name>` shows yours). It names
 premises by key. The last line is the command that shows the detail.
 
 ```
@@ -281,7 +286,7 @@ hook files for Claude Code and Codex are one line each:
 | `post-tool` | PostToolUse | the HUD, after an `hwai state:` write or every 15 tool calls |
 | `statusline` | Claude Code `statusLine` | the HUD in one line, in the status bar |
 | `stop` | Stop, SubagentStop | the proof's last line |
-| `session-end` | SessionEnd | nothing; releases every claim that agent holds |
+| `session-end` | SessionEnd | nothing; releases every task that agent holds |
 
 `--harness codex` names the agent for Codex. A hook never blocks and never fails: on any
 error it prints nothing and exits 0. `hwai state:hud on`, `off` or `auto` sets when the hooks show
