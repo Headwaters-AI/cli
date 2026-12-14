@@ -80,6 +80,8 @@ hwai maestro:chat                   # chat with a face on any chat model; --thre
 hwai state:create --use / use / get # a state for this directory (.headwaters/state) and its proof
 hwai state:add / edit / delete / task
 hwai state:share / publish / watch # who else reads and writes it; every account reads it; its writes, live
+hwai state:thing:list / version     # the things premises name as #handle; a new version reopens what was read against the old
+hwai state:thing:location:add / remove # where a thing lives: shared, or a path only you see
 hwai state:choices / decide        # billed: a premise's candidates from a face, and their ranking
 hwai state:items / close           # a state's history, every write in order; closing it
 hwai state:rename / list           # name and describe a state; list yours, or --search by words

@@ -2604,7 +2604,8 @@ async function cleanStart() {
   for (const id of ['face:create', 'face:list', 'face:compile', 'face:publish', 'face:share', 'face:edit', 'face:delete',
     'maestro:choices', 'maestro:decide', 'maestro:chat',
     'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:task', 'state:share', 'state:publish',
-    'state:watch', 'state:choices', 'state:decide', 'face:identity:add', 'face:whois', 'account:login', 'key:create']) {
+    'state:watch', 'state:thing:list', 'state:thing:version', 'state:thing:location:add', 'state:choices', 'state:decide',
+    'face:identity:add', 'face:whois', 'account:login', 'key:create']) {
     if (!ids.includes(id)) eq(`clean start: ${id} exists`, false, true)
   }
   const helpHits = []
