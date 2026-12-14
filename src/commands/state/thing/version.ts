@@ -9,7 +9,7 @@ export default class StateThingVersion extends ReplyCommand {
     'at already writes nothing. Free.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> deck-v2 3c07ab19 --note "slide 4 redone"',
+    '<%= config.bin %> <%= command.id %> deck 3c07ab19 --note "slide 4 redone"',
     '<%= config.bin %> <%= command.id %> contract "$(shasum -a 256 contract.pdf | cut -c1-64)"',
   ]
 

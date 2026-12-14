@@ -8,7 +8,7 @@ export default class StateThingLocationRemove extends ReplyCommand {
     'Take a location off a thing: one of yours, or, as the state\'s owner, a shared one (ids from hwai ' +
     'state:thing:list). Free.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> deck-v2 loc_AbC123']
+  static examples = ['<%= config.bin %> <%= command.id %> deck loc_AbC123']
 
   static flags = {...BaseCommand.baseFlags, ...stateIdFlag}
 

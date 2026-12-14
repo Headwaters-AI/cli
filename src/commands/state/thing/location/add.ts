@@ -9,8 +9,8 @@ export default class StateThingLocationAdd extends ReplyCommand {
     'only you see it (a path on your machine). The same uri again returns the one already there. Free.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> deck-v2 https://docs.example.com/d/1 --label "the deck" --shared',
-    '<%= config.bin %> <%= command.id %> deck-v2 ~/Documents/Decks/v2.pptx',
+    '<%= config.bin %> <%= command.id %> deck https://docs.example.com/d/1 --label "the deck" --shared',
+    '<%= config.bin %> <%= command.id %> deck ~/Documents/Decks/v2.pptx',
   ]
 
   static flags = {

@@ -27,7 +27,7 @@ export default class StateThingList extends ReplyCommand {
     }
 
     if (this.jsonEnabled()) return data
-    if (data.data.length === 0) this.log('No premise names a thing. Write one as #handle, for example "#deck-v2 is approved".')
+    if (data.data.length === 0) this.log('No premise names a thing. Write one as #handle, for example "#deck is approved".')
     for (const t of data.data) {
       const v = t.versions.at(-1)
       this.log(`${t.thing}${v ? `  at ${v.hash}` : ''}${t.versions.length > 1 ? ` (${t.versions.length} versions)` : ''}`)

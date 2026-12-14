@@ -5,7 +5,7 @@ import {ReplyCommand, compact, stateIdFlag} from '../../foreman.js'
 export default class StateTask extends ReplyCommand {
   static description =
     'Give an agent a premise\'s branch (it and everything AND/OR under it, never its inputs) for 30 minutes, or --ttl ' +
-    'seconds, with the prompt it was given (--prompt), the virtual models or faces it may call (--model), the ' +
+    'seconds, with the prompt it was given (--prompt), the virtual models it may call (--model), the ' +
     'cookbooks it reads (--cookbook) and rules for using them (--rules). While it holds, a write into the branch by ' +
     'anyone but <who> (their --author) is refused. Tasking it again renews it. --release releases the tasks on it; ' +
     '--release --author <name> releases every task that author holds, which the session-end hook runs for the agent ' +
@@ -31,7 +31,7 @@ export default class StateTask extends ReplyCommand {
     ttl: Flags.integer({description: 'How long it holds, in seconds (default 1800, at most 86400).', min: 1, max: 86400}),
     prompt: Flags.string({description: 'What the agent was asked to do: the prompt it was given.', exclusive: ['release']}),
     model: Flags.string({
-      description: 'A virtual model or face it may call, as @owner~name:maestro-1/<model> or @owner~name (repeatable).',
+      description: 'A virtual model it may call, whole (@owner~face:maestro-1/<decoder>) or any part of one: @owner, @owner~face, @owner~face:maestro-1, maestro-1/<decoder>, <decoder>, @owner/<decoder>, @owner~face/<decoder> (repeatable).',
       multiple: true,
       exclusive: ['release'],
     }),
