@@ -45,25 +45,58 @@ export function expandHome(p: string): string {
   return p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
 }
 
-/** The content hash of a file, or of a folder's files (names and bytes, dot-files left out),
- *  and the newest modification time in it. Throws when the path is gone. */
-export function contentOf(p: string): {hash: string; mtime: number} {
-  const h = crypto.createHash('sha256')
+/** The most a tether may hold: a folder past these is refused, not hashed every few minutes. */
+export const MAX_FILES = 20000
+export const MAX_BYTES = 2 * 1024 ** 3
+
+export class TooBig extends Error {}
+
+/** The files under `p` (itself, when a file), as [path relative to p, absolute path, size], in a
+ *  fixed order, dot-files and symlinks left out: a link is never followed, so a loop cannot
+ *  recurse and a link out of the folder cannot pull in what was not tethered. Throws TooBig past
+ *  MAX_FILES or MAX_BYTES, and when the path is gone. */
+export function filesOf(p: string): {files: Array<[string, string, number]>; mtime: number} {
+  const files: Array<[string, string, number]> = []
   let mtime = 0
+  let bytes = 0
   const walk = (abs: string, rel: string) => {
-    const st = fs.statSync(abs)
+    const st = fs.lstatSync(abs)
+    if (st.isSymbolicLink()) return
     mtime = Math.max(mtime, st.mtimeMs)
     if (st.isDirectory()) {
       for (const name of fs.readdirSync(abs).filter((n) => !n.startsWith('.')).sort()) {
         walk(path.join(abs, name), rel ? `${rel}/${name}` : name)
       }
     } else if (st.isFile()) {
-      h.update(rel + '\0')
-      h.update(fs.readFileSync(abs))
-      h.update('\0')
+      bytes += st.size
+      files.push([rel, abs, st.size])
+      if (files.length > MAX_FILES) throw new TooBig(`${p} holds more than ${MAX_FILES} files: tether a smaller folder.`)
+      if (bytes > MAX_BYTES) throw new TooBig(`${p} holds more than 2 GB: tether a smaller folder.`)
     }
   }
-  walk(p, '')
+  if (fs.lstatSync(p).isSymbolicLink()) walk(fs.realpathSync(p), '')
+  else walk(p, '')
+  return {files, mtime}
+}
+
+/** The content hash of a file, or of a folder's files (names and bytes), read in chunks so a
+ *  large file never sits whole in memory. A tethered path that is itself a link is read
+ *  through once; links inside it are not. */
+export function contentOf(p: string): {hash: string; mtime: number} {
+  const {files, mtime} = filesOf(p)
+  const h = crypto.createHash('sha256')
+  const buf = Buffer.alloc(1024 * 1024)
+  for (const [rel, abs] of files) {
+    h.update(rel + '\0')
+    const fd = fs.openSync(abs, 'r')
+    try {
+      let n: number
+      while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n))
+    } finally {
+      fs.closeSync(fd)
+    }
+    h.update('\0')
+  }
   return {hash: 'sha256:' + h.digest('hex'), mtime}
 }
 
@@ -97,6 +130,8 @@ export function loadTethers(file = FEEDS_PATH): Tether[] {
 export function saveTethers(ts: Tether[], file = FEEDS_PATH): void {
   fs.mkdirSync(path.dirname(file), {recursive: true})
   fs.writeFileSync(file, JSON.stringify({tethers: ts}, null, 2) + '\n', {mode: 0o600})
+  // the mode above applies only when the file is made: hold it at 600 every time
+  fs.chmodSync(file, 0o600)
 }
 
 export function same(a: Tether, b: {state_id: string; handle: string}): boolean {

@@ -6,7 +6,7 @@ import {seg, shownFace} from '../../../utils.js'
 export default class FaceIdentityList extends BaseCommand {
   static description = 'List the names, emails, phone numbers and handles that mean one of your faces. Free.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> david']
+  static examples = ['<%= config.bin %> <%= command.id %> investor']
 
   static flags = {...BaseCommand.baseFlags}
 

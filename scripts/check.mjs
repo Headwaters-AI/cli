@@ -53,7 +53,7 @@ import {
   renameFaceFields,
 } from '../dist/utils.js'
 import fs from 'node:fs'
-import {parseEvery, contentOf, step, due, cronWith, plist, CRON_MARK} from '../dist/thing-feed.js'
+import {parseEvery, contentOf, filesOf, saveTethers, MAX_FILES, step, due, cronWith, plist, CRON_MARK} from '../dist/thing-feed.js'
 import {HwClient, HwAPIError, refusalGuidance, parseRetryAfter, readableDetail, streamErrorOf, heldChatError, looksOutOfDate, missingFieldsNote, outOfDateHint, rateLimitWait, compareVersions, CLI_VERSION} from '../dist/client.js'
 import {parseDecisionOption, questionsProblem, toOpenAIDecision, fromOpenAIAnswers, decisionLines, warmUpWait, MAX_WARM_UP_WAIT_S, heldDecisionError} from '../dist/decisions.js'
 import {allowanceLines, cardLine, tokens, percentUsed, llmCostLab} from '../dist/billing.js'
@@ -2961,6 +2961,33 @@ await decideWithoutTerminal()
   fs.writeFileSync(path.join(dir, 'a.txt'), 'two')
   eq('feed: a change does', contentOf(dir).hash !== h1, true)
   eq('feed: a file hashes', /^sha256:[0-9a-f]{64}$/.test(contentOf(path.join(dir, 'a.txt')).hash), true)
+  // links are never followed: a loop ends, and a link out of the folder adds nothing
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-out-'))
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'not tethered')
+  const before = contentOf(dir).hash
+  fs.mkdirSync(path.join(dir, 'sub'))
+  fs.symlinkSync(dir, path.join(dir, 'sub', 'loop'))
+  fs.symlinkSync(outside, path.join(dir, 'out'))
+  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'secret.txt'))
+  eq('feed: a link loop ends and links add nothing', contentOf(dir).hash, before)
+  eq('feed: no linked file is listed', filesOf(dir).files.map((f) => f[0]), ['a.txt'])
+  // a tethered path that is itself a link is read through once
+  fs.symlinkSync(path.join(dir, 'a.txt'), path.join(outside, 'link.txt'))
+  eq('feed: a tethered link reads its target', contentOf(path.join(outside, 'link.txt')).hash, contentOf(path.join(dir, 'a.txt')).hash)
+  // too many files is refused, not hashed
+  const big = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-big-'))
+  for (let i = 0; i <= MAX_FILES; i++) fs.writeFileSync(path.join(big, `f${i}`), '')
+  let refused = ''
+  try { contentOf(big) } catch (e) { refused = e.message }
+  eq('feed: past the file cap is refused', /more than 20000 files/.test(refused), true)
+  fs.rmSync(big, {recursive: true})
+  // feeds.json is held at 600 even when it was made wider
+  const fj = path.join(outside, 'feeds.json')
+  fs.writeFileSync(fj, '{}', {mode: 0o644})
+  fs.chmodSync(fj, 0o644)
+  saveTethers([], fj)
+  eq('feed: feeds.json is 600', (fs.statSync(fj).mode & 0o777).toString(8), '600')
+  fs.rmSync(outside, {recursive: true})
   fs.rmSync(dir, {recursive: true})
   const t = {state_id: 's', handle: 'deck', path: '/x', every_s: 900, settle_s: 600}
   eq('feed: first sight records at once without settle', step({...t, settle_s: 0}, 1000, 'h1').record, true)

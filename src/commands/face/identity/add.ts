@@ -10,9 +10,9 @@ export default class FaceIdentityAdd extends BaseCommand {
     'the country code) or handle. Stored lowercased; a value means one face of yours. Free.'
 
   static examples = [
-    '<%= config.bin %> <%= command.id %> david email d.johnson@example.com',
-    '<%= config.bin %> <%= command.id %> david phone "+1 415 555 0123"',
-    '<%= config.bin %> <%= command.id %> david name "David Johnson"',
+    '<%= config.bin %> <%= command.id %> investor email investor@example.com',
+    '<%= config.bin %> <%= command.id %> investor phone "+1 415 555 0123"',
+    '<%= config.bin %> <%= command.id %> investor name "Pat Investor"',
   ]
 
   static flags = {...BaseCommand.baseFlags}

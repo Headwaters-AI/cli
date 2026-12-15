@@ -6,7 +6,7 @@ import {seg, shownFace} from '../../../utils.js'
 export default class FaceIdentityRemove extends BaseCommand {
   static description = 'Take a name, email, phone number or handle off one of your faces. Free.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> david email d.johnson@example.com']
+  static examples = ['<%= config.bin %> <%= command.id %> investor email investor@example.com']
 
   static flags = {...BaseCommand.baseFlags}
 

@@ -7,7 +7,7 @@ import {BaseCommand} from '../../../base.js'
 import {HwAPIError} from '../../../client.js'
 import {ReplyCommand, stateIdFlag} from '../../../foreman.js'
 import {
-  LAUNCH_LABEL, Tether, contentOf, cronWith, due, expandHome, loadTethers, parseEvery, plist,
+  LAUNCH_LABEL, Tether, TooBig, contentOf, cronWith, due, expandHome, loadTethers, parseEvery, plist,
   runArgs, same, saveTethers, step,
 } from '../../../thing-feed.js'
 
@@ -67,6 +67,11 @@ export default class StateThingFeed extends ReplyCommand {
     if (settle === undefined) this.error('--settle is a time, such as 0s, 10m or 1h.')
     const abs = path.resolve(expandHome(args.path))
     if (!fs.existsSync(abs)) this.error(`${abs} does not exist.`)
+    try {
+      contentOf(abs)
+    } catch (err) {
+      this.error(err instanceof TooBig ? err.message : `${abs} cannot be read: ${(err as Error).message}`)
+    }
     const t: Tether = {
       state_id: id, handle, path: abs, every_s: every, settle_s: settle,
       ...(flags['base-url'] ? {base_url: flags['base-url']} : {}),
@@ -110,9 +115,9 @@ export default class StateThingFeed extends ReplyCommand {
     let hash: string
     try {
       hash = contentOf(t.path).hash
-    } catch {
+    } catch (err) {
       t.checked_at = now
-      return `${t.path} is gone; nothing recorded.`
+      return err instanceof TooBig ? `${err.message} Nothing recorded.` : `${t.path} is gone; nothing recorded.`
     }
     const s = step(t, now, hash)
     if (!s.record) return s.why === 'settling' ? 'It changed; waiting for it to settle.' : 'Unchanged.'

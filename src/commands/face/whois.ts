@@ -13,7 +13,7 @@ export default class FaceWhois extends BaseCommand {
     'Find which of your faces a name, email, phone number or handle means (set with hwai face:identity:add), as ' +
     '@you~face. Only your own faces are searched. Free.'
 
-  static examples = ['<%= config.bin %> <%= command.id %> d.johnson@example.com', '<%= config.bin %> <%= command.id %> "David Johnson" --kind name']
+  static examples = ['<%= config.bin %> <%= command.id %> investor@example.com', '<%= config.bin %> <%= command.id %> "Pat Investor" --kind name']
 
   static flags = {
     ...BaseCommand.baseFlags,
