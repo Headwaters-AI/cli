@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+A causal state can now be shared, watched live, and handed out as tasks, and its premises can name the people and things they are about.
+
+- **Claim is now task.** `state:claim` is gone: `hwai state:task "<key>" <name>` gives a branch to one agent, `--release` gives it back, and `--author` replaces `--agent`. A task can also say what the agent was asked to do (`--prompt`), which virtual models it may call (`--model`, whole or any part of one), which cookbooks it reads (`--cookbook`) and rules for using them (`--rules`). Reads show `tasked_to` and `tasks` where they showed `claimed_by` and `claims`.
+- **Sharing.** `state:share --add <username or email>` lets another account read, write, task and fork a state; `--with` sets the whole list instead; `--everyone` shares it with every account; `--none` stops sharing; `--list` shows who has it. Anyone taken off loses access at once, and their tasks are released. `state:publish` lets every account read and fork it, but not write to it.
+- **Watch.** `state:watch` prints each write to a state as it happens, until you stop it or lose access.
+- **Identities.** `face:identity:add|list|remove` attaches emails, phone numbers, names and handles to your faces, and `face:whois <value>` finds which of your faces one belongs to. A premise names a face as `@owner~alias`, and a state's read lists the faces its premises name.
+- **Things.** A premise names a thing it is about as `#handle` (`#deck is approved`). `state:thing:version` records a new version of it by content hash, and every premise checked against an older version is open again until someone checks it again. `state:thing:location:add|remove` says where it lives: a link everyone who can read the state sees, or a path only you see. `state:thing:feed <handle> <path>` links it to a file or folder on your machine, so a change records a version by itself (`--every`, `--settle`; `--off` unlinks it). Only the content hash leaves your machine. `state:thing:list` shows each thing, the premises that name it, its versions and where it lives.
+
 ## 0.2.0
 
 ### 0.2.0
