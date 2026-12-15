@@ -20,7 +20,7 @@ export interface ProofPremise {
   truth?: string | null
   p?: number | null
   await?: string | null
-  claimed_by?: string | null
+  tasked_to?: string | null
   next_to_try?: string | null
   children?: string[] | null
 }
@@ -218,16 +218,16 @@ export function waiting(premises: ProofPremise[], all: ProofPremise[] = premises
   return out
 }
 
-/** The claims: with `author`, only theirs ('you hold: "the menu"'); without, every one
+/** The tasks: with `author`, only theirs ('you hold: "the menu"'); without, every one
  * ('held: "the menu" builder-A'). */
-export function claims(premises: ProofPremise[], author?: string): string | undefined {
-  const held = premises.filter((p) => p.claimed_by)
+export function tasks(premises: ProofPremise[], author?: string): string | undefined {
+  const held = premises.filter((p) => p.tasked_to)
   if (author) {
-    const mine = held.filter((p) => p.claimed_by === author).map(named)
+    const mine = held.filter((p) => p.tasked_to === author).map(named)
     return `you hold: ${mine.length > 0 ? list(mine, 3) : 'nothing'}`
   }
   if (held.length === 0) return undefined
-  return `held: ${list(held.map((p) => `${named(p)} ${cut(p.claimed_by as string, 16)}`))}`
+  return `held: ${list(held.map((p) => `${named(p)} ${cut(p.tasked_to as string, 16)}`))}`
 }
 
 /**
@@ -251,7 +251,7 @@ export function hudLines(proof: Proof, id: string, author?: string, goal?: strin
   const parts = [`next: ${next.text}`]
   const w = waiting(tree, premises)
   if (w.length > 0) parts.push(`waiting: ${list(w)}`)
-  const c = claims(premises, author)
+  const c = tasks(premises, author)
   if (c) parts.push(c)
 
   return [head, parts.join(' · '), `drill: hwai state:get "${(next.premise ?? root).key}"`]
@@ -314,7 +314,7 @@ export function hudShows(mode: HudMode, hasState: boolean): boolean {
 
 // ---- the post-tool throttle -------------------------------------------------------------------
 
-const WRITE = /\bhwai\s+state:(add|edit|delete|choices|decide|claim)\b/
+const WRITE = /\bhwai\s+state:(add|edit|delete|choices|decide|task)\b/
 
 /** Whether a hook event's tool call was an `hwai state:` write (Claude Code and Codex both name it Bash). */
 export function isStateWrite(event: Record<string, unknown>): boolean {

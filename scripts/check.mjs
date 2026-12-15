@@ -53,6 +53,7 @@ import {
   renameFaceFields,
 } from '../dist/utils.js'
 import fs from 'node:fs'
+import {parseEvery, contentOf, filesOf, saveTethers, MAX_FILES, step, due, cronWith, plist, CRON_MARK} from '../dist/thing-feed.js'
 import {HwClient, HwAPIError, refusalGuidance, parseRetryAfter, readableDetail, streamErrorOf, heldChatError, looksOutOfDate, missingFieldsNote, outOfDateHint, rateLimitWait, compareVersions, CLI_VERSION} from '../dist/client.js'
 import {parseDecisionOption, questionsProblem, toOpenAIDecision, fromOpenAIAnswers, decisionLines, warmUpWait, MAX_WARM_UP_WAIT_S, heldDecisionError} from '../dist/decisions.js'
 import {allowanceLines, cardLine, tokens, percentUsed, llmCostLab} from '../dist/billing.js'
@@ -1778,8 +1779,8 @@ eq('state:next picks one per group', pickParallel(SYN, 5).map((f) => f.key), ['a
 eq('state:next takes at most N', pickParallel(SYN, 1).map((f) => f.key), ['a'])
 eq('state:next lines', nextLines(SYN, pickParallel(SYN, 2)),
   ['1. test a   [weight 1]', '   for: g', '2. decide c   [weight 0.5]', '   for: g', '', '1 more ready item(s); 2 parallel group(s) in all.'])
-eq('state:next when all is claimed', nextLines({claims: [{id: 'clm_1', key: 'a', agent: 'w1'}], ready: [], groups: []}, []),
-  ['Nothing ready: every ready item is claimed: a (w1).'])
+eq('state:next when all is tasked', nextLines({tasks: [{id: 'tsk_1', key: 'a', agent: 'w1'}], ready: [], groups: []}, []),
+  ['Nothing ready: every ready item is tasked: a (w1).'])
 eq('state:synopsis lines: the text, then the outline', synopsisLines(SYN),
   ['Next goal: g.', '- test a: write one [weight 1]', '', 'Outline:', '  stated g [wanted]', '    stated (and) a'])
 eq('decide --weigh lines', weighLines({weigh: {written: true, premise: 'p', kind: 'or', cutoff: 0.85, decision: 'dec_1',
@@ -2087,7 +2088,7 @@ async function conversationsOverHttp() {
       seen.push({method: req.method, url: req.url, body, agent: req.headers['x-headwaters-agent'], session: req.headers['x-headwaters-session']})
       // the state's routes answer a state.reply (writes) or a state.proof (reads); a key
       // 'held' is another's claim; 'late' and 'slow' are held open
-      const fm = /^\/v1\/states\/(fs_\w+)\/(items(?:\/[^?]*)?|claim|release|release-all)(\?|$)/.exec(req.url)
+      const fm = /^\/v1\/states\/(fs_\w+)\/(items(?:\/[^?]*)?|task|release|release-all)(\?|$)/.exec(req.url)
       if (fm && fm[1] === 'fs_r') return stateStub(req, body, send)
       if (/^\/v1\/states\/fs_r\?/.test(req.url) && req.method === 'GET') return stateStub(req, body, send)
       // the choices and decide tests' face: /v1/choices and /v1/decisions read no state
@@ -2101,7 +2102,7 @@ async function conversationsOverHttp() {
           const late = {detail: 'the face cannot be read: @gone', error: {message: 'the face cannot be read: @gone', type: 'invalid_request_error', param: null, code: '409', status: 409}}
           return setTimeout(() => res.end(JSON.stringify(body.key === 'late' ? late : reply('added slowly'))), 50)
         }
-        if (body?.key === 'held') return send(409, {object: 'state.reply', error: 'Not written: "held" is claimed by w9 until 13:00', text: 'Not written: "held" is claimed by w9 until 13:00'})
+        if (body?.key === 'held') return send(409, {object: 'state.reply', error: 'Not written: "held" is tasked to w9 until 13:00', text: 'Not written: "held" is tasked to w9 until 13:00'})
         if (fm[2] === 'items' && req.method === 'GET') {
           const fmt = new URL(req.url, 'http://x').searchParams.get('format')
           if (fmt === 'json') return send(200, {object: 'list', data: [], summary: ['The state is empty.']})
@@ -2347,7 +2348,7 @@ async function conversationsOverHttp() {
     r = await runIn(dir, ['state:add', 'x', '1', '--and', 'a', '--or', 'b'])
     eq('premise:add: --and and --or together are refused', r.code !== 0, true)
     r = await runIn(dir, ['state:add', 'held', 'x'])
-    eq('a refusal: exit 1, the reply on stderr', [r.code, r.stdout, /claimed by w9/.test(r.out)], [1, '', true])
+    eq('a refusal: exit 1, the reply on stderr', [r.code, r.stdout, /tasked to w9/.test(r.out)], [1, '', true])
     fs.writeFileSync(path.join(dir, '.headwaters', 'state.local'), 'fs_2\n')
     await runIn(dir, ['state:get', '--query', 'drinks'])
     eq('state:get: .headwaters/state.local overrides .headwaters/state; --query', seen.at(-1).url, '/v1/states/fs_2/items?format=text&query=drinks')
@@ -2378,7 +2379,7 @@ async function conversationsOverHttp() {
       ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
       ['state:edit (old key)', ['state:edit', '..', '--value', 'v']], ['state:edit (new key)', ['state:edit', 'ok', '--key', '...']],
       ['state:get', ['state:get', '.']], ['state:get --keys', ['state:get', '--keys', 'a,x]]']],
-      ['state:delete', ['state:delete', '..']], ['state:claim', ['state:claim', ' .. ', 'me']],
+      ['state:delete', ['state:delete', '..']], ['state:task', ['state:task', ' .. ', 'me']],
       ['state:choices', ['state:choices', '..', '--face', 'cook']],
       ['state:decide', ['state:decide', '...', '--face', 'cook']]]) {
       seen.length = 0
@@ -2416,27 +2417,29 @@ async function conversationsOverHttp() {
     eq('premise:edit with nothing to change is refused', [r.code !== 0, /Nothing to change/.test(r.out)], [true, true])
     await runIn(dir, ['state:delete', 'old', '--author', 'b1'])
     eq('state:delete: the delete route takes the writer as `as` only', [seen.at(-1).method, seen.at(-1).url], ['DELETE', '/v1/states/fs_1/items/old?as=b1'])
-    await runIn(dir, ['state:claim', 'the menu', 'builder-A', '--ttl', '600'])
-    eq('state:claim', last('/v1/states/fs_1/claim'), {key: 'the menu', author: 'builder-A', ttl_seconds: 600})
-    await runIn(dir, ['state:claim', 'the menu', '--release'])
-    eq('state:claim --release', last('/v1/states/fs_1/release'), {key: 'the menu'})
-    await runIn(dir, ['state:claim', '--release', '--author', 'check:1'])
-    eq('state:claim --release --author: every claim the author holds', last('/v1/states/fs_1/release-all'), {author: 'check:1'})
-    await runIn(dir, ['state:claim', '--release', '--agent', 'check:3'])
-    eq('state:claim --release --agent: the older flag, sent as author', last('/v1/states/fs_1/release-all'), {author: 'check:3'})
-    r = await runIn(dir, ['state:claim', '--release', '--session', 'check:2'])
-    eq('state:claim --session is gone', [r.code !== 0, /--session/.test(r.out)], [true, true])
+    await runIn(dir, ['state:task', 'the menu', 'builder-A', '--ttl', '600'])
+    eq('state:task', last('/v1/states/fs_1/task'), {key: 'the menu', author: 'builder-A', ttl_seconds: 600})
+    await runIn(dir, ['state:task', 'the menu', 'builder-A', '--prompt', 'Plan the menu', '--model', '@me~chef:maestro-1/x',
+      '--model', '@me~host', '--cookbook', 'logistics', '--rules', 'Ask @me~host first'])
+    eq('state:task with what it was asked and may use', last('/v1/states/fs_1/task'), {key: 'the menu', author: 'builder-A',
+      prompt: 'Plan the menu', models: ['@me~chef:maestro-1/x', '@me~host'], cookbooks: ['logistics'], rules: 'Ask @me~host first'})
+    await runIn(dir, ['state:task', 'the menu', '--release'])
+    eq('state:task --release', last('/v1/states/fs_1/release'), {key: 'the menu'})
+    await runIn(dir, ['state:task', '--release', '--author', 'check:1'])
+    eq('state:task --release --author: every task the author holds', last('/v1/states/fs_1/release-all'), {author: 'check:1'})
+    r = await runIn(dir, ['state:task', '--release', '--agent', 'check:3'])
+    eq('state:task --agent is not a flag (it is --author)', r.code !== 0, true)
     await runIn(dir, ['state:add', 'k', 'v'], {HEADWATERS_AGENT: '', HEADWATERS_SESSION: 'old:1'})
     eq('HEADWATERS_SESSION is not sent: no agent header, and never the old one', [seen.at(-1).agent, seen.at(-1).session], [undefined, undefined])
-    // the session-end hook releases every claim of the agent the event names
+    // the session-end hook releases every task of the agent the event names
     const endHook = await new Promise((done) => {
       const child = execFile(process.execPath, [path.resolve('bin/run.js'), 'state:hud', '--hook', 'session-end'], {env, cwd: dir},
         (err, stdout) => done({code: err?.code ?? 0, stdout}))
       child.stdin.end(JSON.stringify({session_id: 's1', cwd: dir, hook_event_name: 'SessionEnd'}))
     })
-    eq('hud: session-end releases the agent\'s claims', [endHook.code, last('/v1/states/fs_1/release-all')], [0, {author: 'claude-code:s1'}])
-    r = await runIn(dir, ['state:claim', 'the menu'])
-    eq('state:claim needs who', [r.code !== 0, /Name who claims it/.test(r.out)], [true, true])
+    eq('hud: session-end releases the agent\'s tasks', [endHook.code, last('/v1/states/fs_1/release-all')], [0, {author: 'claude-code:s1'}])
+    r = await runIn(dir, ['state:task', 'the menu'])
+    eq('state:task needs who', [r.code !== 0, /Name who takes it/.test(r.out)], [true, true])
     r = await runIn(dir, ['state:add', 'late', 'x'])
     eq('a held refusal (200, X-Headwaters-Held, held_error): exit 1, its message on stderr', [r.code, r.stdout, /the face cannot be read: @gone/.test(r.out)], [1, '', true])
     r = await runIn(dir, ['state:add', 'late', 'x', '--json'])
@@ -2601,8 +2604,9 @@ async function cleanStart() {
     ids.filter((id) => id !== 'help' && (!id.includes(':') || OLD_TOPICS.includes(id.split(':')[0]))), [])
   for (const id of ['face:create', 'face:list', 'face:compile', 'face:publish', 'face:share', 'face:edit', 'face:delete',
     'maestro:choices', 'maestro:decide', 'maestro:chat',
-    'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:claim', 'state:choices', 'state:decide',
-    'account:login', 'key:create']) {
+    'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:task', 'state:share', 'state:publish',
+    'state:watch', 'state:thing:list', 'state:thing:version', 'state:thing:location:add', 'state:choices', 'state:decide',
+    'face:identity:add', 'face:whois', 'account:login', 'key:create']) {
     if (!ids.includes(id)) eq(`clean start: ${id} exists`, false, true)
   }
   const helpHits = []
@@ -2628,7 +2632,7 @@ await cleanStart()
     premises: [
       {number: '1', key: 'the dinner is planned', role: 'goal', truth: 'open', children: ['the guests', 'the menu', 'the venue is booked', 'each guest can eat each dish']},
       {number: '1.1', key: 'the guests', truth: 'proved'},
-      {number: '1.2', key: 'the menu', role: 'goal', truth: 'open', claimed_by: 'builder-A', next_to_try: 'pasta primavera', children: ['pasta primavera', 'grilled fish']},
+      {number: '1.2', key: 'the menu', role: 'goal', truth: 'open', tasked_to: 'builder-A', next_to_try: 'pasta primavera', children: ['pasta primavera', 'grilled fish']},
       {number: '1.2.1', key: 'pasta primavera', truth: 'open', p: 0.714},
       {number: '1.2.2', key: 'grilled fish', truth: 'open', p: 0.3},
       {number: '1.3', key: 'the venue is booked', role: 'goal', truth: 'open', await: 'human'},
@@ -2735,7 +2739,7 @@ await cleanStart()
     ['auto\nstop: on\n', 'off\ngoal: g\nstop: on\n', 'auto\n'])
 
   const bash = (command) => ({tool_name: 'Bash', tool_input: {command}})
-  eq('hud: state writes', ['add', 'edit', 'delete', 'choices', 'decide', 'claim'].map((v) => isStateWrite(bash(`hwai state:${v} "k"`))), [true, true, true, true, true, true])
+  eq('hud: state writes', ['add', 'edit', 'delete', 'choices', 'decide', 'task'].map((v) => isStateWrite(bash(`hwai state:${v} "k"`))), [true, true, true, true, true, true])
   eq('hud: state:refine is gone, so it is no write', isStateWrite(bash('hwai state:refine "k"')), false)
   eq('hud: reads and other calls are not writes', [isStateWrite(bash('hwai state:get')), isStateWrite(bash('hwai state:hud')), isStateWrite(bash('ls')),
     isStateWrite({tool_name: 'Read', tool_input: {file_path: 'hwai state:add'}}), isStateWrite({}), isStateWrite(bash('hwai state:addx')), isStateWrite(bash('hw state:add "k"'))], [false, false, false, false, false, false, false])
@@ -2942,6 +2946,65 @@ await decideWithoutTerminal()
   process.stderr.write(r.stderr)
   eq('device sign-in checks', r.status, 0)
   fs.rmSync(home, {recursive: true, force: true})
+}
+
+// --- state:thing:feed: what a check records, and the scheduler entry ----------
+{
+  eq('feed: every', [parseEvery('15m'), parseEvery('6h'), parseEvery('1d'), parseEvery('0s'), parseEvery('5'), parseEvery('x')], [900, 21600, 86400, 0, undefined, undefined])
+  const fs = await import('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-'))
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one')
+  fs.writeFileSync(path.join(dir, '.DS_Store'), 'x')
+  const h1 = contentOf(dir).hash
+  fs.writeFileSync(path.join(dir, '.DS_Store'), 'y')
+  eq('feed: dot-files do not count', contentOf(dir).hash, h1)
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'two')
+  eq('feed: a change does', contentOf(dir).hash !== h1, true)
+  eq('feed: a file hashes', /^sha256:[0-9a-f]{64}$/.test(contentOf(path.join(dir, 'a.txt')).hash), true)
+  // links are never followed: a loop ends, and a link out of the folder adds nothing
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-out-'))
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'not tethered')
+  const before = contentOf(dir).hash
+  fs.mkdirSync(path.join(dir, 'sub'))
+  fs.symlinkSync(dir, path.join(dir, 'sub', 'loop'))
+  fs.symlinkSync(outside, path.join(dir, 'out'))
+  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(dir, 'secret.txt'))
+  eq('feed: a link loop ends and links add nothing', contentOf(dir).hash, before)
+  eq('feed: no linked file is listed', filesOf(dir).files.map((f) => f[0]), ['a.txt'])
+  // a tethered path that is itself a link is read through once
+  fs.symlinkSync(path.join(dir, 'a.txt'), path.join(outside, 'link.txt'))
+  eq('feed: a tethered link reads its target', contentOf(path.join(outside, 'link.txt')).hash, contentOf(path.join(dir, 'a.txt')).hash)
+  // too many files is refused, not hashed
+  const big = fs.mkdtempSync(path.join(os.tmpdir(), 'hwfeed-big-'))
+  for (let i = 0; i <= MAX_FILES; i++) fs.writeFileSync(path.join(big, `f${i}`), '')
+  let refused = ''
+  try { contentOf(big) } catch (e) { refused = e.message }
+  eq('feed: past the file cap is refused', /more than 20000 files/.test(refused), true)
+  fs.rmSync(big, {recursive: true})
+  // feeds.json is held at 600 even when it was made wider
+  const fj = path.join(outside, 'feeds.json')
+  fs.writeFileSync(fj, '{}', {mode: 0o644})
+  fs.chmodSync(fj, 0o644)
+  saveTethers([], fj)
+  eq('feed: feeds.json is 600', (fs.statSync(fj).mode & 0o777).toString(8), '600')
+  fs.rmSync(outside, {recursive: true})
+  fs.rmSync(dir, {recursive: true})
+  const t = {state_id: 's', handle: 'deck', path: '/x', every_s: 900, settle_s: 600}
+  eq('feed: first sight records at once without settle', step({...t, settle_s: 0}, 1000, 'h1').record, true)
+  eq('feed: a change waits to settle', [step(t, 1000, 'h1'), t.seen_at], [{record: false, why: 'settling'}, 1000])
+  eq('feed: still settling', step(t, 1500, 'h1').record, false)
+  eq('feed: settled', step(t, 1600, 'h1').record, true)
+  t.recorded = 'h1'
+  eq('feed: recorded is unchanged', step(t, 2000, 'h1'), {record: false, why: 'unchanged'})
+  eq('feed: a new save restarts the wait', [step(t, 2100, 'h2').record, step(t, 2500, 'h3').record, step(t, 3100, 'h3').record], [false, false, true])
+  eq('feed: due', [due({every_s: 900}, 0), due({every_s: 900, checked_at: 100}, 500), due({every_s: 900, checked_at: 100}, 980)], [true, false, true])
+  const args = ['/n/node', "/b/it's/hwai", 'state:thing:feed', '--run']
+  const tab = cronWith('0 1 * * * other\n', args, '/l/feeds.log')
+  eq('feed: cron keeps other lines', tab.split('\n')[0], '0 1 * * * other')
+  eq('feed: cron quotes', tab.includes("'/b/it'\\''s/hwai'") && tab.includes(CRON_MARK), true)
+  eq('feed: cron replaces its own line', cronWith(tab, args, '/l/feeds.log'), tab)
+  eq('feed: cron removes its own line', cronWith(tab, undefined, '/l/feeds.log'), '0 1 * * * other\n')
+  eq('feed: plist escapes', plist(['a&b'], '/l').includes('<string>a&amp;b</string>'), true)
 }
 
 console.log(`${ran - failed}/${ran} checks passed`)

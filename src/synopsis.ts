@@ -1,6 +1,6 @@
 /**
  * A state's synopsis (GET /v1/states/{id}/synopsis): what to do next, read from its support graph,
- * and the ready work for a swarm of agents, with its claims.
+ * and the ready work for a swarm of agents, with its tasks.
  */
 
 /** One thing that blocks a goal, with the action it needs. */
@@ -11,13 +11,13 @@ export interface FrontierItem {
   weight?: number
   path?: string[]
   goals?: string[]
-  claimed_by?: string
+  tasked_to?: string
   side_node?: string
   alternatives?: Array<string | {key: string; p: number}>
 }
 
-/** A claim: who holds which premise, and until when. */
-export interface Claim {
+/** A task: who holds which premise, until when, and what they were asked to do with what. */
+export interface Task {
   object?: string
   id: string
   key: string
@@ -26,6 +26,10 @@ export interface Claim {
   author?: string
   since?: string
   expires_at?: string
+  prompt?: string
+  models?: string[]
+  cookbooks?: string[]
+  rules?: string
 }
 
 export interface Synopsis {
@@ -36,7 +40,7 @@ export interface Synopsis {
   frontier?: FrontierItem[]
   ready?: FrontierItem[]
   groups?: Array<{weight?: number; items: Array<{key: string; action: string; weight?: number}>}>
-  claims?: Claim[]
+  tasks?: Task[]
   outline?: string
   text?: string
   changed?: Array<Record<string, unknown>>
@@ -71,16 +75,16 @@ export function pickParallel(s: Synopsis, n: number): FrontierItem[] {
 }
 
 /** The picked items as lines. */
-export function nextLines(s: Synopsis, picked: FrontierItem[], claimed: Claim[] = []): string[] {
+export function nextLines(s: Synopsis, picked: FrontierItem[], tasked: Task[] = []): string[] {
   if (s.done) return ['Every goal is achieved: you can stop.']
   if (picked.length === 0) {
-    const held = (s.claims ?? []).map((c) => `${c.key} (${c.author ?? c.agent})`)
-    return [held.length > 0 ? `Nothing ready: every ready item is claimed: ${held.join(', ')}.` : 'Nothing ready.']
+    const held = (s.tasks ?? []).map((c) => `${c.key} (${c.author ?? c.agent})`)
+    return [held.length > 0 ? `Nothing ready: every ready item is tasked: ${held.join(', ')}.` : 'Nothing ready.']
   }
   const lines: string[] = []
   picked.forEach((f, i) => {
-    const c = claimed.find((x) => x.key === f.key)
-    lines.push(`${i + 1}. ${f.action} ${f.key}   [weight ${w(f.weight)}]${c ? `   claimed ${c.id} until ${c.expires_at ?? '?'}` : ''}`)
+    const c = tasked.find((x) => x.key === f.key)
+    lines.push(`${i + 1}. ${f.action} ${f.key}   [weight ${w(f.weight)}]${c ? `   tasked ${c.id} until ${c.expires_at ?? '?'}` : ''}`)
     if (f.reason) lines.push(`   ${f.reason}`)
     if (f.path && f.path.length > 1) lines.push(`   for: ${f.path.slice(0, -1).reverse().join(' < ')}`)
   })

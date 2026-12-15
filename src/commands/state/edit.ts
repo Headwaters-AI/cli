@@ -29,7 +29,7 @@ export default class PremiseEdit extends ReplyCommand {
     ...stateIdFlag,
     ...asFlag,
     value: Flags.string({description: 'Its new value: JSON when it is JSON, text otherwise.'}),
-    key: Flags.string({description: 'Rename it to this key; its edges, claims and messages follow.'}),
+    key: Flags.string({description: 'Rename it to this key; its edges, tasks and messages follow.'}),
     kind: Flags.string({description: 'What it is: goal, condition, fact (stated by an authority) or test.', options: ['goal', 'condition', 'fact', 'test']}),
     needs: Flags.string({description: 'Replace what it needs: one AND/OR expression over premise keys, quoted keys joined by & and |: \'"a" & ("b" | "c")\'.'}),
     reads: Flags.string({description: 'Replace what a test checks: premise keys, comma separated (repeatable).', multiple: true}),
