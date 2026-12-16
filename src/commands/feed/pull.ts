@@ -71,6 +71,8 @@ export default class FeedPull extends BaseCommand {
     const results = []
     for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say))
     if (!this.jsonEnabled()) for (const r of results) this.log(r.summary)
+    // a feed that stopped fails the command, so a caller never builds on a pull that did not happen
+    if (results.some((r) => !r.ok)) process.exitCode = 1
     return {face: face.alias, state: face.stateId, feeds: results}
   }
 

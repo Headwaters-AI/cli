@@ -131,11 +131,11 @@ async function ask(o: CircuitOptions, s: CircuitState, system: string, user: str
   let last: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const r = await o.client.post('/v1/chat/completions', {body: {model: o.model, messages: [
-        {role: 'system', content: system}, {role: 'user', content: user}]}}) as Record<string, unknown>
-      const choice = (r.choices as Array<{message?: {content?: unknown}}> | undefined)?.[0]
-      const content = choice?.message?.content
-      const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((p) => (p as {text?: string}).text ?? '').join('') : ''
+      // The responses route: with ChatGPT linked it is the one that runs on the person's plan.
+      const r = await o.client.post('/v1/responses', {body: {model: o.model, instructions: system, input: user, store: false}}) as Record<string, unknown>
+      const out = (r.output as Array<{type?: string; content?: Array<{type?: string; text?: string}>}> | undefined) ?? []
+      const text = typeof r.output_text === 'string' ? r.output_text
+        : out.filter((x) => x.type === 'message').flatMap((x) => x.content ?? []).map((c) => c.text ?? '').join('')
       const usage = r.usage as {total_tokens?: number} | undefined
       s.calls++
       s.tokens += usage?.total_tokens ?? 0
