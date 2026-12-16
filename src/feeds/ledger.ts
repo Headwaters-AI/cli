@@ -1,0 +1,144 @@
+/**
+ * The ledger of a face's feeds lives on the face's own state, never on this machine, so every
+ * computer and harness the person uses sees the same thing:
+ *
+ *   goal "all feeds up to date"
+ *     test "the Messages feed is up to date"   value: its settings and cursor; verified by each pull
+ *     test "the Notes feed is up to date"
+ *     test "the state reflects the feeds"      reopened by a pull that brings new evidence; an agent
+ *                                              verifies it once the evidence is worked into the state
+ *
+ * A pull tasks its feed's premise first: the task's lease keeps a second machine from importing the
+ * same feed at once. A premise TTL, where the server has it, lets a feed go stale on its own.
+ */
+import {HwAPIError, HwClient} from '../client.js'
+import {seg} from '../utils.js'
+import type {FeedSettings, FeedType} from './types.js'
+
+export const GOAL = 'all feeds up to date'
+export const REFLECTS = 'the state reflects the feeds'
+export const feedKey = (t: FeedType) => `the ${t.title} feed is up to date`
+
+export interface FaceInfo {
+  alias: string
+  name: string
+  stateId: string
+}
+
+/** The face a feed belongs to (one of the caller's own), and its state. */
+export async function faceWithState(client: HwClient, face: string): Promise<FaceInfo> {
+  const alias = face.replace(/^@[^~]*~/, '').replace(/^~/, '').trim() || 'me'
+  let f: Record<string, unknown>
+  try {
+    f = await client.get(`/v1/faces/${seg(alias)}`) as Record<string, unknown>
+  } catch (err) {
+    if (err instanceof HwAPIError && err.statusCode === 404) throw new Error(`No face of yours named ${alias}.`)
+    throw err
+  }
+  const st = f.state as string | {id?: string} | null | undefined
+  const stateId = typeof st === 'string' ? st : st?.id
+  if (!stateId) {
+    throw new Error(`The face ${alias} has no state of its own, and a feed is kept on it. ` +
+      `Make one: hwai state:create --face ${alias}`)
+  }
+  return {alias: String(f.alias ?? alias), name: String(f.name ?? alias), stateId}
+}
+
+const path = (id: string, route = '') => `/v1/states/${seg(id)}${route}`
+const item = (id: string, key: string) => path(id, `/items/${seg(key)}`)
+
+async function premise(client: HwClient, stateId: string, key: string): Promise<Record<string, unknown> | undefined> {
+  const r = await client.stateReply('GET', path(stateId, '/items'), {params: {key, format: 'json'}})
+  if (!r.ok) return undefined
+  const data = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
+  return data.find((p) => p.key === key)
+}
+
+async function write(client: HwClient, method: 'POST' | 'PATCH', p: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const r = await client.stateReply(method, p, {body})
+  // a server without premise TTLs refuses the field: write the rest
+  if (!r.ok && 'ttl_seconds' in body && /ttl/i.test(JSON.stringify(r.data))) {
+    const {ttl_seconds: _drop, ...rest} = body
+    return write(client, method, p, rest)
+  }
+  if (!r.ok) throw new Error(String(r.data.text ?? r.data.error ?? JSON.stringify(r.data)).slice(0, 400))
+  return r.data
+}
+
+/** Make the goal and the evidence test if they are missing. */
+export async function ensureGoal(client: HwClient, stateId: string): Promise<void> {
+  if (!await premise(client, stateId, GOAL)) {
+    await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key: GOAL, kind: 'goal',
+      value: 'Every connected feed has been read recently, and what it brought is in this state.'})
+  }
+  if (!await premise(client, stateId, REFLECTS)) {
+    await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key: REFLECTS, kind: 'test', and: GOAL,
+      value: 'Pass when every evidence message the feeds wrote to this state\'s log has been worked into its premises.',
+      status: 'verified'})
+  }
+}
+
+/** A feed's settings and cursor, or undefined when it is not connected to this face. */
+export async function settingsOf(client: HwClient, stateId: string, t: FeedType): Promise<FeedSettings | undefined> {
+  const p = await premise(client, stateId, feedKey(t))
+  const v = p?.value as FeedSettings | undefined
+  return v && typeof v === 'object' && v.feed === t.id ? v : undefined
+}
+
+/** Every feed connected to this face, with its premise's status. */
+export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string}>> {
+  const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
+  const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
+  return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed)
+    .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
+      until: typeof p.verified_until === 'string' ? p.verified_until : undefined}))
+}
+
+export async function connect(client: HwClient, stateId: string, t: FeedType, s: FeedSettings): Promise<void> {
+  await ensureGoal(client, stateId)
+  const key = feedKey(t)
+  if (await premise(client, stateId, key)) {
+    await write(client, 'PATCH', item(stateId, key), {value: s})
+    return
+  }
+  await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'test', and: GOAL, value: s,
+    description: `Pass when ${t.from} has been read up to now.`})
+}
+
+export async function disconnect(client: HwClient, stateId: string, t: FeedType): Promise<boolean> {
+  const r = await client.stateReply('DELETE', item(stateId, feedKey(t)))
+  return r.ok
+}
+
+/** Take the feed for this pull. False when another pull holds it. */
+export async function lease(client: HwClient, stateId: string, t: FeedType, who: string, seconds: number): Promise<boolean> {
+  const r = await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,
+    prompt: `Pull the ${t.title} feed into this face and its state.`}})
+  return r.ok
+}
+
+export async function release(client: HwClient, stateId: string, t: FeedType, who: string): Promise<void> {
+  await client.stateReply('POST', path(stateId, '/release'), {body: {key: feedKey(t), author: who}})
+}
+
+/** Record a finished pull: the new cursor, and the run as the test's evidence. */
+export async function finish(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, evidence: string,
+  who: string, ttlSeconds?: number): Promise<void> {
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: s, status: 'verified', evidence, author: who,
+    ...(ttlSeconds ? {ttl_seconds: ttlSeconds} : {})})
+}
+
+/** Write what a pull found for the state into its log, and reopen the evidence test for an agent. */
+export async function writeEvidence(client: HwClient, stateId: string, t: FeedType, lines: string[], who: string): Promise<number> {
+  let n = 0
+  for (const content of lines) {
+    await write(client, 'POST', path(stateId, '/items'), {type: 'message', role: 'assistant', content, about: [REFLECTS], author: who})
+    n++
+  }
+  if (n) {
+    await write(client, 'PATCH', item(stateId, REFLECTS), {status: 'open', author: who})
+    await client.stateReply('POST', path(stateId, '/items'), {body: {type: 'message', role: 'assistant', author: who, about: [REFLECTS],
+      content: `${n} new evidence message${n === 1 ? '' : 's'} from the ${t.title} feed, to be worked into this state.`}})
+  }
+  return n
+}

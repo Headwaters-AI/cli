@@ -1,0 +1,83 @@
+/**
+ * Feeds: a person's own sources (messages, notes, agent sessions, and later mail and social posts),
+ * read where they are and streamed through the pull circuit into a face and its state. Nothing read
+ * here is written to disk: a pull holds one batch in memory, sends what it should, and drops it.
+ */
+
+/** One message, note or post, after formatting and before any judgement. */
+export interface FeedMessage {
+  /** the source's own id for it, stable across pulls */
+  id: string
+  /** ISO time */
+  at: string
+  /** written by the face's person */
+  self: boolean
+  /** who wrote it, as a label a thread can carry ("Sam", "Someone") */
+  who: string
+  text: string
+}
+
+/** A conversation (or a month of notes) in one window: the unit a pull routes, compiles and cites. */
+export interface FeedChunk {
+  feed: string
+  /** stable for this conversation and window, e.g. "imessage:chat42:2026-11" */
+  key: string
+  /** what a person would call it: "Sam", "group chat: climbing", "Notes, Nov 2026" */
+  title: string
+  /** the medium its writing is in (hwai media:list) */
+  medium: string
+  /** true when every message is the person's own (notes, a journal): it compiles as a document */
+  solo: boolean
+  messages: FeedMessage[]
+}
+
+/** Where a feed has read up to. Stored as the value of the feed's premise on the face's state. */
+export interface FeedCursor {
+  /** the latest item time sent, ISO */
+  imported_through?: string
+  /** a source position finer than time, when it has one (a database row id) */
+  position?: number
+}
+
+export interface ReadOptions {
+  /** the person's label in threads */
+  self: string
+  /** items after this cursor only */
+  cursor: FeedCursor
+  /** never read before this time (the first pull's window) */
+  since?: string
+  /** contacts or chats to leave out, as their titles or handles (lower case) */
+  exclude: string[]
+  /** at most this many items, oldest first: the cursor stops where they do */
+  limit?: number
+}
+
+export interface ReadResult {
+  chunks: FeedChunk[]
+  /** the cursor after these chunks */
+  next: FeedCursor
+  /** counts a person reads in status: messages read, theirs, conversations */
+  counts: Record<string, number>
+}
+
+export interface FeedType {
+  id: string
+  title: string
+  /** where it reads from, in a line */
+  from: string
+  /** the medium its writing is in */
+  medium: string
+  /** what the machine must allow first, or undefined when it can read now */
+  problem(): string | undefined
+  read(opts: ReadOptions): ReadResult
+}
+
+/** The value written to a feed's premise: its settings and cursor, nothing it read. */
+export interface FeedSettings extends FeedCursor {
+  feed: string
+  exclude?: string[]
+  /** the window of the first pull, e.g. "365d" */
+  window?: string
+  last_pull?: string
+  counts?: Record<string, number>
+}

@@ -1,0 +1,56 @@
+import {Args, Flags} from '@oclif/core'
+import {BaseCommand} from '../../base.js'
+import {connect, faceWithState, feedKey, settingsOf} from '../../feeds/ledger.js'
+import {feedIds, feedType} from '../../feeds/registry.js'
+import type {FeedSettings} from '../../feeds/types.js'
+
+export default class FeedConnect extends BaseCommand {
+  static description =
+    'Connect a feed to a face. The face must have its own state (hwai state:create --face <alias>): the feed\'s ' +
+    'settings and how far it has read are kept there, as a test under the goal "all feeds up to date", so every ' +
+    'machine and agent sees the same. Nothing is read or sent until hwai feed:pull. Free.'
+
+  static examples = [
+    '<%= config.bin %> <%= command.id %> imessage',
+    '<%= config.bin %> <%= command.id %> notes --face me --window 730d',
+    '<%= config.bin %> <%= command.id %> imessage --exclude "Dr. Lee" --exclude "+15550100"',
+  ]
+
+  static flags = {
+    ...BaseCommand.baseFlags,
+    face: Flags.string({description: 'The face it feeds: one of yours (default: me).', default: 'me'}),
+    exclude: Flags.string({description: 'A contact, chat, note title or folder to leave out (repeatable).', multiple: true}),
+    window: Flags.string({description: 'How far back the first pull reads, e.g. 365d (default) or 90d.', default: '365d'}),
+    force: Flags.boolean({description: 'Connect even though it cannot be read on this machine now.', default: false}),
+  }
+
+  static args = {
+    feed: Args.string({description: `The feed: ${feedIds().join(', ')}.`, required: true}),
+  }
+
+  async run(): Promise<unknown> {
+    const {args, flags} = await this.parse(FeedConnect)
+    const t = feedType(args.feed)
+    if (!t) this.error(`No feed called ${args.feed}. These can be connected: ${feedIds().join(', ')} (hwai feed:list).`)
+    if (!/^\d+d$/.test(flags.window)) this.error('--window is a number of days, like 365d.')
+    const problem = t.problem()
+    if (problem && !flags.force) this.error(`${t.title} cannot be read on this machine: ${problem}`)
+    const client = this.makeClient(flags)
+    let face
+    try {
+      face = await faceWithState(client, flags.face)
+    } catch (err) {
+      this.error((err as Error).message)
+    }
+    const was = await settingsOf(client, face.stateId, t)
+    const settings: FeedSettings = {...was, feed: t.id, window: flags.window,
+      exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])]}
+    await connect(client, face.stateId, t, settings)
+    const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, readable: !problem}
+    if (!this.jsonEnabled()) {
+      this.log(`${was ? 'Updated' : 'Connected'} ${t.title} to ${face.alias}. Its ledger is "${feedKey(t)}" on ${face.stateId}.`)
+      this.log(`Next: hwai feed:pull ${t.id} --face ${face.alias} --stock (counts only), then without --stock.`)
+    }
+    return out
+  }
+}
