@@ -15,12 +15,14 @@ export default class StateCreate extends BaseCommand {
     'Create a new, empty state: a proof in progress, built with state:add and read with state:get. ' +
     '--use makes this directory use it (.headwaters/state, read by every hwai call here or below). Free. ' +
     '--name and --description (up to 128 and 1024 characters) let you find it again with state:list --search. ' +
-    'A state expires 30 days after it was last used.'
+    'A state expires 30 days after it was last read or written; a state a face points to does not expire. ' +
+    "--face points one of your faces at it: the face's state, named as @you~<alias> wherever a state goes."
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --use',
     '<%= config.bin %> <%= command.id %> --use --local',
     '<%= config.bin %> <%= command.id %> --name "Dinner party" --description "Planning a dinner for six on Friday"',
+    '<%= config.bin %> <%= command.id %> --name "Me" --face me',
     '<%= config.bin %> <%= command.id %>',
   ]
 
@@ -30,6 +32,7 @@ export default class StateCreate extends BaseCommand {
     description: Flags.string({description: 'What it is for, up to 1024 characters: state:list --search finds it by this.'}),
     use: Flags.boolean({description: 'Use it in this directory: write .headwaters/state, which every hwai call here or below reads.', default: false}),
     local: Flags.boolean({description: 'With --use: write .headwaters/state.local instead (overrides .headwaters/state, for you alone).', default: false, dependsOn: ['use']}),
+    face: Flags.string({description: "One of your faces (its alias) to point at the new state: the face's state from now on."}),
   }
 
   async run(): Promise<unknown> {
@@ -52,6 +55,19 @@ export default class StateCreate extends BaseCommand {
       throw err
     }
     if (!data.id) this.error('The server returned no state id.')
+    if (flags.face) {
+      try {
+        await client.patch(`/v1/faces/${seg(flags.face)}`, {body: {state: data.id}})
+      } catch (err) {
+        // the state exists; only the pointer failed, so say how to set it
+        if (err instanceof HwAPIError) {
+          this.error(`Created ${data.id}, but could not point ${flags.face} at it (HTTP ${err.statusCode}: ${err.message}). ` +
+            `Try: hwai face:edit ${flags.face} --state ${data.id}`)
+        }
+        throw err
+      }
+      if (!this.jsonEnabled()) this.log(`${flags.face} now points to ${data.id}.`)
+    }
     if (!flags.use) {
       if (this.jsonEnabled()) return data
       this.log(`Created an empty state, ${data.id}. hwai state:use ${data.id} makes this directory use it.`)

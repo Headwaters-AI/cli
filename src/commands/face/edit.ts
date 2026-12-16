@@ -32,6 +32,11 @@ export default class FaceEdit extends BaseCommand {
     'profile-addendum': Flags.string({description: 'Replace the per-face system prompt (max 100,000 chars). Anyone who can chat with the face may be able to get the model to repeat it.'}),
     'profile-addendum-file': Flags.string({description: 'Replace the per-face system prompt from a file. Anyone who can chat with the face may be able to get the model to repeat it.', exclusive: ['profile-addendum']}),
     'clear-profile-addendum': Flags.boolean({description: 'Remove the per-face system prompt.', exclusive: ['profile-addendum', 'profile-addendum-file']}),
+    state: Flags.string({
+      description:
+        "Point the face at a state you can read (fs_...): the face's one state, named as @you~<alias> wherever a state goes. " +
+        'Pass an empty string to clear it. A locked face can still change its state.',
+    }),
   }
 
   static args = {
@@ -62,6 +67,11 @@ export default class FaceEdit extends BaseCommand {
       payload.basic_facts = parsed
     }
 
+    if (flags.state !== undefined) {
+      const st = flags.state.trim()
+      if (st !== '' && !st.startsWith('fs_')) this.error(`--state takes a state's id (fs_...), or "" to clear it; got "${flags.state}".`)
+      payload.state = st === '' ? null : st
+    }
     if (flags.description !== undefined) payload.description = flags.description
     if (flags.specialty !== undefined) payload.specialty = flags.specialty
 

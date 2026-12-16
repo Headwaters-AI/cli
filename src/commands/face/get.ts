@@ -6,6 +6,8 @@ import {score10} from '../../fidelity.js'
 import {faceStyles, renameFaceFields, resolveFace, isMeAlias, ME_MISSING, seg, shownFace} from '../../utils.js'
 
 interface FaceObject {
+  /** The face's one state (#2509), or null. */
+  state?: {id: string; name?: string | null} | null
   alias: string
   uid: string
   name: string
@@ -113,6 +115,7 @@ export default class FaceGet extends BaseCommand {
       // Only --json had it, so editing a face showed a view without the edit.
       if (f.description) this.log(`description: ${f.description}`)
       this.log(`owned_by:  ${f.owned_by}`)
+      if (f.state) this.log(`state:     ${f.state.id}${f.state.name ? ` (${f.state.name})` : ''}`)
       // Say plainly that this is someone else's, and how it can be used.
       if (!resolved.owned) {
         this.log(`access:    not yours; reachable because it is published or shared with you`)
