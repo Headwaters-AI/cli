@@ -1765,9 +1765,9 @@ eq('history messages by role: a user, a note, evidence, a face',
 eq('state ref: an id', stateRefProblem('fs_abc'), undefined)
 eq('state ref: a face in full', stateRefProblem('@you~me'), undefined)
 eq('state ref: a face is a face', [FACE_STATE.test('@you~me'), FACE_STATE.test('@~me'), FACE_STATE.test('@you')], [true, false, false])
-eq('state ref: bare me shows the full form', stateRefProblem('me', 'troy').includes('@troy~me'), true)
-eq('state ref: ~me shows the full form', stateRefProblem('~me', 'troy').includes('@troy~me'), true)
-eq('state ref: @~me is not a shorthand', stateRefProblem('@~me', 'troy').includes('@troy~me'), true)
+eq('state ref: bare me shows the full form', stateRefProblem('me', 'owner').includes('@owner~me'), true)
+eq('state ref: ~me shows the full form', stateRefProblem('~me', 'owner').includes('@owner~me'), true)
+eq('state ref: @~me is not a shorthand', stateRefProblem('@~me', 'owner').includes('@owner~me'), true)
 eq('state ref: no username yet', stateRefProblem('team').includes('@<you>~team'), true)
 
 eq('state:get formats: --context, else the outline; --json wins', [formatOf({context: true}, false), formatOf({}, false), formatOf({context: true}, true)],
