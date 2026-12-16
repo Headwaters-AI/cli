@@ -14,7 +14,9 @@ import {Flags, Interfaces} from '@oclif/core'
 import {BaseCommand} from './base.js'
 import {HwAPIError, HwClient} from './client.js'
 import {CONVERSATIONS_PATH, parseDependsOn, premiseValue} from './conversation.js'
+import {cachedUsername} from './me.js'
 import {seg} from './utils.js'
+
 
 export const STATE_DIR = '.headwaters'
 export const STATE_FILE = 'state'
@@ -58,9 +60,22 @@ export function keyList(raw: string[] | undefined, flag: string): string[] | und
 
 export {premiseValue}
 
+/** A face written in full, `@owner~alias`: it names that face's state. */
+export const FACE_STATE = /^@[A-Za-z0-9_.-]+~[A-Za-z0-9_.-]+$/
+
+/** Why `ref` cannot name a state, or undefined when it can: a state's id (fs_...), or a face written in
+ * full (@owner~alias), which names the face's state. `me`, `~me` and `@~me` are refused with the full form:
+ * a shell expands a leading `~` before the CLI sees it. */
+export function stateRefProblem(ref: string, me?: string): string | undefined {
+  const r = ref.trim()
+  if (r.startsWith('fs_') || FACE_STATE.test(r)) return undefined
+  const alias = r.replace(/^@/, '').replace(/^~/, '').split(/[~/]/).pop() || 'me'
+  return `"${ref}" is not a state. Give its id (fs_...) or a face written in full, as @${me ?? '<you>'}~${alias}: the state that face points to.`
+}
+
 export const stateIdFlag = {
   'state-id': Flags.string({
-    description: 'The state (fs_...). Default: HEADWATERS_STATE_ID, else .headwaters/state.local or .headwaters/state here or above.',
+    description: 'The state (fs_...), or a face written in full (@you~me) for its state. Default: HEADWATERS_STATE_ID, else .headwaters/state.local or .headwaters/state here or above.',
     env: 'HEADWATERS_STATE_ID',
   }),
 }
@@ -123,6 +138,8 @@ export abstract class ReplyCommand extends BaseCommand {
       this.error('No state here: no --state-id, no HEADWATERS_STATE_ID and no .headwaters/state in this directory or above. ' +
         'hwai state:create --use makes one; hwai state:use <id> uses one of yours.')
     }
+    const problem = stateRefProblem(id, cachedUsername())
+    if (problem) this.error(problem)
     return id
   }
 

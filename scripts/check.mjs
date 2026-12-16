@@ -64,7 +64,7 @@ import {childPath} from '../dist/paths.js'
 import {score10} from '../dist/fidelity.js'
 import {resultLines, benchmarkHint} from '../dist/benchmark.js'
 import {parseWeightedDependsOn, entryText, refText, messageWho} from '../dist/conversation.js'
-import {formatOf} from '../dist/foreman.js'
+import {formatOf, stateRefProblem, FACE_STATE} from '../dist/foreman.js'
 import {pickParallel, nextLines, synopsisLines} from '../dist/synopsis.js'
 import {weighLines} from '../dist/commands/maestro/decide.js'
 import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversationLines, stateTextBody, stateSearchText, stateListParams, stateListLines, itemLines, premiseLines, staleDecisionLines, statusChangeLines} from '../dist/conversation.js'
@@ -1761,6 +1761,15 @@ eq('history messages by role: a user, a note, evidence, a face',
   [messageWho({role: 'user', about: ['g']}), messageWho({role: 'assistant', kind: 'note', author: 'agent', about: ['g']}),
     messageWho({role: 'assistant', kind: 'evidence', about: ['t']}), messageWho({role: 'assistant', name: 'alice', model: 'gpt-x'})],
   ['user on g', 'note on g', 'evidence on t', 'alice (gpt-x)'])
+// --- a state is named by its id, or by a face written in full (#2509) ----------
+eq('state ref: an id', stateRefProblem('fs_abc'), undefined)
+eq('state ref: a face in full', stateRefProblem('@you~me'), undefined)
+eq('state ref: a face is a face', [FACE_STATE.test('@you~me'), FACE_STATE.test('@~me'), FACE_STATE.test('@you')], [true, false, false])
+eq('state ref: bare me shows the full form', stateRefProblem('me', 'troy').includes('@troy~me'), true)
+eq('state ref: ~me shows the full form', stateRefProblem('~me', 'troy').includes('@troy~me'), true)
+eq('state ref: @~me is not a shorthand', stateRefProblem('@~me', 'troy').includes('@troy~me'), true)
+eq('state ref: no username yet', stateRefProblem('team').includes('@<you>~team'), true)
+
 eq('state:get formats: --context, else the outline; --json wins', [formatOf({context: true}, false), formatOf({}, false), formatOf({context: true}, true)],
   ['context', 'text', 'json'])
 eq('an edge prints with its kind and p', [entryText('a'), entryText({id: 'b', kind: 'or', p: 0.7}), entryText({id: 'c', kind: 'and', p: 0.5, decision: 'dec_1'})],
