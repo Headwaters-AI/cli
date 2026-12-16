@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+A face can now have a state of its own, and a state can be named by its face.
+
+- **A face's state.** `hwai face:edit <face> --state fs_...` points a face at a state you can read; `--state ""` clears it. `hwai face:get` shows it. `hwai state:create --name "Me" --face me` creates a state and points the face at it.
+- **Name a state by its face.** Wherever a state goes (`--state-id`, `hwai state:use`), a face written in full, `@you~me`, names that face's state. `hwai state:use @you~me` writes the state's own id to `.headwaters/state`, so pointing the face at another state later does not move the folder.
+- **Write the face in full.** `me`, `~me` and `@~me` are refused as a state, with the full form in the message (a shell expands a leading `~`).
+- **Expiry.** A state expires 30 days after it was last read or written; a state a face points to does not expire.
+
 ## 0.3.0
 
 A causal state can now be shared, watched live, and handed out as tasks, and its premises can name the people and things they are about.
