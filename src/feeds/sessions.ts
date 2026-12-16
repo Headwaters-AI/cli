@@ -48,6 +48,54 @@ function typed(harness: string, line: Record<string, unknown>): {text: string; a
   return {text, at: String(line.timestamp ?? '')}
 }
 
+
+/** A file's lines, read a piece at a time: a transcript can pass what one string may hold. A line
+ * longer than LONG (a tool's output, never something a person typed) is skipped. */
+const LONG = 1 << 21
+function* linesOf(file: string): Generator<string> {
+  let fd: number
+  try {
+    fd = fs.openSync(file, 'r')
+  } catch {
+    return
+  }
+  const buf = Buffer.alloc(1 << 20)
+  let parts: Buffer[] = []
+  let size = 0
+  let skipping = false
+  try {
+    for (;;) {
+      const got = fs.readSync(fd, buf, 0, buf.length, null)
+      if (!got) break
+      let from = 0
+      for (;;) {
+        const nl = buf.indexOf(10, from)
+        const end = nl === -1 || nl >= got ? got : nl
+        if (!skipping) {
+          parts.push(Buffer.from(buf.subarray(from, end)))
+          size += end - from
+          if (size > LONG) { skipping = true; parts = []; size = 0 }
+        }
+        if (nl === -1 || nl >= got) break
+        if (!skipping) yield Buffer.concat(parts).toString('utf8')
+        parts = []; size = 0; skipping = false
+        from = nl + 1
+      }
+    }
+    if (!skipping && size) yield Buffer.concat(parts).toString('utf8')
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+
+/** Whether a session was started headless: a script wrote its prompts, not the person. */
+const headless = (line: Record<string, unknown>) => {
+  if (typeof line.entrypoint === 'string') return line.entrypoint.startsWith('sdk')
+  const p = line.payload as Record<string, unknown> | undefined
+  return line.type === 'session_meta' && typeof p?.originator === 'string' && p.originator.includes('exec')
+}
+
 export const sessions: FeedType = {
   id: 'sessions',
   title: 'Agent sessions',
@@ -73,7 +121,7 @@ export const sessions: FeedType = {
         if (st.mtimeMs <= afterMs) continue
         const session = path.basename(file, '.jsonl')
         let n = 0
-        for (const raw of fs.readFileSync(file, 'utf8').split('\n')) {
+        for (const raw of linesOf(file)) {
           n++
           if (!raw.trim()) continue
           let line: Record<string, unknown>
@@ -82,6 +130,8 @@ export const sessions: FeedType = {
           } catch {
             continue
           }
+          // a run started by a script (claude -p, codex exec): its prompts are not the person's
+          if (headless(line)) break
           const t = typed(root.harness, line)
           if (!t || !t.at || t.at <= after) continue
           if (t.cwd && (SCRIPTED.test(t.cwd + '/') || excluded(opts, t.cwd))) continue
