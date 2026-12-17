@@ -18,6 +18,8 @@ import type {FeedSettings, FeedType} from './types.js'
 export const GOAL = 'all feeds up to date'
 export const REFLECTS = 'the state reflects the feeds'
 export const feedKey = (t: FeedType) => `the ${t.title} feed is up to date`
+/** how long a pull keeps a feed "up to date" unless told otherwise: six and a half hours */
+export const DEFAULT_TTL = 23_400
 
 export interface FaceInfo {
   alias: string
@@ -86,12 +88,13 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType)
 }
 
 /** Every feed connected to this face, with its premise's status. */
-export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string}>> {
+export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
   const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
   return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed)
     .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
-      until: typeof p.verified_until === 'string' ? p.verified_until : undefined}))
+      until: typeof p.verified_until === 'string' ? p.verified_until : undefined,
+      disabled: (p.value as FeedSettings).disabled === true}))
 }
 
 export async function connect(client: HwClient, stateId: string, t: FeedType, s: FeedSettings): Promise<void> {
@@ -108,6 +111,19 @@ export async function connect(client: HwClient, stateId: string, t: FeedType, s:
 export async function disconnect(client: HwClient, stateId: string, t: FeedType): Promise<boolean> {
   const r = await client.stateReply('DELETE', item(stateId, feedKey(t)))
   return r.ok
+}
+
+/**
+ * Disable a feed (its settings and cursor stay, no pull reads it, and its premise never expires, so
+ * it never asks for a sync), or enable it again with a TTL. A disabled feed is still connected:
+ * enabling it needs no new sign-in. Returns the settings written.
+ */
+export async function setDisabled(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, disabled: boolean,
+  ttlSeconds = DEFAULT_TTL): Promise<FeedSettings> {
+  const {disabled: _was, ...rest} = s
+  const value: FeedSettings = disabled ? {...rest, disabled: true} : rest
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value, ttl_seconds: disabled ? null : ttlSeconds})
+  return value
 }
 
 /** Take the feed for this pull. False when another pull holds it. */

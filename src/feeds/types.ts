@@ -80,4 +80,6 @@ export interface FeedSettings extends FeedCursor {
   window?: string
   last_pull?: string
   counts?: Record<string, number>
+  /** true while the feed is disabled: it keeps its settings and cursor, and no pull reads it */
+  disabled?: boolean
 }

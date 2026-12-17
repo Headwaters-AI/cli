@@ -4,7 +4,7 @@ import {connected, faceWithState, GOAL, REFLECTS} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
 
 export default class FeedStatus extends BaseCommand {
-  static description = 'The feeds connected to a face: how far each has read, when it last pulled, and whether it is up to date. Free.'
+  static description = 'The feeds connected to a face: how far each has read, when it last pulled, whether it is up to date, and whether it is disabled. Free.'
 
   static flags = {
     ...BaseCommand.baseFlags,
@@ -23,7 +23,7 @@ export default class FeedStatus extends BaseCommand {
     const all = await connected(client, face.stateId)
     const feeds = all.map((f) => {
       const t = feedType(f.settings.feed)
-      return {feed: f.settings.feed, title: t?.title ?? f.settings.feed, status: f.status, verified_until: f.until ?? null,
+      return {feed: f.settings.feed, title: t?.title ?? f.settings.feed, status: f.status, disabled: f.disabled, verified_until: f.until ?? null,
         imported_through: f.settings.imported_through ?? null, last_pull: f.settings.last_pull ?? null,
         counts: f.settings.counts ?? {}, readable_here: t ? !t.problem() : false}
     })
@@ -32,7 +32,7 @@ export default class FeedStatus extends BaseCommand {
     if (!this.jsonEnabled()) {
       if (!feeds.length) this.log(`No feeds are connected to ${face.alias}. hwai feed:list shows what can be.`)
       for (const f of feeds) {
-        this.log(`${f.title}: ${f.status}${f.imported_through ? `, read through ${f.imported_through.slice(0, 16).replace('T', ' ')}` : ', not pulled yet'}` +
+        this.log(`${f.title}: ${f.disabled ? 'disabled' : f.status}${f.imported_through ? `, read through ${f.imported_through.slice(0, 16).replace('T', ' ')}` : ', not pulled yet'}` +
           `${f.readable_here ? '' : ' (not readable on this machine)'}`)
       }
       if (feeds.length) this.log(`"${REFLECTS}": ${reflects ?? 'missing'}`)

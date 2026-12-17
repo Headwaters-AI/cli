@@ -3,7 +3,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {emptyState, pullCircuit} from '../../feeds/circuit.js'
-import {connected, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
 import {compileChunk, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType} from '../../feeds/types.js'
@@ -13,9 +13,11 @@ export default class FeedPull extends BaseCommand {
     'Pull what is new in a face\'s feeds and send it where it belongs. Each feed is read where it is (nothing is ' +
     'copied to disk), then a model sorts every conversation: everyday writing goes to the face as style material, ' +
     'writing where the person explains, decides or advises is compiled (only with --compile, richest first, up to ' +
-    '--max-compile-tokens), and what bears on their goals and promises is written to the face\'s state log as ' +
+    '--max-compile-tokens; --stage uploads the same set as the face\'s documents and threads without compiling them, ' +
+    'to compile or delete each one later), and what bears on their goals and promises is written to the face\'s state log as ' +
     'evidence for an agent to work in. The pull is tasked on the feed\'s premise while it runs, so two machines never ' +
-    'import the same feed at once, and the premise records how far it has read. --stock reads and counts only: no ' +
+    'import the same feed at once, and the premise records how far it has read. A disabled feed (hwai feed:disable) is ' +
+    'skipped. --stock reads and counts only: no ' +
     'model, nothing sent. The sorting model is billed at its listed price (free on a linked ChatGPT plan for ' +
     'eligible models); compiles at the compile price.'
 
@@ -23,6 +25,7 @@ export default class FeedPull extends BaseCommand {
     '<%= config.bin %> <%= command.id %> imessage --stock',
     '<%= config.bin %> <%= command.id %> --all',
     '<%= config.bin %> <%= command.id %> --all --compile --max-compile-tokens 200000',
+    '<%= config.bin %> <%= command.id %> --all --stage',
   ]
 
   static flags = {
@@ -32,9 +35,10 @@ export default class FeedPull extends BaseCommand {
     stock: Flags.boolean({description: 'Read and count only: who, how much, what span. No model, nothing sent, the cursor stays.', default: false}),
     model: Flags.string({description: 'The model that sorts and reads (hwai models:list).', default: 'gpt-6-luna'}),
     compile: Flags.boolean({description: 'Compile the writing worth learning from. Without it, the pull reports what it would compile and its estimate.', default: false}),
+    stage: Flags.boolean({description: 'Upload the writing worth learning from (the set --compile would compile) as the face\'s documents and threads, without compiling it: compile or delete each one later.', default: false}),
     'max-compile-tokens': Flags.integer({description: 'The most this pull compiles, in tokens (default 200000). The richest conversations go first; the rest still shape the style, and are not compiled by a later pull.', default: 200_000}),
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
-    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date" (default 23400, six and a half hours).', default: 23_400}),
+    ttl: Flags.integer({description: `Seconds a pull keeps the feed "up to date" (default ${DEFAULT_TTL}, six and a half hours).`, default: DEFAULT_TTL}),
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
   }
 
@@ -45,6 +49,7 @@ export default class FeedPull extends BaseCommand {
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(FeedPull)
     if (!args.feed && !flags.all) this.error('Name a feed, or pass --all.')
+    if (flags.stage && flags.compile) this.error('--stage and --compile cannot be used together: --stage uploads without compiling.')
     const client = this.makeClient(flags)
     let face
     try {
@@ -77,12 +82,16 @@ export default class FeedPull extends BaseCommand {
   }
 
   private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
-    flags: {stock: boolean; model: string; compile: boolean; 'max-compile-tokens': number; ttl: number; limit?: number},
+    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl: number; limit?: number},
     say: (l: string) => void) {
-    const problem = t.problem()
-    if (problem) return {feed: t.id, ok: false, error: problem, summary: `${t.title}: not readable here. ${problem}`}
     const settings = await settingsOf(client, face.stateId, t)
     if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
+    if (settings.disabled) {
+      return {feed: t.id, ok: true, skipped: 'disabled',
+        summary: `${t.title} is disabled on ${face.alias}, so it was not pulled: hwai feed:enable ${t.id} --face ${face.alias}`}
+    }
+    const problem = t.problem()
+    if (problem) return {feed: t.id, ok: false, error: problem, summary: `${t.title}: not readable here. ${problem}`}
     const days = Number(/^(\d+)d$/.exec(settings.window ?? '365d')?.[1] ?? 365)
     const since = new Date(Date.now() - days * 86_400_000).toISOString()
     const read = t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit: flags.limit})
@@ -124,22 +133,24 @@ export default class FeedPull extends BaseCommand {
       const worth = s.face.filter((c) => routes.get(c.key)?.compile)
       const {take, left, tokens} = withinCeiling(worth, flags['max-compile-tokens'])
       const compiled = []
-      if (flags.compile) for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, true))
+      // --stage uploads the same set without starting a compile: each is compiled or deleted later
+      if (flags.compile || flags.stage) for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, flags.compile))
 
       // evidence for the state
       const lines = s.evidence.map((e) => JSON.stringify({feed: t.id, ...e}))
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 
       const next: FeedSettings = {...settings, ...read.next, feed: t.id, last_pull: new Date().toISOString(),
-        counts: {...read.counts, styled, compiled: compiled.length, evidence}}
+        counts: {...read.counts, styled, ...(flags.stage ? {staged: compiled.length, compiled: 0} : {compiled: compiled.length}), evidence}}
       const run = `Read ${read.counts.read ?? 0} items through ${next.imported_through ?? 'now'}: ${styled} messages to style, ` +
-        `${compiled.length} compiled (${flags.compile ? `${tokens} tokens` : `${take.length} worth it, about ${tokens} tokens, not started`}), ` +
+        (flags.stage ? `${compiled.length} staged to compile later (about ${tokens} tokens), ` :
+          `${compiled.length} compiled (${flags.compile ? `${tokens} tokens` : `${take.length} worth it, about ${tokens} tokens, not started`}), `) +
         `${evidence} evidence messages, ${s.flagged.length} flagged.`
       await finish(client, face.stateId, t, next, run, who, flags.ttl)
       return {feed: t.id, ok: true, counts: next.counts, imported_through: next.imported_through,
         sorting: {calls: s.calls, tokens: s.tokens, model: flags.model},
-        compile: {started: flags.compile, worth: worth.length, within_ceiling: take.length, deferred: left.length, tokens,
-          items: compiled.map((c) => ({title: c.title, id: c.id, tokens: c.tokens}))},
+        compile: {started: flags.compile, staged: flags.stage, worth: worth.length, within_ceiling: take.length, deferred: left.length, tokens,
+          items: compiled.map((c) => ({title: c.title, id: c.id, type: c.type, tokens: c.tokens}))},
         flagged: s.flagged, summary: `${t.title}: ${run}`}
     } catch (err) {
       const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message

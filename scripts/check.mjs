@@ -2957,6 +2957,92 @@ await decideWithoutTerminal()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- feeds: disable, enable, a pull that skips a disabled feed, and --stage (#2532) ---
+async function feedDisable() {
+  const {compileChunk} = await import('../dist/feeds/send.js')
+  const KEY = 'the Agent sessions feed is up to date'
+  const premise = {type: 'premise', key: KEY, status: 'verified', value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z'}}
+  const patches = []
+  const posts = []
+  const srv = http.createServer((req, res) => {
+    const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
+    const u = new URL(req.url, 'http://x')
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      if (req.method === 'GET' && u.pathname === '/v1/faces/me') return send(200, {alias: 'me', name: 'Ada', state: 'st1'})
+      if (req.method === 'GET' && u.pathname === '/v1/states/st1/items') {
+        const k = u.searchParams.get('key')
+        return send(200, {data: !k || k === KEY ? [premise] : []})
+      }
+      if (req.method === 'PATCH' && u.pathname === `/v1/states/st1/items/${encodeURIComponent(KEY)}`) {
+        const b = JSON.parse(body || '{}')
+        patches.push(b)
+        if ('value' in b) premise.value = b.value
+        return send(200, {})
+      }
+      posts.push(`${req.method} ${u.pathname}${u.search}`)
+      if (u.pathname === '/v1/faces/me/upload') return send(200, u.searchParams.get('type') === 'document' ? {document_id: 'd9'} : {thread_id: 't9'})
+      send(200, {})
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check',
+    HWAI_CLAUDE_PROJECTS: home, HWAI_CODEX_SESSIONS: home}
+  const run = (args) => new Promise((r) => {
+    const child = execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err ? err.code : 0, stdout, stderr}))
+    child.stdin.end()
+  })
+  const json = (out) => { try { return JSON.parse(out.stdout) } catch { return undefined } }
+  try {
+    let r = await run(['feed:disable', 'sessions', '--json'])
+    eq('feed:disable: sets disabled and clears the TTL', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z', disabled: true}, ttl_seconds: null})
+    eq('feed:disable: --json says so', [json(r)?.disabled, json(r)?.changed], [true, true])
+    r = await run(['feed:disable', 'sessions', '--json'])
+    eq('feed:disable: twice writes nothing more', [patches.length, json(r)?.changed], [1, false])
+    r = await run(['feed:status', '--json'])
+    eq('feed:status: shows disabled', json(r)?.feeds?.[0]?.disabled, true)
+    r = await run(['feed:status'])
+    eq('feed:status: text says disabled', /Agent sessions: disabled/.test(r.stdout), true)
+    r = await run(['feed:list', '--face', 'me', '--json'])
+    eq('feed:list --face: connected and disabled', (({connected, disabled}) => ({connected, disabled}))(json(r)?.feeds?.find((f) => f.feed === 'sessions') ?? {}), {connected: true, disabled: true})
+    eq('feed:list --face: another feed is neither', (({connected, disabled}) => ({connected, disabled}))(json(r)?.feeds?.find((f) => f.feed === 'notes') ?? {}), {connected: false, disabled: false})
+    r = await run(['feed:list', '--json'])
+    eq('feed:list without --face: no connected field', 'connected' in (json(r)?.feeds?.[0] ?? {}), false)
+    posts.length = 0
+    r = await run(['feed:pull', '--all', '--json'])
+    eq('feed:pull: a disabled feed is skipped, not an error', [r.code, json(r)?.feeds?.[0]?.skipped], [0, 'disabled'])
+    eq('feed:pull: nothing was taken, read or sent for it', posts, [])
+    r = await run(['feed:pull', 'sessions'])
+    eq('feed:pull: text says it is disabled', /disabled on me, so it was not pulled/.test(r.stdout), true)
+    r = await run(['feed:enable', 'sessions', '--ttl', '600', '--json'])
+    eq('feed:enable: clears disabled and restores the TTL', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z'}, ttl_seconds: 600})
+    eq('feed:enable: --json says so', [json(r)?.disabled, json(r)?.changed, json(r)?.ttl_seconds], [false, true, 600])
+    await run(['feed:enable', 'sessions'])
+    eq('feed:enable: the default TTL', patches.at(-1).ttl_seconds, 23400)
+    r = await run(['feed:pull', 'sessions', '--stage', '--compile'])
+    eq('feed:pull: --stage with --compile is refused', [r.code !== 0, /--stage and --compile cannot be used together/.test(r.stderr)], [true, true])
+
+    // --stage: the chunk is uploaded, and no compile is started
+    const {HwClient} = await import('../dist/client.js')
+    const client = new HwClient(env.HEADWATERS_BASE_URL, undefined, 'sk-check')
+    const msg = (self) => ({id: '1', at: '2026-11-02T10:00:00Z', self, who: self ? 'Ada' : 'Sam', text: 'Ship it on Monday.'})
+    posts.length = 0
+    const thread = await compileChunk(client, 'me', 'Ada', {feed: 'sessions', key: 'k1', title: 'Sam', medium: 'chat', solo: false, messages: [msg(true), msg(false)]}, false)
+    const doc = await compileChunk(client, 'me', 'Ada', {feed: 'notes', key: 'k2', title: 'Notes', medium: 'essay', solo: true, messages: [msg(true)]}, false)
+    eq('stage: a thread and a document, each with its type', [thread.type, thread.id, thread.started, doc.type, doc.id, doc.started], ['thread', 't9', false, 'document', 'd9', false])
+    eq('stage: two uploads and no make', [posts.filter((l) => l.includes('/upload')).length, posts.some((l) => l.includes('/make'))], [2, false])
+    posts.length = 0
+    await compileChunk(client, 'me', 'Ada', {feed: 'notes', key: 'k2', title: 'Notes', medium: 'essay', solo: true, messages: [msg(true)]}, true)
+    eq('compile: the same call with start makes it', posts.some((l) => l.includes('/v1/compile/documents/d9/make')), true)
+  } finally {
+    srv.close()
+    fs.rmSync(home, {recursive: true, force: true})
+  }
+}
+await feedDisable()
+
 // --- state:thing:feed: what a check records, and the scheduler entry ----------
 {
   eq('feed: every', [parseEvery('15m'), parseEvery('6h'), parseEvery('1d'), parseEvery('0s'), parseEvery('5'), parseEvery('x')], [900, 21600, 86400, 0, undefined, undefined])

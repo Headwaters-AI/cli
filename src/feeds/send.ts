@@ -44,11 +44,13 @@ export interface Compiled {
   key: string
   title: string
   id: string
+  /** a document (all the person's own writing) or a thread */
+  type: 'document' | 'thread'
   tokens: number
   started: boolean
 }
 
-/** Upload one chunk as a thread (or, when it is all the person's, a document) and start its compile. */
+/** Upload one chunk as a thread (or, when it is all the person's, a document), and start its compile when `start`. */
 export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean): Promise<Compiled> {
   const text = sourceText(c)
   const name = `${c.title} ${c.messages[0]?.at.slice(0, 7) ?? ''}`.replace(/[/\\]/g, '-').trim() + '.txt'
@@ -67,7 +69,7 @@ export async function compileChunk(client: HwClient, alias: string, self: string
   const id = String((c.solo ? up.document_id : up.thread_id) ?? '')
   if (!id) throw new Error(`the upload of ${name} returned no id`)
   if (start) await client.post(`/v1/compile/${c.solo ? 'documents' : 'threads'}/${seg(id)}/make`, {})
-  return {key: c.key, title: c.title, id, tokens: tokensOf(text.length), started: start}
+  return {key: c.key, title: c.title, id, type: c.solo ? 'document' : 'thread', tokens: tokensOf(text.length), started: start}
 }
 
 /** The chunks to compile, richest in the person's own words first, within a token ceiling. */
