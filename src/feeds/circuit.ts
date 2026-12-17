@@ -203,8 +203,7 @@ const inputOf = (step: Step, cs: FeedChunk[]) => cs.map((c) => partOf(step, c)).
 /**
  * The work of a pull without its answers (feed:pull --plan): each step's instructions, and per batch
  * the route input and every conversation's part for separate and extract. Which parts those two read
- * depends on route's answer: separate reads each conversation routed to style or compile (or that route
- * left out), extract each routed to the state, both in batch order, joined by a blank line.
+ * depends on route's answer: separate reads each conversation routed to style or compile, extract each routed to the state, both in batch order, joined by a blank line.
  */
 export function planOf(chunks: FeedChunk[], self: string, today = new Date().toISOString().slice(0, 10), budget = BUDGET) {
   const parts = (step: Step, b: FeedChunk[]) => b.map((c) => ({key: c.key, text: partOf(step, c)}))
@@ -225,17 +224,36 @@ export function recorded(answers: unknown[]): (step: Step, batch: number) => Rec
   }
 }
 
+/** Why a route answer's keys are not exactly the batch's, in words; undefined when they are. */
+export function routeKeysWrong(batch: string[], answered: string[]): string | undefined {
+  const want = new Set(batch), seen = new Set<string>()
+  const unknown = answered.filter((k) => !want.has(k)), twice = answered.filter((k) => seen.has(k) || !seen.add(k))
+  const missing = batch.filter((k) => !seen.has(k))
+  const say = [unknown.length && `names ${unknown.length} conversation${unknown.length === 1 ? '' : 's'} the batch does not have`,
+    missing.length && `leaves out ${missing.length} of the batch's`, twice.length && `names ${twice.length} twice`].filter(Boolean)
+  return say.length ? `${say.join(', ')}: it must name each of the batch's ${batch.length} conversations once, by its key` : undefined
+}
+
 /** The steps for one batch: route, separate, extract. */
 function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string): Graph<CircuitState> {
   return new Graph<CircuitState>()
     .node('route', async (s) => {
       const b = s.batches[s.batch]
-      const r = await ask(o, s, 'route', systemOf('route', o.self, today), inputOf('route', b))
-      const got = new Map(((r.routes as Route[] | undefined) ?? []).map((x) => [x.key, x]))
+      // one rule for the model and for --apply: a route answer names exactly this batch's conversations.
+      // A key it changed or left out would drop that conversation without a word, so the model is asked
+      // again (three tries) and an agent's answer is refused, before anything is written.
+      let got = new Map<string, Route>()
+      for (let attempt = 0; ; attempt++) {
+        const r = await ask(o, s, 'route', systemOf('route', o.self, today), inputOf('route', b))
+        const answered = (r.routes as Route[] | undefined) ?? []
+        got = new Map(answered.map((x) => [x.key, x]))
+        const wrong = routeKeysWrong(b.map((c) => c.key), answered.map((x) => x.key))
+        if (!wrong) break
+        if (o.answers || attempt >= 2) throw new Error(`batch ${s.batch + 1}: the route answer ${wrong}`)
+      }
       const routes = b.map((c) => {
-        const x = got.get(c.key)
-        // a conversation the model skipped is kept for style only, never compiled on a guess
-        return {key: c.key, style: x ? !!x.style : true, compile: !!x?.compile, state: !!x?.state, why: x?.why}
+        const x = got.get(c.key)!
+        return {key: c.key, style: !!x.style, compile: !!x.compile, state: !!x.state, why: x.why}
       })
       say(routedNote(routes))
       return {routes: [...s.routes, ...routes]}
