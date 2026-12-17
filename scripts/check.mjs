@@ -3079,11 +3079,13 @@ async function feedNotes() {
   eq('circuit: four batches, every batch read', [s.routes.length, s.evidence.length, s.calls], [4, 12, 12])
   eq('circuit: batches run side by side, three at most', peak, 3)
   eq('circuit: routes kept in batch order', s.routes.map((r) => r.key), ['imessage:c1', 'imessage:c2', 'imessage:c3', 'imessage:c4'])
-  eq('circuit: the route step says what it found', said.includes('Read 1 conversation: 1 bear on your plans, 1 show how you write'), true)
+  eq('circuit: the route step says what it found', said.includes('Read 1 conversation: 1 bears on your plans, 1 shows how you write'), true)
   eq('circuit: the extract step says what it found', said.includes("Found 1 promise, 1 deadline and 1 thing you're waiting on"), true)
   eq('circuit: progress counts batches done', said.filter((l) => /^batch \d+ of 4 done$/.test(l)).length, 4)
   eq('foundNote: plurals and nothing', [foundNote([{kind: 'promise'}, {kind: 'promise'}, {kind: 'open_loop_on_self'}]), foundNote([])],
     ['Found 2 promises and 1 thing waiting on you', 'Nothing here bears on your plans'])
+  eq('foundNote: a kind it does not name still counts', [foundNote([{kind: 'recurring'}, {kind: 'role'}]), foundNote([{kind: 'plan'}, {kind: 'recurring'}])],
+    ['Found 2 other items', 'Found 1 plan and 1 other item'])
 }
 await feedNotes()
 

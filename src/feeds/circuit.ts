@@ -143,7 +143,11 @@ async function ask(o: CircuitOptions, s: CircuitState, system: string, user: str
       return parseJson(text) as Record<string, unknown>
     } catch (err) {
       last = err
-      if ((err as {statusCode?: number}).statusCode && [400, 401, 402, 403, 404].includes((err as {statusCode: number}).statusCode)) throw err
+      const e = err as {statusCode?: number; retryAfter?: number; retryable?: boolean}
+      if (e.statusCode && [400, 401, 402, 403, 404].includes(e.statusCode)) throw err
+      if (e.retryable === false) throw err
+      // a 429 (three calls run at once now): wait as the server says, else 2 s then 4 s, before the next try
+      if (e.statusCode === 429 && attempt < 2) await new Promise((r) => setTimeout(r, 1000 * Math.min(30, e.retryAfter ?? 2 ** (attempt + 1))))
     }
   }
   throw last
@@ -240,11 +244,12 @@ export function pullCircuit(o: CircuitOptions): Graph<CircuitState> {
       // each batch runs on its own state; the results are joined in batch order
       const one = batchCircuit(o, say, today)
       const out: CircuitState[] = new Array(s.batches.length)
-      let nextIndex = 0, done = 0
+      let nextIndex = 0, done = 0, failed = false
       const worker = async () => {
-        for (let k = nextIndex++; k < s.batches.length; k = nextIndex++) {
+        // after one batch fails, the others finish what they started and take no more: no paid calls for nothing
+        for (let k = nextIndex++; k < s.batches.length && !failed; k = nextIndex++) {
           const own: CircuitState = {...emptyState(s.chunks), batches: s.batches, batch: k}
-          out[k] = await one.run('route', own)
+          try { out[k] = await one.run('route', own) } catch (err) { failed = true; throw err }
           done++
           say(`batch ${done} of ${s.batches.length} done`)
         }
@@ -265,7 +270,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 function routedNote(routes: Array<{style: boolean; compile: boolean; state: boolean}>): string {
   const state = routes.filter((r) => r.state).length
   const voice = routes.filter((r) => r.style || r.compile).length
-  return `Read ${plural(routes.length, 'conversation')}: ${state} bear on your plans, ${voice} show how you write`
+  return `Read ${plural(routes.length, 'conversation')}: ${state} ${state === 1 ? 'bears' : 'bear'} on your plans, ${voice} ${voice === 1 ? 'shows' : 'show'} how you write`
 }
 const KINDS: Record<string, [string, string]> = {
   promise: ['promise', 'promises'], plan: ['plan', 'plans'], booking: ['booking', 'bookings'],
@@ -277,6 +282,9 @@ export function foundNote(found: Array<{kind?: string}>): string {
   const n = new Map<string, number>()
   for (const e of found) n.set(e.kind ?? 'fact', (n.get(e.kind ?? 'fact') ?? 0) + 1)
   const parts = Object.keys(KINDS).filter((k) => n.get(k)).map((k) => `${n.get(k)} ${n.get(k) === 1 ? KINDS[k]![0] : KINDS[k]![1]}`)
+  // a kind the prompt allows but this list does not name (a recurring arrangement, a role) still counts
+  const other = [...n].filter(([k]) => !(k in KINDS)).reduce((sum, [, c]) => sum + c, 0)
+  if (other) parts.push(plural(other, 'other item'))
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]
   return `Found ${list}`
 }
