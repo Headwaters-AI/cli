@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+A face can now be fed from the person's own writing where it already lives, and a premise can say how long a check of it holds.
+
+- **Feeds.** `hwai feed:connect <feed> --face <alias>` connects a feed to a face that has its own state: Messages, Notes, or what the person typed to their coding agents. `hwai feed:list` shows what this machine can read. `hwai feed:pull <feed>` (or `--all`) reads what is new where it is, with nothing copied to disk. A model then sorts each conversation: everyday writing goes to the face as style material, and writing where the person explains, decides or advises is compiled, but only with `--compile`, richest first, within `--max-compile-tokens`. What bears on their goals and promises is written to the state's log as evidence. `--stock` only reads and counts. `hwai feed:status` shows how far each feed has read, and `hwai feed:disconnect` removes one. Each feed's settings and progress are kept on the face's state, so every machine sees the same, and two machines never pull the same feed at once.
+- **Pause a feed.** `hwai feed:disable <feed>` stops a feed without disconnecting it: a pull skips it and it never asks for a sync. `hwai feed:enable <feed>` turns it back on, with no new sign-in. `feed:status`, and `feed:list --face <alias>`, show which feeds are disabled.
+- **Stage before compiling.** `hwai feed:pull --stage` uploads the conversations worth compiling as the face's documents and threads without compiling them, so each one can be compiled or deleted later. It cannot be combined with `--compile`.
+- **Evidence kinds.** A pull's evidence says `promise` for something the person promised.
+- **A TTL on a premise.** `hwai state:add` and `hwai state:edit` take `--ttl <seconds>`: how long a verification of the premise holds. Once that long has passed, it reads as expired and counts as not verified until it is verified again, and each verification restarts the clock. `--ttl none` clears it. After a write, the reply says until when the verification holds.
+
 ## 0.3.1
 
 A face can now have a state of its own, and a state can be named by its face.
