@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
@@ -11,13 +11,15 @@ export default class PremiseAdd extends ReplyCommand {
     '\'"a" & ("b" | "c")\'. --reads: what a test checks. --said: an authority\'s words, or the id (msg_...) of a message ' +
     'of theirs already in the log. --context: what it was written from, by reference: ids of log items (a message, ' +
     'a tool result, a decision, a set of choices); --note: free text it was written from. The reply says what the ' +
-    'write reopened. --and and --or still join a parent\'s needs. --author: who writes it. Free.'
+    'write reopened. --ttl: how long a verification of it holds, in seconds; after that it reads as expired until it is ' +
+    'verified again. --and and --or still join a parent\'s needs. --author: who writes it. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "the dinner is planned" "A dinner party for six" --kind goal --said "Plan a dinner party for six."',
     '<%= config.bin %> <%= command.id %> "the guests" "Six, one vegan" --kind fact --said msg_abc123',
     '<%= config.bin %> <%= command.id %> "the venue" "Where we meet" --needs \'"the hotel" | "the town hall"\' --context dec_h1',
     '<%= config.bin %> <%= command.id %> "each guest can eat each dish" "Pass if ..." --kind test --and "the dinner is planned" --reads "the menu,the guests"',
+    '<%= config.bin %> <%= command.id %> "the door is locked" "Checked by hand" --kind test --status verified --ttl 3600',
     '<%= config.bin %> <%= command.id %> --jsonl premises.jsonl',
   ]
 
@@ -25,6 +27,7 @@ export default class PremiseAdd extends ReplyCommand {
     ...BaseCommand.baseFlags,
     ...stateIdFlag,
     ...asFlag,
+    ...ttlFlag,
     key: Flags.string({description: 'The premise key (instead of the first argument).'}),
     value: Flags.string({description: 'Its value (instead of the second argument): JSON when it is JSON, text otherwise.'}),
     and: Flags.string({description: 'The parent it is a sub-goal of (AND).', exclusive: ['or']}),
@@ -41,7 +44,7 @@ export default class PremiseAdd extends ReplyCommand {
     description: Flags.string({description: 'What the premise is, in a line.'}),
     said: Flags.string({description: 'An authority\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),
     await: Flags.string({description: 'What it waits on: authority, environment, a test\'s key, or none.'}),
-    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, note, and, or, status, description, said, await, author). A line with a type (message, decision, choices) is that item instead.'}),
+    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, note, and, or, status, description, said, await, ttl_seconds, author). A line with a type (message, decision, choices) is that item instead.'}),
   }
 
   static args = {
@@ -103,8 +106,17 @@ export default class PremiseAdd extends ReplyCommand {
       description: flags.description,
       said: flags.said,
       await: flags.await === 'human' ? 'authority' : flags.await,
+      ttl_seconds: this.ttl(flags.ttl),
       author: authorOf(flags),
     })
     return this.reply(client, 'POST', p, {body})
+  }
+
+  private ttl(raw: string | undefined): number | null | undefined {
+    try {
+      return ttlOf(raw)
+    } catch (err) {
+      this.error((err as Error).message)
+    }
   }
 }

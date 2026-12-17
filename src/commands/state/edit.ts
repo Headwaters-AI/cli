@@ -1,6 +1,6 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, premiseValue, stateIdFlag} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
 
 export default class PremiseEdit extends ReplyCommand {
   static description =
@@ -11,7 +11,8 @@ export default class PremiseEdit extends ReplyCommand {
     'value it replaced (was) and what the change reopened: run those tests again. Filling a premise is ' +
     '--value with --await none. A goal\'s new value sets its refinement back to incomplete. The tree is yours to ' +
     'shape: --op switches all of a premise\'s children between AND and OR, and --and or --or moves a premise ' +
-    'under another parent, keeping its own children. Free.'
+    'under another parent, keeping its own children. --ttl sets how long a verification holds (none: never expires); ' +
+    'verifying it again restarts the clock. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> "each guest can eat each dish" --status verified --context msg_abc123',
@@ -22,12 +23,15 @@ export default class PremiseEdit extends ReplyCommand {
     '<%= config.bin %> <%= command.id %> "the menu" --note "ask about allergies too"',
     '<%= config.bin %> <%= command.id %> "the dinner is planned" --op and',
     '<%= config.bin %> <%= command.id %> "the wine" --and "the menu"',
+    '<%= config.bin %> <%= command.id %> "the door is locked" --status verified --context msg_abc123 --ttl 3600',
+    '<%= config.bin %> <%= command.id %> "the door is locked" --ttl none',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     ...stateIdFlag,
     ...asFlag,
+    ...ttlFlag,
     value: Flags.string({description: 'Its new value: JSON when it is JSON, text otherwise.'}),
     key: Flags.string({description: 'Rename it to this key; its edges, tasks and messages follow.'}),
     kind: Flags.string({description: 'What it is: goal, condition, fact (stated by an authority) or test.', options: ['goal', 'condition', 'fact', 'test']}),
@@ -75,9 +79,18 @@ export default class PremiseEdit extends ReplyCommand {
       op: flags.op,
       and: flags.and,
       or: flags.or,
+      ttl_seconds: this.ttl(flags.ttl),
       author: authorOf(flags),
     })
     if (!Object.keys(body).some((k) => k !== 'author')) this.error('Nothing to change: give a field to change, or --note.')
     return this.reply(client, 'PATCH', this.itemPath(id, args.key), {body})
+  }
+
+  private ttl(raw: string | undefined): number | null | undefined {
+    try {
+      return ttlOf(raw)
+    } catch (err) {
+      this.error((err as Error).message)
+    }
   }
 }

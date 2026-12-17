@@ -71,7 +71,7 @@ import {conversationHint, parsePremises, parseDependsOn, premiseValue, conversat
 import {choicesLines, choicesHint} from '../dist/choices.js'
 import {spentText, Loop, rankQuestion} from '../dist/loop.js'
 import {causalSpec, causalLines, causalHeaderLines, partsOf} from '../dist/causal-state.js'
-import {readingLines} from '../dist/foreman.js'
+import {readingLines, ttlOf} from '../dist/foreman.js'
 import {partLines} from '../dist/state-parts.js'
 import {compileHint, hintFace, serverFaceArg, shownFace} from '../dist/utils.js'
 import {mediaLines, mediaOf} from '../dist/media.js'
@@ -2383,6 +2383,14 @@ async function conversationsOverHttp() {
         context: [{id: 'dec_h1'}, {type: 'note', text: 'a paraphrase'}], said: 'msg_h3'})
     await runIn(dir, ['state:edit', 'q', '--status', 'verified', '--context', 'msg_h4', '--complete'])
     eq('state:edit: a result with its evidence by reference, and complete', last('/v1/states/fs_1/items/q'), {status: 'verified', context: [{id: 'msg_h4'}], complete: true})
+    // #2515: --ttl, seconds or none (null), on add and edit
+    await runIn(dir, ['state:add', 'lock', 'Checked by hand', '--kind', 'test', '--status', 'verified', '--ttl', '3600'])
+    eq('state:add --ttl: sent as ttl_seconds', last('/v1/states/fs_1/items'), {type: 'premise', key: 'lock', value: 'Checked by hand', kind: 'test', status: 'verified', ttl_seconds: 3600})
+    await runIn(dir, ['state:edit', 'lock', '--ttl', 'none'])
+    eq('state:edit --ttl none: sent as null (never expires)', last('/v1/states/fs_1/items/lock'), {ttl_seconds: null})
+    seen.length = 0
+    r = await runIn(dir, ['state:edit', 'lock', '--ttl', '1h'])
+    eq('state:edit --ttl: not a number of seconds is refused before sending', [r.code !== 0, /--ttl is a number of seconds/.test(r.out), seen.length], [true, true, 0])
     // #2409, #2411: a key of only dots, or with [[ or ]], is refused before any request, in every command that names one
     for (const [name, args] of [
       ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
@@ -2956,6 +2964,12 @@ await decideWithoutTerminal()
   eq('device sign-in checks', r.status, 0)
   fs.rmSync(home, {recursive: true, force: true})
 }
+
+// --- #2515: a premise's TTL --------------------------------------------------
+eq('ttl: seconds, none, unset', [ttlOf('3600'), ttlOf('none'), ttlOf(' None '), ttlOf(undefined)], [3600, null, null, undefined])
+eq('ttl: anything else is refused', [() => ttlOf('1h'), () => ttlOf('-5'), () => ttlOf('')].map((f) => { try { f(); return 'ok' } catch { return 'refused' } }), ['refused', 'refused', 'refused'])
+eq('reading: a TTL shows when the verification stops holding', readingLines({reading: {key: 'k', verified_until: '2026-12-17T18:36:27.685528+00:00'}}), ['verified until 2026-12-17 18:36:27 UTC'])
+eq('reading: no TTL, no line', readingLines({reading: {key: 'k', verified_until: null}}), [])
 
 // --- feeds: disable, enable, a pull that skips a disabled feed, and --stage (#2532) ---
 async function feedDisable() {
