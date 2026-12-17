@@ -90,7 +90,18 @@ export interface CircuitOptions {
   log?: (line: string) => void
   /** batches run at once (default 3) */
   parallel?: number
+  /** send oauth_only, so a call runs on the linked ChatGPT plan or fails, and never bills credits */
+  oauthOnly?: boolean
+  /**
+   * Answers a harness already gave (feed:pull --apply), by step and batch index. When set, no model is
+   * called: each step takes its answer here and is checked exactly as a model's would be.
+   */
+  answers?: (step: Step, batch: number) => Record<string, unknown>
 }
+
+export type Step = 'route' | 'separate' | 'extract'
+/** characters per batch, as rendered for routing */
+export const BUDGET = 24_000
 
 const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n) + ' [...]' : t)
 const render = (c: FeedChunk, perMessage: number) =>
@@ -128,12 +139,13 @@ function parseJson(text: string): unknown {
   }
 }
 
-async function ask(o: CircuitOptions, s: CircuitState, system: string, user: string): Promise<Record<string, unknown>> {
+async function ask(o: CircuitOptions, s: CircuitState, step: Step, system: string, user: string): Promise<Record<string, unknown>> {
+  if (o.answers) return o.answers(step, s.batch)
   let last: unknown
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       // The responses route: with ChatGPT linked it is the one that runs on the person's plan.
-      const r = await o.client.post('/v1/responses', {body: {model: o.model, instructions: system, input: user, store: false}}) as Record<string, unknown>
+      const r = await o.client.post('/v1/responses', {body: {model: o.model, instructions: system, input: user, store: false, ...(o.oauthOnly ? {oauth_only: true} : {})}}) as Record<string, unknown>
       const out = (r.output as Array<{type?: string; content?: Array<{type?: string; text?: string}>}> | undefined) ?? []
       const text = typeof r.output_text === 'string' ? r.output_text
         : out.filter((x) => x.type === 'message').flatMap((x) => x.content ?? []).map((c) => c.text ?? '').join('')
@@ -178,12 +190,47 @@ An open loop has a side: open_loop_on_self when someone is waiting on SELF to an
 Name the people; never write "the recipient" or "someone" when the conversation shows who.
 Answer with JSON only: {"evidence":[{"kind":"promise"|"plan"|"booking"|"open_loop_on_self"|"open_loop_on_other"|"deadline"|"fact","text":"<one plain sentence>","people":["<names>"],"date":"<YYYY-MM-DD it happened>","due":"<YYYY-MM-DD, if any>","sources":["<line ids>"],"quote":"<SELF's exact words, if short and telling>"}]}. Leave out anything older than a year unless it is dated in the future. An empty list is a fine answer.`
 
+/** Each step's instructions. */
+export function systemOf(step: Step, self: string, today: string): string {
+  return step === 'route' ? ROUTE_SYSTEM(self) : step === 'separate' ? SEPARATE_SYSTEM(self) : EXTRACT_SYSTEM(self, today)
+}
+/** How much of each message a step reads. */
+const WIDTH: Record<Step, number> = {route: 400, separate: 1500, extract: 1200}
+/** One conversation as a step reads it. A step's input is its conversations' parts joined by a blank line. */
+export const partOf = (step: Step, c: FeedChunk) => render(c, WIDTH[step])
+const inputOf = (step: Step, cs: FeedChunk[]) => cs.map((c) => partOf(step, c)).join('\n\n')
+
+/**
+ * The work of a pull without its answers (feed:pull --plan): each step's instructions, and per batch
+ * the route input and every conversation's part for separate and extract. Which parts those two read
+ * depends on route's answer: separate reads each conversation routed to style or compile (or that route
+ * left out), extract each routed to the state, both in batch order, joined by a blank line.
+ */
+export function planOf(chunks: FeedChunk[], self: string, today = new Date().toISOString().slice(0, 10), budget = BUDGET) {
+  const parts = (step: Step, b: FeedChunk[]) => b.map((c) => ({key: c.key, text: partOf(step, c)}))
+  return {
+    system: {route: systemOf('route', self, today), separate: systemOf('separate', self, today), extract: systemOf('extract', self, today)},
+    batches: batches(chunks, budget).map((b) => ({route: inputOf('route', b), separate: parts('separate', b), extract: parts('extract', b)})),
+  }
+}
+
+/** Answers from a file (feed:pull --apply): an object as the step asks for, or the model's raw text. */
+export function recorded(answers: unknown[]): (step: Step, batch: number) => Record<string, unknown> {
+  return (step, k) => {
+    const a = (answers[k] as Record<string, unknown> | undefined)?.[step]
+    if (a === undefined || a === null) throw new Error(`batch ${k + 1} has no ${step} answer, and that step has conversations to read`)
+    const v = typeof a === 'string' ? parseJson(a) : a
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`batch ${k + 1}: the ${step} answer is not a JSON object`)
+    return v as Record<string, unknown>
+  }
+}
+
 /** The steps for one batch: route, separate, extract. */
 function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string): Graph<CircuitState> {
   return new Graph<CircuitState>()
     .node('route', async (s) => {
       const b = s.batches[s.batch]
-      const r = await ask(o, s, ROUTE_SYSTEM(o.self), b.map((c) => render(c, 400)).join('\n\n'))
+      const r = await ask(o, s, 'route', systemOf('route', o.self, today), inputOf('route', b))
       const got = new Map(((r.routes as Route[] | undefined) ?? []).map((x) => [x.key, x]))
       const routes = b.map((c) => {
         const x = got.get(c.key)
@@ -199,7 +246,7 @@ function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string
       const routed = new Map(s.routes.map((r) => [r.key, r]))
       const toFace = b.filter((c) => routed.get(c.key)?.style || routed.get(c.key)?.compile)
       if (!toFace.length) return {}
-      const r = await ask(o, s, SEPARATE_SYSTEM(o.self), toFace.map((c) => render({...c, messages: c.messages}, 1500)).join('\n\n'))
+      const r = await ask(o, s, 'separate', systemOf('separate', o.self, today), inputOf('separate', toFace))
       const changes = new Map(((r.changes as Array<{id: string; action: string; text?: string; why?: string}> | undefined) ?? []).map((x) => [x.id, x]))
       const flagged = [...s.flagged]
       const cleaned = toFace.map((c) => ({...c, messages: c.messages.flatMap((m): FeedMessage[] => {
@@ -219,7 +266,7 @@ function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string
       const routed = new Map(s.routes.map((r) => [r.key, r]))
       const toState = b.filter((c) => routed.get(c.key)?.state)
       if (!toState.length) return {}
-      const r = await ask(o, s, EXTRACT_SYSTEM(o.self, today), toState.map((c) => render(c, 1200)).join('\n\n'))
+      const r = await ask(o, s, 'extract', systemOf('extract', o.self, today), inputOf('extract', toState))
       const found = (r.evidence as Evidence[] | undefined) ?? []
       say(foundNote(found))
       return {evidence: [...s.evidence, ...found]}
@@ -229,7 +276,7 @@ function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string
 
 /** Build the circuit for one pull: read, then every batch, up to three at once. */
 export function pullCircuit(o: CircuitOptions): Graph<CircuitState> {
-  const budget = o.budget ?? 24_000
+  const budget = o.budget ?? BUDGET
   const today = new Date().toISOString().slice(0, 10)
   const say = o.log ?? (() => {})
   const width = o.parallel ?? 3
