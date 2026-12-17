@@ -3057,6 +3057,36 @@ async function feedDisable() {
 }
 await feedDisable()
 
+// --- feed:pull's circuit: batches side by side, each step says what it found ---
+async function feedNotes() {
+  const {pullCircuit, emptyState, foundNote} = await import('../dist/feeds/circuit.js')
+  const chunk = (k) => ({feed: 'imessage', key: `imessage:c${k}`, title: `chat ${k}`, medium: 'text message', solo: false,
+    messages: [{id: `m${k}`, at: '2026-12-10T10:00:00Z', self: true, who: 'Self', text: 'x'.repeat(9000)}]})
+  let live = 0, peak = 0
+  const client = {post: async (_path, {body}) => {
+    live++; peak = Math.max(peak, live)
+    await new Promise((r) => setTimeout(r, 20))
+    live--
+    const keys = [...body.input.matchAll(/imessage:c\d+/g)].map((m) => m[0])
+    const sys = body.instructions
+    const answer = sys.startsWith('You sort') ? {routes: keys.map((key) => ({key, style: true, compile: false, state: true}))}
+      : sys.startsWith('You prepare') ? {changes: []}
+      : {evidence: [{kind: 'promise', text: 'p'}, {kind: 'deadline', text: 'd'}, {kind: 'open_loop_on_other', text: 'w'}]}
+    return {output_text: JSON.stringify(answer), usage: {total_tokens: 10}}
+  }}
+  const said = []
+  const s = await pullCircuit({client, model: 'm', self: 'Self', budget: 300, log: (l) => said.push(l)}).run('read', emptyState([1, 2, 3, 4].map(chunk)))
+  eq('circuit: four batches, every batch read', [s.routes.length, s.evidence.length, s.calls], [4, 12, 12])
+  eq('circuit: batches run side by side, three at most', peak, 3)
+  eq('circuit: routes kept in batch order', s.routes.map((r) => r.key), ['imessage:c1', 'imessage:c2', 'imessage:c3', 'imessage:c4'])
+  eq('circuit: the route step says what it found', said.includes('Read 1 conversation: 1 bear on your plans, 1 show how you write'), true)
+  eq('circuit: the extract step says what it found', said.includes("Found 1 promise, 1 deadline and 1 thing you're waiting on"), true)
+  eq('circuit: progress counts batches done', said.filter((l) => /^batch \d+ of 4 done$/.test(l)).length, 4)
+  eq('foundNote: plurals and nothing', [foundNote([{kind: 'promise'}, {kind: 'promise'}, {kind: 'open_loop_on_self'}]), foundNote([])],
+    ['Found 2 promises and 1 thing waiting on you', 'Nothing here bears on your plans'])
+}
+await feedNotes()
+
 // --- state:thing:feed: what a check records, and the scheduler entry ----------
 {
   eq('feed: every', [parseEvery('15m'), parseEvery('6h'), parseEvery('1d'), parseEvery('0s'), parseEvery('5'), parseEvery('x')], [900, 21600, 86400, 0, undefined, undefined])
