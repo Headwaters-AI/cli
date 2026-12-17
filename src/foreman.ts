@@ -192,6 +192,7 @@ export function readingLines(data: Record<string, unknown>): string[] {
   for (const r of one as Array<Record<string, unknown>>) {
     if (!r || typeof r !== 'object') continue
     if (r.was !== undefined && r.was !== null) out.push(`was: ${shown(r.was)}`)
+    if (typeof r.verified_until === 'string') out.push(`verified until ${r.verified_until.slice(0, 19).replace('T', ' ')} UTC`)
   }
   const reopened = (data.reopened as string[] | undefined) ?? (one.length === 1 ? ((one[0] as Record<string, unknown>).reopened as string[] | undefined) : undefined) ?? []
   if (reopened.length > 0) out.push(`Reopened by this: ${reopened.map((k) => (/^dec_/.test(k) ? k : JSON.stringify(k))).join(', ')}. Run the tests among them again.`)
@@ -203,6 +204,20 @@ export function itemPath(id: string, key: string): string {
   const why = keyProblem(key)
   if (why) throw new Error(why)
   return `${CONVERSATIONS_PATH}/${seg(id)}/items/${seg(key)}`
+}
+
+/** --ttl: how long a verification of the premise holds, in seconds, or `none` (never expires: sent as null). */
+export function ttlOf(raw: string | undefined): number | null | undefined {
+  if (raw === undefined) return undefined
+  if (raw.trim().toLowerCase() === 'none') return null
+  if (!/^\d+$/.test(raw.trim())) throw new Error(`--ttl is a number of seconds, or none (${raw})`)
+  return Number(raw.trim())
+}
+
+export const ttlFlag = {
+  ttl: Flags.string({description: 'How long a verification of it holds, in seconds (1 to 31622400, 366 days). Once that ' +
+    'long has passed since it was last verified, it reads as expired and counts as not verified until it is verified ' +
+    'again. none: it never expires (the default).'}),
 }
 
 /** Drop undefined fields: the routes refuse fields they do not take, and unset is not null. */

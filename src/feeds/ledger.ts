@@ -9,7 +9,7 @@
  *                                              verifies it once the evidence is worked into the state
  *
  * A pull tasks its feed's premise first: the task's lease keeps a second machine from importing the
- * same feed at once. A premise TTL, where the server has it, lets a feed go stale on its own.
+ * same feed at once. The premise's TTL lets a feed go stale on its own.
  */
 import {HwAPIError, HwClient} from '../client.js'
 import {seg} from '../utils.js'
@@ -58,11 +58,6 @@ async function premise(client: HwClient, stateId: string, key: string): Promise<
 
 async function write(client: HwClient, method: 'POST' | 'PATCH', p: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const r = await client.stateReply(method, p, {body})
-  // a server without premise TTLs refuses the field: write the rest
-  if (!r.ok && 'ttl_seconds' in body && /ttl/i.test(JSON.stringify(r.data))) {
-    const {ttl_seconds: _drop, ...rest} = body
-    return write(client, method, p, rest)
-  }
   if (!r.ok) throw new Error(String(r.data.text ?? r.data.error ?? JSON.stringify(r.data)).slice(0, 400))
   return r.data
 }
