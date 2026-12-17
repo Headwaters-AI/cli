@@ -52,8 +52,8 @@ export default class FeedPull extends BaseCommand {
     'Sorting in your own agent: --plan reads the feed as a pull would and prints the work as JSON, calling no model ' +
     'and writing nothing: {"feed","face","plan","items","conversations","system":{"route","separate","extract"},' +
     '"batches":[{"route":"<input>","separate":[{"key","text"}],"extract":[{"key","text"}]}]}. For each batch, ask the ' +
-    'model with system.route and the batch\'s route input. Then, from the conversations route sent to style or compile ' +
-    '(or left out), join their separate texts in order with a blank line and ask with system.separate; from those it ' +
+    'model with system.route and the batch\'s route input; its answer must name each of the batch\'s conversations once, ' +
+    'by its key. Then, from the conversations route sent to style or compile, join their separate texts in order with a blank line and ask with system.separate; from those it ' +
     'sent to the state, join their extract texts the same way and ask with system.extract. Skip a step with no ' +
     'conversations. Then --apply <file> (or - for stdin) with {"plan":"<plan>","batches":[{"route":{"routes":[...]},' +
     '"separate":{"changes":[...]},"extract":{"evidence":[...]}}]}, one entry per batch in order, each answer the JSON ' +

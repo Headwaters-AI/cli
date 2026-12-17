@@ -203,8 +203,7 @@ const inputOf = (step: Step, cs: FeedChunk[]) => cs.map((c) => partOf(step, c)).
 /**
  * The work of a pull without its answers (feed:pull --plan): each step's instructions, and per batch
  * the route input and every conversation's part for separate and extract. Which parts those two read
- * depends on route's answer: separate reads each conversation routed to style or compile (or that route
- * left out), extract each routed to the state, both in batch order, joined by a blank line.
+ * depends on route's answer: separate reads each conversation routed to style or compile, extract each routed to the state, both in batch order, joined by a blank line.
  */
 export function planOf(chunks: FeedChunk[], self: string, today = new Date().toISOString().slice(0, 10), budget = BUDGET) {
   const parts = (step: Step, b: FeedChunk[]) => b.map((c) => ({key: c.key, text: partOf(step, c)}))
