@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+
+`hwai feed:pull` can let your own agent do the sorting, and a scheduled sync never bills credits.
+
+- `feed:pull <feed> --plan` reads the feed and prints the sorting work as JSON: the instructions for each step and each batch's conversations. It sends nothing and moves nothing.
+- Your agent answers each step with its own model, on your own plan, and `feed:pull <feed> --apply <file|->` finishes the pull from those answers: it checks them, then writes to your state and face as a normal pull does. Pass `-` to send the answers on standard input, so nothing from your messages is written to a file. A plan the feed has moved past is refused.
+- `--unattended` is for a schedule: with ChatGPT linked it sorts on your ChatGPT plan, and never falls back to credits; without it, it calls no model, leaves the feed due and says so.
+
 ## 0.3.3
 
 `hwai feed:pull` says what it found as it goes, and reads faster.
