@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5
+
+Proposed goals.
+
+- `state:add KEY VALUE --kind goal --status proposed` adds a goal that is only suggested. Nothing works on it, and it is not part of the state's progress, until you accept it.
+- `state:edit KEY --status stated` accepts (spawns) it, with no `--said`. It then becomes an ordinary goal and keeps its words and refs.
+- `state:delete KEY` dismisses it.
+
 ## 0.3.4
 
 `hwai feed:pull` can let your own agent do the sorting, and a scheduled sync never bills credits.
