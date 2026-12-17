@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3
+
+`hwai feed:pull` says what it found as it goes, and reads faster.
+
+- Each step now reports what it found, for example "Read 10 conversations: 8 bear on your plans, 10 show how you write" and "Found 3 plans, 1 thing waiting on you and 2 things you're waiting on".
+- One item per matter: a booking, a promise and an open loop about the same thing come back as one item, an open loop says who is waiting on whom, and people are named.
+- Batches are read three at a time, so a pull takes about half as long. A failed batch stops the rest, and a rate limit waits before trying again.
+
 ## 0.3.2
 
 A face can now be fed from the person's own writing where it already lives, and a premise can say how long a check of it holds.
