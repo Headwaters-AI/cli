@@ -3089,6 +3089,16 @@ async function feedNotes() {
 }
 await feedNotes()
 
+// --- a route answer names exactly the batch's conversations ---
+{
+  const {routeKeysWrong} = await import('../dist/feeds/circuit.js')
+  eq('route keys: exact is fine', routeKeysWrong(['a', 'b'], ['b', 'a']), undefined)
+  eq('route keys: unknown, missing and twice are each named', [routeKeysWrong(['a', 'b'], ['a', 'c']), routeKeysWrong(['a', 'b'], ['a']), routeKeysWrong(['a'], ['a', 'a'])],
+    ["names 1 conversation the batch does not have, leaves out 1 of the batch's: it must name each of the batch's 2 conversations once, by its key",
+      "leaves out 1 of the batch's: it must name each of the batch's 2 conversations once, by its key",
+      "names 1 twice: it must name each of the batch's 1 conversations once, by its key"])
+}
+
 // --- feed:pull --plan, --apply and --unattended (#2535): the harness sorts, a schedule never bills ---
 async function feedPlanApply() {
   const KEY = 'the Agent sessions feed is up to date'
@@ -3214,6 +3224,13 @@ async function feedPlanApply() {
     const partial = {...answers, batches: answers.batches.map(({separate: _s, ...b}) => b)}
     r = await run(['feed:pull', 'sessions', '--apply', '-', '--json'], JSON.stringify(partial))
     eq('apply: a missing step is refused, the cursor stays', [r.code, /has no separate answer/.test(json(r)?.feeds?.[0]?.error ?? ''), premise.value,
+      writes.some(([, p]) => p.includes('/upload') || p.endsWith('/items'))], [1, true, START, false])
+    // a route answer with a key changed is refused before anything is written: the conversation would be lost
+    reset()
+    const renamed = {...answers, batches: answers.batches.map((b, i) => i ? b : {...b, route: {routes: b.route.routes.map((x, j) => j ? x : {...x, key: `${x.key}-x`})}})}
+    r = await run(['feed:pull', 'sessions', '--apply', '-', '--json'], JSON.stringify(renamed))
+    eq('apply: a route answer with a key that is not the batch\'s is refused, nothing written', [r.code,
+      /route answer names 1 conversation the batch does not have, leaves out 1 of the batch's/.test(json(r)?.feeds?.[0]?.error ?? ''), premise.value,
       writes.some(([, p]) => p.includes('/upload') || p.endsWith('/items'))], [1, true, START, false])
     r = await run(['feed:pull', 'sessions', '--apply', '-'], JSON.stringify({batches: []}))
     eq('apply: answers with no plan are refused', [r.code !== 0, /carry no plan/.test(r.stderr)], [true, true])
