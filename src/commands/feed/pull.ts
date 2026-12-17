@@ -1,12 +1,41 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
 import os from 'node:os'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
-import {emptyState, pullCircuit} from '../../feeds/circuit.js'
+import {batches, BUDGET, emptyState, planOf, pullCircuit, recorded} from '../../feeds/circuit.js'
 import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
 import {compileChunk, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
-import type {FeedChunk, FeedSettings, FeedType} from '../../feeds/types.js'
+import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
+import {chatgptLinked} from '../../style.js'
+
+/** What --plan pins, so --apply reads the same items: the person's label, the window's start, how many items. */
+interface PlanToken {
+  self: string
+  since: string
+  items: number
+  /** the read, hashed: the feed, the face's state, the cursor it started from, and every message */
+  hash: string
+}
+const encode = (p: PlanToken) => Buffer.from(JSON.stringify(p)).toString('base64url')
+function decode(token: unknown): PlanToken | undefined {
+  try {
+    const p = JSON.parse(Buffer.from(String(token), 'base64url').toString('utf8')) as PlanToken
+    return typeof p.self === 'string' && typeof p.since === 'string' && Number.isInteger(p.items) && typeof p.hash === 'string' ? p : undefined
+  } catch {
+    return undefined
+  }
+}
+function readHash(t: FeedType, stateId: string, self: string, settings: FeedSettings, chunks: FeedChunk[]): string {
+  return crypto.createHash('sha256').update(JSON.stringify({feed: t.id, state: stateId, self,
+    cursor: {imported_through: settings.imported_through ?? null, position: settings.position ?? null}, chunks})).digest('hex')
+}
+
+export const WAITING = 'Waiting for your agent to sort. Link ChatGPT to sort overnight for free.'
+
+type Mode = {kind: 'pull'} | {kind: 'plan'} | {kind: 'apply'; token: PlanToken; answers: unknown[]}
 
 export default class FeedPull extends BaseCommand {
   static description =
@@ -19,13 +48,29 @@ export default class FeedPull extends BaseCommand {
     'import the same feed at once, and the premise records how far it has read. A disabled feed (hwai feed:disable) is ' +
     'skipped. --stock reads and counts only: no ' +
     'model, nothing sent. The sorting model is billed at its listed price (free on a linked ChatGPT plan for ' +
-    'eligible models); compiles at the compile price.'
+    'eligible models); compiles at the compile price.\n\n' +
+    'Sorting in your own agent: --plan reads the feed as a pull would and prints the work as JSON, calling no model ' +
+    'and writing nothing: {"feed","face","plan","items","conversations","system":{"route","separate","extract"},' +
+    '"batches":[{"route":"<input>","separate":[{"key","text"}],"extract":[{"key","text"}]}]}. For each batch, ask the ' +
+    'model with system.route and the batch\'s route input. Then, from the conversations route sent to style or compile ' +
+    '(or left out), join their separate texts in order with a blank line and ask with system.separate; from those it ' +
+    'sent to the state, join their extract texts the same way and ask with system.extract. Skip a step with no ' +
+    'conversations. Then --apply <file> (or - for stdin) with {"plan":"<plan>","batches":[{"route":{"routes":[...]},' +
+    '"separate":{"changes":[...]},"extract":{"evidence":[...]}}]}, one entry per batch in order, each answer the JSON ' +
+    'its step asks for (or the model\'s raw text). --apply checks the answers as a model\'s are checked and finishes ' +
+    'the pull; it refuses a plan the feed has moved past. Keep neither file: both hold your messages.\n\n' +
+    '--unattended is for a schedule: it never bills credits. With ChatGPT linked it sorts there (oauth_only); ' +
+    'without a link it calls no model, leaves the feed due and its cursor where it was, and says it is waiting for ' +
+    'your agent.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> imessage --stock',
     '<%= config.bin %> <%= command.id %> --all',
     '<%= config.bin %> <%= command.id %> --all --compile --max-compile-tokens 200000',
     '<%= config.bin %> <%= command.id %> --all --stage',
+    '<%= config.bin %> <%= command.id %> imessage --plan > plan.json',
+    '<%= config.bin %> <%= command.id %> imessage --apply answers.json --stage',
+    '<%= config.bin %> <%= command.id %> --all --unattended',
   ]
 
   static flags = {
@@ -40,6 +85,9 @@ export default class FeedPull extends BaseCommand {
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
     ttl: Flags.integer({description: `Seconds a pull keeps the feed "up to date" (default ${DEFAULT_TTL}, six and a half hours).`, default: DEFAULT_TTL}),
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
+    plan: Flags.boolean({description: 'Print the sorting work as JSON for your own agent to answer: no model, nothing sent, the cursor stays.', default: false}),
+    apply: Flags.string({description: 'Finish a pull with your agent\'s answers to --plan (a file, or - for stdin).'}),
+    unattended: Flags.boolean({description: 'For a scheduled run: never bill credits. Sorts on a linked ChatGPT plan, or waits for your agent.', default: false}),
   }
 
   static args = {
@@ -50,6 +98,22 @@ export default class FeedPull extends BaseCommand {
     const {args, flags} = await this.parse(FeedPull)
     if (!args.feed && !flags.all) this.error('Name a feed, or pass --all.')
     if (flags.stage && flags.compile) this.error('--stage and --compile cannot be used together: --stage uploads without compiling.')
+    const sorted = [flags.plan && '--plan', flags.apply !== undefined && '--apply', flags.stock && '--stock', flags.unattended && '--unattended'].filter(Boolean)
+    if (sorted.length > 1) this.error(`${sorted.join(' and ')} cannot be used together.`)
+    if ((flags.plan || flags.apply !== undefined) && (flags.all || !args.feed)) this.error('--plan and --apply take one feed, by name.')
+    let mode: Mode = flags.plan ? {kind: 'plan'} : {kind: 'pull'}
+    if (flags.apply !== undefined) {
+      let answers: Record<string, unknown>
+      try {
+        answers = JSON.parse(flags.apply === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.apply, 'utf8')) as Record<string, unknown>
+      } catch (err) {
+        this.error(`--apply: could not read the answers: ${(err as Error).message}`)
+      }
+      const token = decode(answers?.plan)
+      if (!token) this.error('--apply: the answers carry no plan. Copy "plan" from the --plan output into them.')
+      if (!Array.isArray(answers.batches)) this.error('--apply: the answers have no "batches" list.')
+      mode = {kind: 'apply', token, answers: answers.batches}
+    }
     const client = this.makeClient(flags)
     let face
     try {
@@ -57,7 +121,7 @@ export default class FeedPull extends BaseCommand {
     } catch (err) {
       this.error((err as Error).message)
     }
-    const self = flags.self ?? face.name
+    const self = flags.self ?? (mode.kind === 'apply' ? mode.token.self : face.name)
     const types: FeedType[] = []
     if (flags.all) {
       for (const f of await connected(client, face.stateId)) {
@@ -73,8 +137,17 @@ export default class FeedPull extends BaseCommand {
     const say = (line: string) => {
       if (!this.jsonEnabled()) process.stderr.write(line + '\n')
     }
+    let link: Promise<boolean | undefined> | undefined
+    // asked once, and only when an unattended pull has something to sort
+    const linked = () => (link ??= chatgptLinked(client))
+    if (mode.kind === 'plan') {
+      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked)
+      if (!this.jsonEnabled()) this.log(JSON.stringify(r, null, 2))
+      if (!r.ok) process.exitCode = 1
+      return r
+    }
     const results = []
-    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say))
+    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked))
     if (!this.jsonEnabled()) for (const r of results) this.log(r.summary)
     // a feed that stopped fails the command, so a caller never builds on a pull that did not happen
     if (results.some((r) => !r.ok)) process.exitCode = 1
@@ -82,8 +155,8 @@ export default class FeedPull extends BaseCommand {
   }
 
   private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
-    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl: number; limit?: number},
-    say: (l: string) => void) {
+    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl: number; limit?: number; unattended: boolean},
+    say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
     if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
     if (settings.disabled) {
@@ -93,8 +166,11 @@ export default class FeedPull extends BaseCommand {
     const problem = t.problem()
     if (problem) return {feed: t.id, ok: false, error: problem, summary: `${t.title}: not readable here. ${problem}`}
     const days = Number(/^(\d+)d$/.exec(settings.window ?? '365d')?.[1] ?? 365)
-    const since = new Date(Date.now() - days * 86_400_000).toISOString()
-    const read = t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit: flags.limit})
+    // --apply reads what its plan read: the same window, and as many items (new ones wait for the next pull)
+    const since = mode.kind === 'apply' ? mode.token.since : new Date(Date.now() - days * 86_400_000).toISOString()
+    const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
+    const read: ReadResult = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
+      : t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit})
     const chunks: FeedChunk[] = read.chunks
 
     if (flags.stock) {
@@ -114,13 +190,35 @@ export default class FeedPull extends BaseCommand {
           `${ats[0] ? `, ${ats[0].slice(0, 10)} to ${ats.at(-1)?.slice(0, 10)}` : ''}.`}
     }
 
+    const hash = readHash(t, face.stateId, self, settings, chunks)
+    if (mode.kind === 'plan') {
+      const plan = encode({self, since, items: read.counts.read ?? 0, hash})
+      return {feed: t.id, face: face.alias, ok: true, plan, items: read.counts.read ?? 0, conversations: chunks.length, ...planOf(chunks, self),
+        summary: `${t.title}: ${chunks.length} conversations to sort`}
+    }
+    if (mode.kind === 'apply') {
+      if (mode.token.hash !== hash) {
+        return {feed: t.id, ok: false, error: 'stale',
+          summary: `${t.title}: the feed has moved since --plan (another pull ran, or what it read changed), so these answers no longer match. Run --plan again.`}
+      }
+      const want = batches(chunks, BUDGET).length
+      if (mode.answers.length !== want) {
+        return {feed: t.id, ok: false, error: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
+      }
+    }
+    // a schedule never bills credits: with no ChatGPT link (or none it can see) the sorting waits for the person's agent
+    if (flags.unattended && chunks.length && await linked() !== true) {
+      return {feed: t.id, ok: true, skipped: 'waiting', waiting: chunks.length, summary: `${t.title}: ${WAITING}`}
+    }
+
     const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
     if (!await lease(client, face.stateId, t, who, 3600)) {
       return {feed: t.id, ok: false, error: 'held', summary: `${t.title}: another pull is running for ${face.alias}; try later.`}
     }
     try {
       say(`${t.title}: ${chunks.length} conversations to sort`)
-      const s = await pullCircuit({client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`)}).run('read', emptyState(chunks))
+      const s = await pullCircuit({client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended,
+        answers: mode.kind === 'apply' ? recorded(mode.answers) : undefined}).run('read', emptyState(chunks))
 
       // style: everyday writing per medium (agent prompts are not a medium of their own)
       const media = new Map<string, FeedChunk[]>()
@@ -148,7 +246,7 @@ export default class FeedPull extends BaseCommand {
         `${evidence} evidence messages, ${s.flagged.length} flagged.`
       await finish(client, face.stateId, t, next, run, who, flags.ttl)
       return {feed: t.id, ok: true, counts: next.counts, imported_through: next.imported_through,
-        sorting: {calls: s.calls, tokens: s.tokens, model: flags.model},
+        sorting: {calls: s.calls, tokens: s.tokens, model: mode.kind === 'apply' ? 'your agent' : flags.model},
         compile: {started: flags.compile, staged: flags.stage, worth: worth.length, within_ceiling: take.length, deferred: left.length, tokens,
           items: compiled.map((c) => ({title: c.title, id: c.id, type: c.type, tokens: c.tokens}))},
         flagged: s.flagged, summary: `${t.title}: ${run}`}
