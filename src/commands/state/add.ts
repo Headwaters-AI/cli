@@ -20,6 +20,7 @@ export default class PremiseAdd extends ReplyCommand {
     '<%= config.bin %> <%= command.id %> "the venue" "Where we meet" --needs \'"the hotel" | "the town hall"\' --context dec_h1',
     '<%= config.bin %> <%= command.id %> "each guest can eat each dish" "Pass if ..." --kind test --and "the dinner is planned" --reads "the menu,the guests"',
     '<%= config.bin %> <%= command.id %> "the door is locked" "Checked by hand" --kind test --status verified --ttl 3600',
+    '<%= config.bin %> <%= command.id %> "the beta is launched" "Launch the beta by March" --kind goal --status proposed',
     '<%= config.bin %> <%= command.id %> --jsonl premises.jsonl',
   ]
 
@@ -39,7 +40,7 @@ export default class PremiseAdd extends ReplyCommand {
     context: Flags.string({description: 'What it was written from, by reference: the id of a log item (msg_, dec_, cho_, opt_, a tool result) (repeatable). Free text is sent as a note. An id not in the log is a 404.', multiple: true}),
     note: Flags.string({description: 'Free text it was written from (a paraphrase or a remark), kept in its context as a note.'}),
     role: Flags.string({description: 'Deprecated: the older name of --kind (goal or test).', options: ['goal', 'test'], hidden: true, exclusive: ['kind']}),
-    status: Flags.string({description: 'verified, refuted or open (older words, stated, assumed, unresolved, invalidated, still work).'}),
+    status: Flags.string({description: 'verified, refuted or open (older words, stated, assumed, unresolved, invalidated, still work). A goal added with proposed is only suggested: nothing works on it until it is spawned (state:edit --status stated), and state:delete dismisses it.'}),
     origin: Flags.string({description: 'Deprecated: use --kind (fact for an authority\'s word, condition otherwise).', hidden: true, exclusive: ['kind']}),
     description: Flags.string({description: 'What the premise is, in a line.'}),
     said: Flags.string({description: 'An authority\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),

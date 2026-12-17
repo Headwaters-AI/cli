@@ -39,7 +39,7 @@ export default class PremiseEdit extends ReplyCommand {
     reads: Flags.string({description: 'Replace what a test checks: premise keys, comma separated (repeatable).', multiple: true}),
     context: Flags.string({description: 'What it was changed from, by reference: the id of a log item (msg_, dec_, cho_, opt_, a tool result) (repeatable). Free text is sent as a note.', multiple: true}),
     complete: Flags.boolean({description: 'Mark its refinement complete (--no-complete: not yet).', allowNo: true}),
-    status: Flags.string({description: 'verified, refuted or open. A test: its result. Any other premise: an authority\'s verdict, with --said. (stated, assumed, unresolved, invalidated still work.)'}),
+    status: Flags.string({description: 'verified, refuted or open. A test: its result. Any other premise: an authority\'s verdict, with --said. (stated, assumed, unresolved, invalidated still work.) A proposed goal: stated spawns it, with no --said.'}),
     description: Flags.string({description: 'What the premise is, in a line.'}),
     await: Flags.string({description: 'What it waits on: authority, environment, a test\'s key, or none.'}),
     tested: Flags.string({description: 'With --status on a test: the candidate the run was on.'}),
