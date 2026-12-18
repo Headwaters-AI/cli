@@ -1,21 +1,34 @@
 /**
- * Signing in by device code (RFC 8628): `hwai account:login --device`.
+ * Signing in through the website, two ways:
  *
- * The CLI registers itself once per API, asks for a device code, shows the
- * person a short code and a link, and waits while they approve on the website.
- * What comes back is an access token (an hour) and a refresh token (30 days)
- * that changes every time it is used.
+ * - In the browser (`hwai account:login` with no account): the CLI listens on
+ *   this computer (127.0.0.1, a free port), opens the website, and the person
+ *   approves there; the website sends the browser back to the listener with a
+ *   one-time code, which only this run can redeem (PKCE). It asks for the whole
+ *   account, as a password sign-in has. The API grants that only to this CLI,
+ *   only this way.
+ * - By device code (RFC 8628, `--device`): the CLI shows a short code and a
+ *   link, and waits while the person approves on any device. Anyone can type a
+ *   code, so this sign-in stays limited: it spends only the plan's allowance,
+ *   never credits, and cannot reach billing or API keys.
  *
- * The access token is saved where the login token goes, so the newest sign-in
- * is the one used. A connected app spends only the plan's allowance, never
- * credits, so this sign-in is for subscribers; email and password stay the
- * default.
+ * Both give an access token (an hour) and a refresh token (30 days) that changes
+ * every time it is used. The access token is saved where the login token goes,
+ * so the newest sign-in is the one used.
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import {CONFIG_PATH, loadConfig, originOf, saveConfig} from './config.js'
 
 export const ACCESS_PREFIX = 'hwo_at_'
+/** This CLI's own client id at the API: fixed, never registered. */
+export const FIRST_PARTY_CLIENT_ID = 'hwai'
+/** The whole account, as a password sign-in has it. */
+export const FULL_SCOPE = 'account'
+/** How long the browser sign-in waits for the person to approve (the API's request lasts as long). */
+export const BROWSER_WAIT_MS = 10 * 60_000
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code'
 /** Refresh this long before the access token runs out. */
 const EARLY_MS = 60_000
@@ -133,16 +146,109 @@ export async function pollDevice(baseUrl: string, id: string, start: DeviceStart
 
 /**
  * Save a sign-in. The access token goes where the login token goes, replacing
- * any saved login for this API, so the newest sign-in is the one used.
+ * any saved login for this API, so the newest sign-in is the one used. `client`
+ * is the client id the tokens were issued to, which a refresh must send; left
+ * out, the one already saved stays (a device sign-in saved it when registering).
  */
-export function saveTokens(baseUrl: string, t: Tokens, userId?: string): void {
+export function saveTokens(baseUrl: string, t: Tokens, userId?: string, client?: string): void {
   saveConfig({
     token: t.access_token,
     oauth_refresh_token: t.refresh_token,
     oauth_expires_at: String(Date.now() + Number(t.expires_in || 3600) * 1000),
     credentials_base_url: originOf(baseUrl),
     ...(userId ? {user_id: userId} : {}),
+    ...(client ? {oauth_client_id: client, oauth_base_url: originOf(baseUrl)} : {}),
   })
+}
+
+// --- the browser sign-in (authorization code, PKCE S256, loopback redirect) ---------
+
+/** A PKCE verifier and its S256 challenge (RFC 7636). */
+export function pkcePair(): {verifier: string; challenge: string} {
+  const verifier = crypto.randomBytes(48).toString('base64url')
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url')
+  return {verifier, challenge}
+}
+
+/** The API's authorize link for this CLI, asking for the whole account. */
+export function authorizeUrl(baseUrl: string, redirectUri: string, challenge: string, state: string): string {
+  const u = new URL(`${baseUrl.replace(/\/$/, '')}/oauth/authorize`)
+  u.search = new URLSearchParams({
+    response_type: 'code', client_id: FIRST_PARTY_CLIENT_ID, redirect_uri: redirectUri,
+    code_challenge: challenge, code_challenge_method: 'S256', state, scope: FULL_SCOPE,
+  }).toString()
+  return u.href
+}
+
+const PAGE = (title: string, line: string): string =>
+  `<!doctype html><meta charset="utf-8"><title>${title}</title>` +
+  `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">` +
+  `<h1 style="font-size:1.4rem">${title}</h1><p>${line}</p></body>`
+
+export interface Loopback {
+  /** http://127.0.0.1:<port>/callback */
+  redirectUri: string
+  /** Resolves with the code once the browser comes back with it (and the right state). */
+  code: Promise<string>
+  close: () => void
+}
+
+/**
+ * Listen on 127.0.0.1, on a free port, for the browser to come back. Only a
+ * request that carries the state this run made is taken; anything else is
+ * answered 404 and ignored, so another page on this computer cannot end the
+ * wait with a code of its own. An error the website sends back (the person
+ * denied) ends it with that error.
+ */
+export async function listenLoopback(state: string, waitMs = BROWSER_WAIT_MS): Promise<Loopback> {
+  let settle!: {ok: (code: string) => void; fail: (err: Error) => void}
+  const code = new Promise<string>((ok, fail) => {
+    settle = {ok, fail}
+  })
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (u.pathname !== '/callback' || u.searchParams.get('state') !== state) {
+      res.writeHead(404, {'Content-Type': 'text/plain'})
+      res.end('Not found')
+      return
+    }
+
+    res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'})
+    const got = u.searchParams.get('code')
+    if (got) {
+      res.end(PAGE('Signed in', 'You are signed in to hwai. You can close this tab and go back to the terminal.'))
+      settle.ok(got)
+    } else {
+      const why = u.searchParams.get('error_description') || u.searchParams.get('error') || 'no code came back'
+      res.end(PAGE('Not signed in', 'The sign-in did not finish. Go back to the terminal to try again.'))
+      settle.fail(new Error(u.searchParams.get('error') === 'access_denied' ? 'Sign-in was denied on the website.' : `Sign-in failed: ${why}`))
+    }
+  })
+  await new Promise<void>((ok, fail) => {
+    server.once('error', fail)
+    server.listen(0, '127.0.0.1', () => ok())
+  })
+  const timer = setTimeout(() => settle.fail(new Error('The sign-in was not approved in time. Run it again.')), waitMs)
+  const close = (): void => {
+    clearTimeout(timer)
+    server.closeAllConnections?.()
+    server.close()
+  }
+
+  code.then(close, close)
+  const {port} = server.address() as {port: number}
+  return {redirectUri: `http://127.0.0.1:${port}/callback`, code, close}
+}
+
+/** Redeem the code the browser brought back for tokens. */
+export async function exchangeCode(baseUrl: string, code: string, redirectUri: string, verifier: string,
+  fetchImpl = fetch): Promise<Tokens & {scope?: string}> {
+  const {status, body} = await post(baseUrl, '/oauth/token', {
+    grant_type: 'authorization_code', code, redirect_uri: redirectUri,
+    client_id: FIRST_PARTY_CLIENT_ID, code_verifier: verifier,
+  }, fetchImpl)
+  if (status !== 200) throw new Error(`Sign-in failed (${status}): ${describe(body, 'no detail')}`)
+  return body as unknown as Tokens & {scope?: string}
 }
 
 export function clearTokens(): void {
@@ -211,7 +317,7 @@ export async function refreshSaved(baseUrl: string, sentToken: string | undefine
 
     if (!cfg.oauth_refresh_token || !cfg.oauth_client_id) {
       clearTokens()
-      throw new SignInAgain('Your sign-in has ended. Sign in again: hwai account:login --device')
+      throw new SignInAgain('Your sign-in has ended. Sign in again: hwai account:login')
     }
 
     const {status, body} = await post(baseUrl, '/oauth/token', {
@@ -224,7 +330,7 @@ export async function refreshSaved(baseUrl: string, sentToken: string | undefine
 
     if (body.error === 'invalid_grant' || body.error === 'unauthorized_client' || status === 401) {
       clearTokens()
-      throw new SignInAgain(`Your sign-in has ended (${describe(body, 'refused')}). Sign in again: hwai account:login --device`)
+      throw new SignInAgain(`Your sign-in has ended (${describe(body, 'refused')}). Sign in again: hwai account:login`)
     }
 
     throw new Error(`Could not refresh the sign-in (${status}): ${describe(body, 'no detail')}`)

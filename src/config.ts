@@ -49,6 +49,8 @@ export function saveConfig(data: Partial<HwConfig>): void {
   const existing = loadConfig()
   const merged = {...existing, ...data}
   fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2), {mode: 0o600})
+  // the mode above applies only when the file is new: an older file with looser permissions keeps them
+  fs.chmodSync(CONFIG_PATH, 0o600)
 }
 
 function backUpIfCorrupt(): void {

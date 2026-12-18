@@ -20,8 +20,9 @@ Requires Node.js >= 20.
 ```bash
 # Register or log in: you will be asked for your password
 hwai account:register --email you@example.com --username you
-hwai account:login you            # or your email
-hwai account:login --device       # subscribers: approve a code on the website instead
+hwai account:login                # approve in your browser: the whole account
+hwai account:login you            # or your username or email, and type the password
+hwai account:login --device       # subscribers: approve a code from another device
 
 # Create a face
 hwai face:create --name "Alice" --alias alice \

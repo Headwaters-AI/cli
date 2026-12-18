@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process'
+import {randomBytes} from 'node:crypto'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
@@ -6,10 +7,12 @@ import {saveConfig, saveCredentials, resolveBaseUrl} from '../../config.js'
 import {myUsername} from '../../me.js'
 
 export default class AuthLogin extends BaseCommand {
-  static description = 'Sign in with your username or your email, and save the session. Asks for the password without showing it. ' +
-    'Or sign in with --device by approving a code on the website (for subscribers).'
+  static description = 'Sign in and save the session. With no account, opens the website in your browser to approve the sign-in ' +
+    '(the whole account, as with a password). Or give your username or email to type the password here, ' +
+    'or use --device to approve a short code from another device (for subscribers).'
 
   static examples = [
+    '<%= config.bin %> <%= command.id %>',
     '<%= config.bin %> <%= command.id %> alice',
     '<%= config.bin %> <%= command.id %> alice@example.com',
     '<%= config.bin %> <%= command.id %> --device',
@@ -17,7 +20,7 @@ export default class AuthLogin extends BaseCommand {
 
   // a username never contains "@", so the server tells the two apart; both go in the one field
   static args = {
-    account: Args.string({description: 'Your username, or your email (not needed with --device)'}),
+    account: Args.string({description: 'Your username, or your email, to sign in with a password. Leave it out to sign in in the browser'}),
   }
 
   static flags = {
@@ -28,7 +31,7 @@ export default class AuthLogin extends BaseCommand {
         'For subscribers: this sign-in spends your plan\'s allowance only, never credits, and cannot reach billing or API keys.',
       exclusive: ['password'],
     }),
-    'no-browser': Flags.boolean({description: 'With --device, print the link instead of opening it'}),
+    'no-browser': Flags.boolean({description: 'Print the sign-in link instead of opening it'}),
   }
 
   async run(): Promise<unknown> {
@@ -38,7 +41,11 @@ export default class AuthLogin extends BaseCommand {
       return this.device(flags['base-url'], flags['no-browser'])
     }
 
-    if (!args.account) this.error('Give your username or your email, or sign in with --device.')
+    if (!args.account) {
+      if (flags.password) this.error('Give your username or your email with --password, or leave both out to sign in in the browser.')
+      return this.browser(flags['base-url'], flags['no-browser'])
+    }
+
     const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
     const baseUrl = resolveBaseUrl(flags['base-url'])
     const {HwClient} = await import('../../client.js')
@@ -73,6 +80,30 @@ export default class AuthLogin extends BaseCommand {
     return result
   }
 
+  /** Sign in in the browser: a listener here, PKCE, the whole account. */
+  private async browser(baseFlag: string | undefined, noBrowser: boolean): Promise<unknown> {
+    const baseUrl = resolveBaseUrl(baseFlag)
+    const O = await import('../../oauth.js')
+    const {verifier, challenge} = O.pkcePair()
+    const state = randomBytes(16).toString('base64url')
+    const loop = await O.listenLoopback(state)
+    const link = O.authorizeUrl(baseUrl, loop.redirectUri, challenge, state)
+    // stderr, so --json output stays a single JSON value on stdout
+    process.stderr.write(`\nTo sign in, approve it in your browser. If it does not open, open this link on this computer:\n\n    ${link}\n\n` +
+      'Waiting for you to approve it...\n')
+    const safe = O.browserUrl(link, link)
+    if (!noBrowser && safe) openInBrowser(safe)
+    let code: string
+    try {
+      code = await loop.code
+    } finally {
+      loop.close()
+    }
+
+    const tokens = await O.exchangeCode(baseUrl, code, loop.redirectUri, verifier)
+    return this.finish(baseUrl, tokens, O.FIRST_PARTY_CLIENT_ID, 'browser')
+  }
+
   private async device(baseFlag: string | undefined, noBrowser: boolean): Promise<unknown> {
     const baseUrl = resolveBaseUrl(baseFlag)
     const O = await import('../../oauth.js')
@@ -84,7 +115,12 @@ export default class AuthLogin extends BaseCommand {
     const link = O.browserUrl(start.verification_uri_complete, start.verification_uri)
     if (!noBrowser && process.stdout.isTTY && link) openInBrowser(link)
     const tokens = await O.pollDevice(baseUrl, id, start)
+    return this.finish(baseUrl, tokens, id, 'device')
+  }
 
+  private async finish(baseUrl: string, tokens: {access_token: string; refresh_token: string; expires_in: number},
+    clientId: string, method: 'browser' | 'device'): Promise<unknown> {
+    const O = await import('../../oauth.js')
     let userId: string | undefined
     try {
       const me = (await new HwClient(baseUrl, tokens.access_token).get('/auth/me')) as Record<string, unknown>
@@ -96,10 +132,10 @@ export default class AuthLogin extends BaseCommand {
 
     // replaces any saved login for this API, so this sign-in is the one used;
     // it may be another account, so forget the username cached for the old one
-    O.saveTokens(baseUrl, tokens, userId)
+    O.saveTokens(baseUrl, tokens, userId, clientId)
     saveConfig({username: undefined, username_for: undefined})
     await myUsername(new HwClient(baseUrl, tokens.access_token, undefined, undefined, false, true)).catch(() => undefined)
-    const result = {status: 'logged_in', method: 'device', user_id: userId}
+    const result = {status: 'logged_in', method, user_id: userId}
     if (!this.jsonEnabled()) this.printHuman(result)
     return result
   }
