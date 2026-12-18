@@ -75,18 +75,22 @@ export async function ensureGoal(client: HwClient, stateId: string): Promise<voi
   }
 }
 
-/** A feed's settings and cursor, or undefined when it is not connected to this face. */
-export async function settingsOf(client: HwClient, stateId: string, t: FeedType): Promise<FeedSettings | undefined> {
+/**
+ * A feed's settings and cursor, or undefined when it is not connected to this face. A disconnected feed
+ * counts as not connected, unless `kept` asks for the record it left behind (connect resumes from it).
+ */
+export async function settingsOf(client: HwClient, stateId: string, t: FeedType, kept = false): Promise<FeedSettings | undefined> {
   const p = await premise(client, stateId, feedKey(t))
   const v = p?.value as FeedSettings | undefined
-  return v && typeof v === 'object' && v.feed === t.id ? v : undefined
+  if (!v || typeof v !== 'object' || v.feed !== t.id) return undefined
+  return v.disconnected && !kept ? undefined : v
 }
 
 /** Every feed connected to this face, with its premise's status. */
 export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
   const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
-  return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed)
+  return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed && !(p.value as FeedSettings).disconnected)
     .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
       until: typeof p.verified_until === 'string' ? p.verified_until : undefined,
       disabled: (p.value as FeedSettings).disabled === true}))
@@ -95,17 +99,27 @@ export async function connected(client: HwClient, stateId: string): Promise<Arra
 export async function connect(client: HwClient, stateId: string, t: FeedType, s: FeedSettings): Promise<void> {
   await ensureGoal(client, stateId)
   const key = feedKey(t)
-  if (await premise(client, stateId, key)) {
-    await write(client, 'PATCH', item(stateId, key), {value: s})
+  const had = await premise(client, stateId, key)
+  if (had) {
+    // a feed that was disconnected has no TTL: give it one again, so it asks for a sync like any connected feed
+    const was = had.value as FeedSettings | undefined
+    await write(client, 'PATCH', item(stateId, key), {value: s, ...(was?.disconnected ? {ttl_seconds: DEFAULT_TTL} : {})})
     return
   }
   await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'test', and: GOAL, value: s,
     description: `Pass when ${t.from} has been read up to now.`})
 }
 
+/**
+ * Stop a feed: nothing pulls it, and it asks for no sync. Its record stays on the premise (the cursor, the
+ * settings), so connecting it again resumes where it stopped. Returns false when it is not connected.
+ * (No feed here holds a sign-in of its own: each reads this machine. A feed that did would drop it here.)
+ */
 export async function disconnect(client: HwClient, stateId: string, t: FeedType): Promise<boolean> {
-  const r = await client.stateReply('DELETE', item(stateId, feedKey(t)))
-  return r.ok
+  const s = await settingsOf(client, stateId, t)
+  if (!s) return false
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: {...s, disconnected: true}, ttl_seconds: null})
+  return true
 }
 
 /**

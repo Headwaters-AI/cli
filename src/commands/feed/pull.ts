@@ -232,7 +232,10 @@ export default class FeedPull extends BaseCommand {
       const {take, left, tokens} = withinCeiling(worth, flags['max-compile-tokens'])
       const compiled = []
       // --stage uploads the same set without starting a compile: each is compiled or deleted later
-      if (flags.compile || flags.stage) for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, flags.compile))
+      // a conversation already filed under its source_uri on the server is updated in place
+      if (flags.compile || flags.stage) {
+        for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, flags.compile))
+      }
 
       // evidence for the state
       const lines = s.evidence.map((e) => JSON.stringify({feed: t.id, ...e}))

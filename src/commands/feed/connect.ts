@@ -8,7 +8,8 @@ export default class FeedConnect extends BaseCommand {
   static description =
     'Connect a feed to a face. The face must have its own state (hwai state:create --face <alias>): the feed\'s ' +
     'settings and how far it has read are kept there, as a test under the goal "all feeds up to date", so every ' +
-    'machine and agent sees the same. Nothing is read or sent until hwai feed:pull. Free.'
+    'machine and agent sees the same. Connecting a feed that was disconnected picks up its record and resumes from ' +
+    'its cursor. Nothing is read or sent until hwai feed:pull. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> imessage',
@@ -42,8 +43,9 @@ export default class FeedConnect extends BaseCommand {
     } catch (err) {
       this.error((err as Error).message)
     }
-    const was = await settingsOf(client, face.stateId, t)
-    const settings: FeedSettings = {...was, feed: t.id, window: flags.window,
+    const was = await settingsOf(client, face.stateId, t, true)
+    const {disconnected: _off, ...kept} = was ?? {} as FeedSettings
+    const settings: FeedSettings = {...kept, feed: t.id, window: flags.window,
       exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])]}
     await connect(client, face.stateId, t, settings)
     const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, readable: !problem}
