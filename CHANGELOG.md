@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.8
+
+`hwai feed:pull` now uploads only what is new.
+
+- Each sync of a conversation becomes a new segment `<conversation>/0001`, `/0002` and so on. Each segment opens with a short summary of the conversation so far, from a speaker that is not the face. A compile then charges only for the new messages, not the whole conversation again.
+- `--unattended` never bills credits for the summary; it uses your linked ChatGPT plan or nothing. `--plan` and `--apply` let your agent write it.
+- A thread made by 0.3.7 is picked up as the start of its series.
+- Messages are matched by when they were sent, so a sync never uploads the same message again or skips a new one.
+
 ## 0.3.7
 
 - **`hwai feed:pull` keeps one thread per conversation.** A resync adds the new messages to the conversation's existing thread instead of uploading another copy. Each Messages conversation month and each agent session is one thread.
