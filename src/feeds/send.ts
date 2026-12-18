@@ -3,7 +3,7 @@
  * writing worth learning from as compiles, within a ceiling. Everything is sent from memory: nothing
  * is written to disk on the way.
  */
-import {HwClient} from '../client.js'
+import {HwAPIError, HwClient} from '../client.js'
 import {seg} from '../utils.js'
 import type {FeedChunk} from './types.js'
 
@@ -48,12 +48,54 @@ export interface Compiled {
   type: 'document' | 'thread'
   tokens: number
   started: boolean
+  /** true when an existing thread was updated in place instead of a new one made */
+  updated?: boolean
 }
 
-/** Upload one chunk as a thread (or, when it is all the person's, a document), and start its compile when `start`. */
-export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean): Promise<Compiled> {
+/** A thread's message as the API holds it. */
+export interface ThreadLine {
+  role: 'user' | 'assistant'
+  content: string
+  name?: string
+}
+
+/**
+ * The thread a conversation becomes when a thread already holds its earlier part: the new messages go
+ * after the old ones. A pull that read the window again from the start (the cursor was reset) brings
+ * the old messages back first, so the longest run where the old thread's tail is the new messages'
+ * head is counted once. A run of identical lines at that seam is read as the same lines.
+ */
+export function mergeThread(existing: ThreadLine[], incoming: FeedChunk): ThreadLine[] {
+  const add: ThreadLine[] = incoming.messages.map((m) => ({role: m.self ? 'user' : 'assistant', content: oneLine(m.text), name: m.who}))
+  const same = (a: ThreadLine, b: ThreadLine) => a.content === b.content && (a.name ?? '') === (b.name ?? '')
+  let k = Math.min(existing.length, add.length)
+  for (; k > 0; k--) {
+    let ok = true
+    for (let i = 0; i < k && ok; i++) ok = same(existing[existing.length - k + i]!, add[i]!)
+    if (ok) break
+  }
+  return [...existing.map((m) => ({role: m.role, content: m.content, ...(m.name ? {name: m.name} : {})})), ...add.slice(k)]
+}
+
+/**
+ * Upload one chunk as a thread (or, when it is all the person's, a document), and start its compile when `start`.
+ * `known` is the thread an earlier pull made for this conversation: it is updated in place (its id kept), so a
+ * conversation stays one thread. When it is gone (404) a new one is made.
+ */
+export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean, known?: string): Promise<Compiled> {
   const text = sourceText(c)
   const name = `${c.title} ${c.messages[0]?.at.slice(0, 7) ?? ''}`.replace(/[/\\]/g, '-').trim() + '.txt'
+  if (known && !c.solo) {
+    try {
+      const had = await client.get(`/v1/compile/threads/${seg(known)}`) as {messages?: ThreadLine[]}
+      const messages = mergeThread(had.messages ?? [], c)
+      await client.patch(`/v1/compile/threads/${seg(known)}/messages`, {body: {messages}})
+      if (start) await client.post(`/v1/compile/threads/${seg(known)}/make`, {})
+      return {key: c.key, title: c.title, id: known, type: 'thread', tokens: tokensOf(text.length), started: start, updated: true}
+    } catch (err) {
+      if (!(err instanceof HwAPIError && err.statusCode === 404)) throw err
+    }
+  }
   const form = new FormData()
   form.append('file', new Blob([text], {type: 'text/plain'}), name)
   const params = new URLSearchParams()

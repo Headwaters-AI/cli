@@ -5,7 +5,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, emptyState, planOf, pullCircuit, recorded} from '../../feeds/circuit.js'
-import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, rememberThreads, settingsOf, threadsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
 import {compileChunk, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
@@ -232,7 +232,20 @@ export default class FeedPull extends BaseCommand {
       const {take, left, tokens} = withinCeiling(worth, flags['max-compile-tokens'])
       const compiled = []
       // --stage uploads the same set without starting a compile: each is compiled or deleted later
-      if (flags.compile || flags.stage) for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, flags.compile))
+      // a conversation a pull already made a thread of is updated in place, never uploaded again
+      if (flags.compile || flags.stage) {
+        const threads = await threadsOf(client, face.stateId, t)
+        const before = JSON.stringify(threads)
+        try {
+          for (const c of take) {
+            const done = await compileChunk(client, face.alias, self, c, flags.compile, threads[c.key])
+            compiled.push(done)
+            if (done.type === 'thread') threads[c.key] = done.id
+          }
+        } finally {
+          if (JSON.stringify(threads) !== before) await rememberThreads(client, face.stateId, t, threads)
+        }
+      }
 
       // evidence for the state
       const lines = s.evidence.map((e) => JSON.stringify({feed: t.id, ...e}))

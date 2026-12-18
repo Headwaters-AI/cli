@@ -103,6 +103,22 @@ export async function connect(client: HwClient, stateId: string, t: FeedType, s:
     description: `Pass when ${t.from} has been read up to now.`})
 }
 
+/** The premise that remembers which thread each conversation became. It outlives a disconnect. */
+export const threadsKey = (t: FeedType) => `the ${t.title} feed's threads`
+
+/** conversation key to thread id, as earlier pulls made them */
+export async function threadsOf(client: HwClient, stateId: string, t: FeedType): Promise<Record<string, string>> {
+  const v = (await premise(client, stateId, threadsKey(t)))?.value
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {}
+}
+
+export async function rememberThreads(client: HwClient, stateId: string, t: FeedType, map: Record<string, string>): Promise<void> {
+  const key = threadsKey(t)
+  if (await premise(client, stateId, key)) await write(client, 'PATCH', item(stateId, key), {value: map})
+  else await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'condition', value: map,
+    description: `Which thread each ${t.title} conversation became, so a pull updates it and makes no copy.`})
+}
+
 export async function disconnect(client: HwClient, stateId: string, t: FeedType): Promise<boolean> {
   const r = await client.stateReply('DELETE', item(stateId, feedKey(t)))
   return r.ok

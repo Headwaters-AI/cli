@@ -3057,6 +3057,55 @@ async function feedDisable() {
 }
 await feedDisable()
 
+// --- feed:pull: a conversation that already has a thread is updated in place, never uploaded again ---
+async function feedThreadsInPlace() {
+  const {compileChunk, mergeThread} = await import('../dist/feeds/send.js')
+  const line = (name, content) => ({role: name === 'Ada' ? 'user' : 'assistant', content, name})
+  const chunk = (...ms) => ({feed: 'imessage', key: 'imessage:7:2026-12', title: 'Sam', medium: 'text message', solo: false,
+    messages: ms.map(([who, text], i) => ({id: `m${i}`, at: '2026-12-02T10:00:00Z', self: who === 'Ada', who, text}))})
+  const old = [line('Ada', 'one'), line('Sam', 'two')]
+  eq('merge: new messages go after the old ones', mergeThread(old, chunk(['Ada', 'three'])).map((m) => m.content), ['one', 'two', 'three'])
+  eq('merge: a full re-read counts the old ones once', mergeThread(old, chunk(['Ada', 'one'], ['Sam', 'two'], ['Ada', 'three'])).map((m) => m.content), ['one', 'two', 'three'])
+  eq('merge: lines of one message become one line, as an upload makes them', mergeThread([], chunk(['Ada', 'a\nb']))[0].content, 'a / b')
+
+  const calls = []
+  let held = old
+  let gone = false
+  const srv = http.createServer((req, res) => {
+    const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x')
+      calls.push(`${req.method} ${u.pathname}`)
+      if (u.pathname === '/v1/compile/threads/t1' && gone) return send(404, {detail: 'no thread'})
+      if (req.method === 'GET' && u.pathname === '/v1/compile/threads/t1') return send(200, {messages: held})
+      if (req.method === 'PATCH' && u.pathname === '/v1/compile/threads/t1/messages') { held = JSON.parse(body).messages; return send(200, {}) }
+      if (u.pathname === '/v1/faces/me/upload') return send(200, {thread_id: 't2'})
+      send(200, {})
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const {HwClient} = await import('../dist/client.js')
+  const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
+  try {
+    const r = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), true, 't1')
+    eq('thread kept: same id, updated, compiled', [r.id, r.updated, r.started], ['t1', true, true])
+    eq('thread kept: no upload, the messages replaced, then made', calls, ['GET /v1/compile/threads/t1', 'PATCH /v1/compile/threads/t1/messages', 'POST /v1/compile/threads/t1/make'])
+    eq('thread kept: every message is there once', held.map((m) => m.content), ['one', 'two', 'three'])
+    calls.length = 0
+    gone = true
+    const g = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), false, 't1')
+    eq('thread deleted: a new one is made', [g.id, g.updated ?? false, calls.includes('POST /v1/faces/me/upload')], ['t2', false, true])
+    calls.length = 0
+    const n = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), false)
+    eq('no earlier thread: uploaded as before', [n.id, calls], ['t2', ['POST /v1/faces/me/upload']])
+  } finally {
+    srv.close()
+  }
+}
+await feedThreadsInPlace()
+
 // --- feed:pull's circuit: batches side by side, each step says what it found ---
 async function feedNotes() {
   const {pullCircuit, emptyState, foundNote} = await import('../dist/feeds/circuit.js')
