@@ -3059,7 +3059,7 @@ await feedDisable()
 
 // --- feed:pull: each sync of a conversation is a new part of its series; the parts after the first open with a summary ---
 async function feedSeries() {
-  const {compileChunk, sourceUri, segmentUri, segmentOf, newPart, alreadySent, SUMMARY_SPEAKER} = await import('../dist/feeds/send.js')
+  const {compileChunk, sourceUri, segmentUri, segmentOf, newPart, alreadySent, throughOf, labelOf, SUMMARY_SPEAKER} = await import('../dist/feeds/send.js')
   const {summarize, summaryInput, emptyState} = await import('../dist/feeds/circuit.js')
   // a server that keeps threads and documents by source_uri, as the API does
   let rows = []
@@ -3076,6 +3076,7 @@ async function feedSeries() {
         const boundary = /boundary=(\S+)/.exec(req.headers['content-type'] ?? '')[1]
         const part = body.split(`--${boundary}`)[1]
         const text = part.slice(part.indexOf('\r\n\r\n') + 4).replace(/\r\n$/, '')
+        const label = /filename="([^"]*)"/.exec(part)[1].replace(/\.txt$/, '')
         const kind = q.type === 'document' ? 'documents' : 'threads'
         const held = rows.find((r) => r.kind === kind && r.source_uri === q.source_uri)
         if (held) return send(409, {detail: {code: 'source_uri_exists', [kind === 'threads' ? 'thread_id' : 'document_id']: held.id}})
@@ -3084,7 +3085,7 @@ async function feedSeries() {
           const name = l.slice(0, l.indexOf(':'))
           return {role: name === q.face_speaker ? 'user' : 'assistant', name, content: l.slice(l.indexOf(':') + 1).trim()}
         }) : undefined
-        rows.push({kind, id, source_uri: q.source_uri, messages, content: kind === 'documents' ? text : undefined})
+        rows.push({kind, id, label, source_uri: q.source_uri, messages, content: kind === 'documents' ? text : undefined})
         return send(200, kind === 'threads' ? {thread_id: id} : {document_id: id})
       }
       const list = /^\/v1\/compile\/(threads|documents)$/.exec(u.pathname)
@@ -3092,7 +3093,7 @@ async function feedSeries() {
         const series = (uri) => uri && uri.includes('/', uri.indexOf('://') + 3) ? uri.slice(0, uri.lastIndexOf('/')) : null
         const got = rows.filter((r) => r.kind === list[1] && (!q.source_uri || r.source_uri === q.source_uri) && (!q.series || series(r.source_uri) === q.series))
           .sort((a, b) => (a.source_uri < b.source_uri ? -1 : 1))
-        return send(200, got.map((r) => ({[list[1] === 'threads' ? 'thread_id' : 'document_id']: r.id, source_uri: r.source_uri, series: series(r.source_uri),
+        return send(200, got.map((r) => ({[list[1] === 'threads' ? 'thread_id' : 'document_id']: r.id, label: r.label ?? 'a thread', source_uri: r.source_uri, series: series(r.source_uri),
           ...(r.content !== undefined ? {content: r.content} : {})})))
       }
       const one = /^\/v1\/compile\/threads\/([^/]+)$/.exec(u.pathname)
@@ -3103,8 +3104,10 @@ async function feedSeries() {
   await new Promise((r) => srv.listen(0, r))
   const {HwClient} = await import('../dist/client.js')
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
+  // a message is [who, text, minute it was sent]: a re-read brings the same message back with the same time
+  const at = (min) => new Date(Date.UTC(2026, 11, 2, 10, min)).toISOString()
   const chunk = (...ms) => ({feed: 'imessage', key: 'imessage:7:2026-12', title: 'Sam', medium: 'text message', solo: false,
-    messages: ms.map(([who, text], i) => ({id: `m${i}`, at: `2026-12-02T10:0${i}:00Z`, self: who === 'Ada', who, text}))})
+    messages: ms.map(([who, text, min = 0]) => ({id: `m${min}`, at: at(min), self: who === 'Ada', who, text}))})
   const asked = []
   const model = {client: {post: async (_p, {body}) => { asked.push(body); return {output_text: JSON.stringify({summary: `S${asked.length}: Ada and Sam planned the trip.`}), usage: {total_tokens: 7}} }},
     model: 'm', self: 'Ada'}
@@ -3114,25 +3117,32 @@ async function feedSeries() {
     const part = newPart(c, sg)
     if (!part) return undefined
     const summary = sg.previous && !c.solo ? await summarize(model, emptyState([]), summaryInput(c.key, c.title, sg.previous), answer) : undefined
-    return compileChunk(client, 'me', 'Ada', part, false, {uri: sg.uri, summary})
+    // as feed:pull does: the label names the last message read of the conversation
+    return compileChunk(client, 'me', 'Ada', part, false, {uri: sg.uri, summary, through: c.messages.at(-1).at})
   }
   try {
     eq('uri: Messages, by chat id and month', sourceUri(chunk(['Ada', 'x'])), 'imessage://7/2026-12')
     eq('uri: agent sessions, by harness and session', sourceUri({feed: 'sessions', key: 'sessions:claude:abc-1'}), 'sessions://claude/abc-1')
     eq('uri: a part is numbered in four digits, so the series sorts as text', [segmentUri('imessage://7/2026-12', 1), segmentUri('x://a', 12)], ['imessage://7/2026-12/0001', 'x://a/0012'])
 
-    // the seam: what the previous part already holds
-    eq('seam: a normal sync starts after the last part', alreadySent(['A: 1', 'B: 2', 'A: 3'], ['B: 4', 'A: 5']), 0)
-    eq('seam: a full re-read skips everything up to the last part\'s end', alreadySent(['A: 3', 'B: 4', 'A: 5'], ['A: 1', 'B: 2', 'A: 3', 'B: 4', 'A: 5', 'B: 6']), 5)
-    eq('seam: a cursor that went back into the last lines', alreadySent(['A: 3', 'B: 4', 'A: 5'], ['B: 4', 'A: 5', 'B: 6']), 2)
-    eq('seam: three in a row are needed past the start', alreadySent(['A: 3', 'B: 4', 'A: ok'], ['B: 6', 'A: ok', 'B: 7']), 0)
-    eq('seam: nothing before, nothing sent', alreadySent([], ['A: 1']), 0)
+    // the label: where a part says how far it goes
+    eq('label: names the last send time, and reads back', [labelOf('Sam', at(3)), throughOf(labelOf('Sam', at(3))), throughOf(`${labelOf('Sam', at(3))}.txt`), throughOf('Sam 2026-12'), throughOf('renamed')],
+      ['Sam to 2026-12-02T10:03:00.000Z', '2026-12-02T10:03:00.000Z', '2026-12-02T10:03:00.000Z', undefined, undefined])
+
+    // the content match, for a part with no time in its label: it never drops what is new
+    eq('content: a normal sync starts after the last part', alreadySent(['A: 1', 'B: 2', 'A: 3'], ['B: 4', 'A: 5']), 0)
+    eq('content: a re-read of all the part holds is skipped', alreadySent(['A: 1', 'B: 2', 'A: 3', 'B: 4', 'A: 5'], ['A: 1', 'B: 2', 'A: 3', 'B: 4', 'A: 5', 'B: 6']), 5)
+    eq('content: a tail that recurs among new messages drops nothing', alreadySent(['Ana: ok', 'Me: ok', 'Ana: lol'], ['Me: see you', 'Ana: ok', 'Me: ok', 'Ana: lol', 'Me: ok']), 0)
+    eq('content: a run shorter than three is no match', alreadySent(['A: 3', 'B: 4', 'A: 5'], ['B: 4', 'A: 5', 'B: 6']), 0)
+    eq('content: a part with fewer entries needs all of them', alreadySent(['A: 1', 'B: 2'], ['A: 1', 'B: 2', 'A: 3']), 2)
+    eq('content: nothing before, nothing skipped', alreadySent([], ['A: 1']), 0)
 
     // first sync: part 0001, no summary
-    const first = await sync(chunk(['Ada', 'Shall we go to Lisbon?'], ['Sam', 'Yes, in May.'], ['Ada', 'I will book the flat.']))
+    const first = await sync(chunk(['Ada', 'Shall we go to Lisbon?', 0], ['Sam', 'Yes, in May.', 1], ['Ada', 'I will book the flat.', 2]))
     eq('first sync: part 0001, no summary, nothing asked', [first.source_uri, rows[0].messages[0].name, asked.length], ['imessage://7/2026-12/0001', 'Ada', 0])
+    eq('first sync: its label names its last send time', throughOf(rows[0].label), at(2))
     // second sync, new messages: part 0002, opening with a summary of part 0001, never as the person
-    const second = await sync(chunk(['Sam', 'Did you book it?'], ['Ada', 'Booked, three nights.']))
+    const second = await sync(chunk(['Sam', 'Did you book it?', 3], ['Ada', 'Booked, three nights.', 4]))
     const t2 = rows.find((r) => r.id === second.id)
     eq('second sync: part 0002', second.source_uri, 'imessage://7/2026-12/0002')
     eq('second sync: it opens with the summary, spoken by Summary, not the person', [t2.messages[0].name, t2.messages[0].role, t2.messages[0].content, t2.messages.length],
@@ -3140,27 +3150,36 @@ async function feedSeries() {
     eq('second sync: the summary read part 0001 only, on the sorting model', [asked.length, asked[0].model, /Summary so far: \(none/.test(asked[0].input),
       asked[0].input.includes('SELF: I will book the flat.'), asked[0].input.includes('Did you book it?')], [1, 'm', true, true, false])
     // third sync: the summary reads part 0002's summary and messages, never part 0001
-    await sync(chunk(['Sam', 'Great.'], ['Ada', 'See you there.']))
+    await sync(chunk(['Sam', 'Great.', 5], ['Ada', 'See you there.', 6]))
     eq('third sync: built from the last summary and the last part', [asked[1].input.includes('Summary so far: S1: Ada and Sam planned the trip.'),
       asked[1].input.includes('Booked, three nights.'), asked[1].input.includes('Shall we go to Lisbon?')], [true, true, false])
     // the cursor goes back to the start: every message read again, nothing new
+    const all = [['Ada', 'Shall we go to Lisbon?', 0], ['Sam', 'Yes, in May.', 1], ['Ada', 'I will book the flat.', 2],
+      ['Sam', 'Did you book it?', 3], ['Ada', 'Booked, three nights.', 4], ['Sam', 'Great.', 5], ['Ada', 'See you there.', 6]]
     const before = rows.length
-    const again = await sync(chunk(['Ada', 'Shall we go to Lisbon?'], ['Sam', 'Yes, in May.'], ['Ada', 'I will book the flat.'],
-      ['Sam', 'Did you book it?'], ['Ada', 'Booked, three nights.'], ['Sam', 'Great.'], ['Ada', 'See you there.']))
+    const again = await sync(chunk(...all))
     eq('cursor reset: nothing already sent is sent again', [again, rows.length], [undefined, before])
     // and with one new message at the end: only it goes, as part 0004
-    const more = await sync(chunk(['Ada', 'Shall we go to Lisbon?'], ['Sam', 'Yes, in May.'], ['Ada', 'I will book the flat.'],
-      ['Sam', 'Did you book it?'], ['Ada', 'Booked, three nights.'], ['Sam', 'Great.'], ['Ada', 'See you there.'], ['Ada', 'Landed!']))
+    const more = await sync(chunk(...all, ['Ada', 'Landed!', 7]))
     eq('cursor reset: only the new message goes, as the next part', [more.source_uri, rows.at(-1).messages.map((m) => m.content).slice(1)],
       ['imessage://7/2026-12/0004', ['Landed!']])
     eq('series: listed in order', (await client.get('/v1/compile/threads', {params: {alias: 'me', series: 'imessage://7/2026-12'}})).map((r) => r.source_uri),
       ['imessage://7/2026-12/0001', 'imessage://7/2026-12/0002', 'imessage://7/2026-12/0003', 'imessage://7/2026-12/0004'])
 
+    // the last part ends "Sam: ok / Ada: ok / Sam: lol", and those three lines come again among new messages: nothing new is dropped
+    await sync(chunk(['Sam', 'ok', 8], ['Ada', 'ok', 9], ['Sam', 'lol', 10]))
+    const recur = await sync(chunk(['Ada', 'Back home.', 11], ['Sam', 'ok', 12], ['Ada', 'ok', 13], ['Sam', 'lol', 14], ['Ada', 'ok', 15]))
+    eq('recurring tail: every new message is sent', rows.find((r) => r.id === recur.id).messages.slice(1).map((m) => m.content), ['Back home.', 'ok', 'ok', 'lol', 'ok'])
+    // a part whose label was renamed falls back to the content match, and still drops nothing new
+    rows.find((r) => r.id === recur.id).label = 'my favourite chat'
+    const renamed = await sync(chunk(['Sam', 'ok', 16], ['Ada', 'ok', 17], ['Sam', 'lol', 18], ['Ada', 'Night.', 19]))
+    eq('renamed label: nothing new is dropped', rows.find((r) => r.id === renamed.id).messages.slice(1).map((m) => m.content), ['ok', 'ok', 'lol', 'Night.'])
+
     // a thread made by 0.3.7 under the bare conversation URI is part 0; ?series= does not return it, ?source_uri= does
     rows = [{kind: 'threads', id: 'old', source_uri: 'imessage://7/2026-12', messages: [{role: 'user', name: 'Ada', content: 'Old plan.'}, {role: 'assistant', name: 'Sam', content: 'Ok.'}]}]
     calls.length = 0
     asked.length = 0
-    const next = await sync(chunk(['Ada', 'Old plan.'], ['Sam', 'Ok.'], ['Ada', 'New plan.']))
+    const next = await sync(chunk(['Ada', 'Old plan.', 0], ['Sam', 'Ok.', 1], ['Ada', 'New plan.', 2]))
     eq('legacy: found by its exact URI, after an empty ?series=', calls.filter((c) => c.startsWith('GET /v1/compile/threads?')),
       ['GET /v1/compile/threads?alias=me&series=imessage%3A%2F%2F7%2F2026-12', 'GET /v1/compile/threads?alias=me&source_uri=imessage%3A%2F%2F7%2F2026-12'])
     eq('legacy: the next part is 0001, with a summary of the old thread, and only the new message', [next.source_uri, asked[0]?.input.includes('SELF: Old plan.'),
@@ -3169,7 +3188,7 @@ async function feedSeries() {
 
     // --apply: the summary is the agent's, and no model is called
     asked.length = 0
-    const agent = await sync(chunk(['Ada', 'Even newer.']), {summary: 'Ada and Sam changed plans.'})
+    const agent = await sync(chunk(['Ada', 'Even newer.', 3]), {summary: 'Ada and Sam changed plans.'})
     eq('apply: the agent\'s summary opens the part, no model call', [agent.source_uri, rows.at(-1).messages[0].content, asked.length],
       ['imessage://7/2026-12/0002', 'Ada and Sam changed plans.', 0])
     let failed

@@ -95,6 +95,8 @@ export interface Previous {
   source_uri: string
   /** the summary it opened with, or '' */
   summary: string
+  /** the send time of the last message it covers (ISO), read from its label; undefined for a 0.3.7 thread or a renamed one */
+  through?: string
   /** its messages after the summary: `name: content` for a thread, each piece of text for a document */
   entries: string[]
   /** its messages after the summary, as the API holds them (threads) */
@@ -107,6 +109,14 @@ export interface Segment {
   uri: string
   previous?: Previous
 }
+
+/**
+ * A segment's label names the send time of the last message it covers: `<title> to <ISO time>`. The server
+ * keeps a message's upload time, not its send time, so the label is where the next pull reads it back.
+ */
+export const labelOf = (title: string, through: string) => `${title.replace(/[/\\]/g, '-')} to ${through}`
+const THROUGH = / to (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?:\.txt)?$/
+export const throughOf = (label: unknown) => THROUGH.exec(String(label ?? ''))?.[1]
 
 /** One message of a chunk as an entry, the way the segment it is uploaded to will hold it. */
 export const entryOf = (solo: boolean, m: {who: string; text: string}) => (solo ? m.text.trim() : `${m.who}: ${oneLine(m.text)}`)
@@ -137,42 +147,48 @@ export async function segmentOf(client: HwClient, alias: string, c: FeedChunk): 
     const content = typeof prev.content === 'string' ? prev.content
       : String((await client.get(`/v1/compile/documents/${seg(id)}`) as {content?: string}).content ?? '')
     const entries = content.split(DOC_SEPARATOR).map((t) => t.trim()).filter(Boolean)
-    return {conversation, uri, previous: {id, source_uri: String(prev.source_uri), summary: '', entries, lines: []}}
+    return {conversation, uri, previous: {id, source_uri: String(prev.source_uri), summary: '', through: throughOf(prev.label), entries, lines: []}}
   }
   const had = await client.get(`/v1/compile/threads/${seg(id)}`) as {messages?: ThreadLine[]}
   const all = had.messages ?? []
   const opens = all[0]?.name === SUMMARY_SPEAKER && all[0]?.role !== 'user'
   const lines = opens ? all.slice(1) : all
   return {conversation, uri, previous: {id, source_uri: String(prev.source_uri), summary: opens ? all[0]!.content : '',
-    entries: lines.map(lineEntry), lines}}
+    through: throughOf(prev.label), entries: lines.map(lineEntry), lines}}
 }
 
-/** How many entries a seam is checked over: the previous segment's last three, found in a row. */
+/** How many entries in a row a content match needs: the previous segment's last three (or all, when it has fewer). */
 export const SEAM = 3
 
 /**
- * How many of `incoming`'s entries are already in the previous segment. A sync after a normal one starts
- * after it (0). A sync whose cursor went back (reset, reconnected) reads earlier messages again, which
- * sit in this and earlier segments, ahead of the new ones: everything up to the last place the previous
- * segment's last entries appear in a row is old. Near the start of `incoming` a shorter run counts, for
- * a cursor that went back into the middle of the previous segment's last lines.
+ * For a segment with no time in its label (a 0.3.7 thread, or a label someone renamed): how many of
+ * `incoming`'s entries the previous segment already holds, by content. The cut is where its last entries
+ * appear in a row, in full, and only when every entry before the cut is one of its entries: a run that
+ * recurs among new messages never drops them. When the cut cannot be shown, nothing is skipped (a
+ * message may then be sent twice, never lost).
  */
 export function alreadySent(previous: string[], incoming: string[]): number {
-  if (!previous.length) return 0
-  let cut = 0
-  for (let end = 1; end <= incoming.length; end++) {
-    const k = Math.min(SEAM, previous.length, end)
+  const k = Math.min(SEAM, previous.length)
+  if (!k) return 0
+  const held = new Set(previous)
+  for (let end = incoming.length; end >= k; end--) {
     let same = true
     for (let i = 0; i < k && same; i++) same = incoming[end - k + i] === previous[previous.length - k + i]
-    if (same) cut = end
+    if (same && incoming.slice(0, end).every((e) => held.has(e))) return end
   }
-  return cut
+  return 0
 }
 
-/** The chunk without what its previous segment already holds; undefined when nothing of the person's own is left. */
+/**
+ * The chunk without what its previous segment already covers; undefined when nothing of the person's own
+ * is left. A segment whose label names its last send time covers every message sent until then, so only
+ * later ones are kept. Without one, the content match above decides.
+ */
 export function newPart(c: FeedChunk, s: Segment): FeedChunk | undefined {
-  const skip = s.previous ? alreadySent(s.previous.entries, c.messages.map((m) => entryOf(c.solo, m))) : 0
-  const messages = c.messages.slice(skip)
+  const p = s.previous
+  let messages = c.messages
+  if (p?.through) messages = messages.filter((m) => Date.parse(m.at) > Date.parse(p.through!))
+  else if (p) messages = messages.slice(alreadySent(p.entries, messages.map((m) => entryOf(c.solo, m))))
   return messages.some((m) => m.self) ? {...c, messages} : undefined
 }
 
@@ -182,13 +198,16 @@ export const summaryLine = (summary: string) => `${SUMMARY_SPEAKER}: ${oneLine(s
 /**
  * Upload one chunk as a new segment of its conversation: a thread (or, when it is all the person's, a
  * document) under `segment.uri`, a thread opening with `summary` when there is one; and start its compile
- * when `start`. Nothing already uploaded is changed, so a compile reads only this sync's messages.
+ * when `start`. Nothing already uploaded is changed, so a compile reads only this sync's messages. Its label
+ * names `through`, the send time of the last message this pull read of the conversation (kept or not), so
+ * the next pull knows what it covers; without one, the chunk's own last message.
  * A 409 means another pull took this number first: it is an error, never a merge.
  */
 export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean,
-  segment: {uri: string; summary?: string}): Promise<Compiled> {
+  segment: {uri: string; summary?: string; through?: string}): Promise<Compiled> {
   const text = (!c.solo && segment.summary ? summaryLine(segment.summary) : '') + sourceText(c)
-  const name = `${c.title} ${c.messages[0]?.at.slice(0, 7) ?? ''}`.replace(/[/\\]/g, '-').trim() + '.txt'
+  const last = segment.through ?? c.messages.reduce((t, m) => (m.at > t ? m.at : t), '')
+  const name = labelOf(c.title, new Date(last).toISOString()) + '.txt'
   const form = new FormData()
   form.append('file', new Blob([text], {type: 'text/plain'}), name)
   const params = new URLSearchParams()

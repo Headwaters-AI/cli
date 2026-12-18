@@ -53,8 +53,9 @@ export default class FeedPull extends BaseCommand {
     'address: <address>/0001, then /0002, and so on, so a compile reads only what is new (hwai lists a conversation\'s ' +
     'parts in order with ?series=<address>). A thread part after the first opens with a short summary of the ' +
     'conversation so far, spoken by "Summary" (never the person), written by the sorting model on the same terms ' +
-    'from the previous part and its own summary. A document part carries no summary. When a pull reads messages ' +
-    'again (its cursor went back, or the feed was connected again), whatever the last part already holds is not sent twice.\n\n' +
+    'from the previous part and its own summary. A document part carries no summary. Each part\'s label ends with the ' +
+    'send time of the last message it covers ("<title> to <time>"): when a pull reads messages again (its cursor went ' +
+    'back, or the feed was connected again), only those sent after that time are sent.\n\n' +
     'Sorting in your own agent: --plan reads the feed as a pull would and prints the work as JSON, calling no model ' +
     'and writing nothing: {"feed","face","plan","items","conversations","system":{"route","separate","extract"},' +
     '"batches":[{"route":"<input>","separate":[{"key","text"}],"extract":[{"key","text"}]}],"summarize":[{"key","text"}]}. For each batch, ask the ' +
@@ -282,8 +283,11 @@ export default class FeedPull extends BaseCommand {
       const compiled = []
       // --stage uploads the same set without starting a compile: each is compiled or deleted later
       if (flags.compile || flags.stage) {
+        // a part covers every message read of its conversation, up to the last, including lines the cleaning dropped
+        const readUpTo = new Map(chunks.map((c) => [c.key, c.messages.reduce((t, m) => (m.at > t ? m.at : t), '')]))
         for (const c of take) {
-          compiled.push(await compileChunk(client, face.alias, self, c, flags.compile, {uri: segments.get(c.key)!.uri, summary: summaries.get(c.key)}))
+          compiled.push(await compileChunk(client, face.alias, self, c, flags.compile,
+            {uri: segments.get(c.key)!.uri, summary: summaries.get(c.key), through: readUpTo.get(c.key) || undefined}))
         }
       }
 
