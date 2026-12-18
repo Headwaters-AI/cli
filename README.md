@@ -63,6 +63,7 @@ hwai face:create / list / get / edit / delete / stats / attributes / sources
 hwai face:diff / neighbors / lock / unlock / publish / unpublish / share / unshare / groups
 hwai face:compile                   # compile a document or a thread into a face, and wait for it
 hwai face:compile:all / status / stats
+hwai face:upload                    # store a document or a thread on a face without compiling it
 hwai face:doc:create / list / get / edit / make / pause / reset / delete
 hwai face:thread:create / list / get / edit / message / replace / make / pause / reset / delete
 hwai face:style:upload / make / status / versions / revert / delete
