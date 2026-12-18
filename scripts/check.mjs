@@ -3321,5 +3321,57 @@ await feedPlanApply()
   eq('feed: plist escapes', plist(['a&b'], '/l').includes('<string>a&amp;b</string>'), true)
 }
 
+// --- face:upload: a source stored, never compiled ----------------------------
+{
+  const {threadUploadText, uploadName} = await import('../dist/commands/face/upload.js')
+  const msgs = JSON.stringify([{role: 'user', name: 'Ana', content: 'Hello\nthere'}, {role: 'assistant', name: 'Bo', content: 'Hi'}])
+  eq('upload: a JSON array becomes Speaker lines', threadUploadText(msgs, 'Ana'), 'Ana: Hello there\nBo: Hi\n')
+  eq('upload: a transcript is sent as it is', threadUploadText('Ana: a\nBo: b\n', 'ana'), 'Ana: a\nBo: b\n')
+  const bad = (raw, who) => { try { threadUploadText(raw, who, 'f.json'); return 'ok' } catch (e) { return e.message } }
+  eq('upload: a speaker nobody is called is refused', /No speaker in f\.json is called "Zed"/.test(bad(msgs, 'Zed')), true)
+  eq('upload: a nameless JSON message is refused', /no "name"/.test(bad('[{"role":"user","name":"Ana","content":"x"},{"role":"assistant","content":"y"}]', 'Ana')), true)
+  eq('upload: empty is refused', /No messages found/.test(bad('nothing here', 'Ana')), true)
+  eq('upload: a JSON file is stored as .txt', [uploadName('/a/talk.json', undefined, true), uploadName('/a/e.txt', undefined, false), uploadName('/a/e.txt', 'Essay', false), uploadName('/a/e.txt', 'Essay.md', false)], ['talk.txt', 'e.txt', 'Essay.txt', 'Essay.md'])
+
+  const calls = []
+  const srv = http.createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      calls.push({m: req.method, url: req.url, body: Buffer.concat(chunks).toString()})
+      res.writeHead(201, {'content-type': 'application/json'})
+      res.end(JSON.stringify(req.url.includes('type=thread') ? {thread_id: 'thr_9', label: 'talk.txt'} : {document_id: 'doc_9', label: 'e.txt'}))
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check'}
+  const run = (args) => new Promise((r) => {
+    const child = execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err ? err.code : 0, stdout, stderr}))
+    child.stdin.end()
+  })
+  try {
+    fs.writeFileSync(path.join(home, 'talk.json'), msgs)
+    fs.writeFileSync(path.join(home, 'e.txt'), 'An essay.')
+    let r = await run(['face:upload', 'alice', '--file', path.join(home, 'talk.json'), '--kind', 'thread', '--face-speaker', 'Ana', '--json'])
+    eq('upload: a thread goes to the upload route with the speaker', [calls.at(-1)?.url, /Ana: Hello there\nBo: Hi/.test(calls.at(-1)?.body ?? '')], ['/v1/faces/alice/upload?type=thread&face_speaker=Ana', true])
+    eq('upload: --json is {object, id, type, label}', JSON.parse(r.stdout), {object: 'upload', id: 'thr_9', type: 'thread', label: 'talk.txt'})
+    r = await run(['face:upload', 'alice', '--file', path.join(home, 'e.txt'), '--kind', 'document', '--medium', 'essay'])
+    eq('upload: a document sends its medium', calls.at(-1)?.url, '/v1/faces/alice/upload?type=document&medium=essay&perspective=first-person')
+    eq('upload: plain output is one line naming the make command', [r.stdout.trim().split('\n').length, /face:doc:make doc_9/.test(r.stdout)], [1, true])
+    const n = calls.length
+    r = await run(['face:upload', 'alice', '--file', path.join(home, 'talk.json'), '--kind', 'thread'])
+    eq('upload: a thread without --face-speaker is refused', [r.code !== 0, /--face-speaker/.test(r.stderr), /\n\s+at /.test(r.stderr)], [true, true, false])
+    r = await run(['face:upload', 'alice', '--file', path.join(home, 'e.txt'), '--kind', 'document'])
+    eq('upload: a document without --medium is refused', [r.code !== 0, /--medium/.test(r.stderr)], [true, true])
+    r = await run(['face:upload', 'alice', '--file', path.join(home, 'nope.txt'), '--kind', 'document', '--medium', 'essay'])
+    eq('upload: a missing file is refused', [r.code !== 0, /File not found/.test(r.stderr), /\n\s+at /.test(r.stderr)], [true, true, false])
+    eq('upload: nothing refused was sent', calls.length, n)
+  } finally {
+    srv.close()
+    fs.rmSync(home, {recursive: true, force: true})
+  }
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)
