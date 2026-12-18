@@ -1,5 +1,5 @@
 /**
- * Offline checks for signing in by device code (`auth:login --device`).
+ * Offline checks for signing in through the website (`account:login`, in the browser or with --device).
  *
  * Run by check.mjs in its own process with HOME pointed at an empty folder,
  * because the config path is fixed when the modules load and these checks
@@ -178,6 +178,61 @@ eq('config:show masks the refresh token', C.maskedConfig().oauth_refresh_token, 
   eq('browser: shell characters on another site are printed only', O.browserUrl('https://evil.example/a&calc|x', page), undefined)
   eq('browser: a user@ part is printed only', O.browserUrl('https://headwaters.ai@evil.example/x', page), undefined)
   eq('browser: nothing to open', O.browserUrl(undefined, page), undefined)
+}
+
+// --- the browser sign-in: PKCE, the authorize link, the loopback listener -------
+{
+  const crypto = await import('node:crypto')
+  const {verifier, challenge} = O.pkcePair()
+  eq('pkce: verifier length is in range', verifier.length >= 43 && verifier.length <= 128, true)
+  eq('pkce: challenge is S256 of the verifier', challenge, crypto.createHash('sha256').update(verifier).digest('base64url'))
+  const link = new URL(O.authorizeUrl(BASE + '/', 'http://127.0.0.1:5/callback', challenge, 'st'))
+  eq('authorize: on the API', link.origin + link.pathname, BASE + '/oauth/authorize')
+  eq('authorize: our client, the whole account, S256',
+    ['client_id', 'scope', 'code_challenge_method', 'response_type', 'redirect_uri', 'state'].map((k) => link.searchParams.get(k)),
+    ['hwai', 'account', 'S256', 'code', 'http://127.0.0.1:5/callback', 'st'])
+
+  const loop = await O.listenLoopback('good-state')
+  eq('loopback: listens on 127.0.0.1', /^http:\/\/127\.0\.0\.1:\d+\/callback$/.test(loop.redirectUri), true)
+  const wrong = await fetch(loop.redirectUri + '?code=hwo_ac_evil&state=other')
+  eq('loopback: another state is ignored', wrong.status, 404)
+  const right = await fetch(loop.redirectUri + '?code=hwo_ac_1&state=good-state')
+  eq('loopback: the right state answers a page', right.status, 200)
+  eq('loopback: and gives the code', await loop.code, 'hwo_ac_1')
+
+  const denied = await O.listenLoopback('s2')
+  await fetch(denied.redirectUri + '?error=access_denied&state=s2')
+  let msg = ''
+  try {
+    await denied.code
+  } catch (e) {
+    msg = e.message
+  }
+
+  eq('loopback: a denial ends the wait plainly', msg, 'Sign-in was denied on the website.')
+
+  const slow = await O.listenLoopback('s3', 50)
+  msg = ''
+  try {
+    await slow.code
+  } catch (e) {
+    msg = e.message
+  }
+
+  eq('loopback: gives up after the wait', msg.includes('not approved in time'), true)
+
+  const a = answers([[200, {access_token: 'hwo_at_b', refresh_token: 'hwo_rt_b', expires_in: 3600, scope: 'account'}]])
+  const t = await O.exchangeCode(BASE, 'hwo_ac_1', loop.redirectUri, verifier, a.impl)
+  const sent = new URLSearchParams(a.seen[0].body)
+  eq('exchange: sends the code grant with the verifier and our client',
+    [sent.get('grant_type'), sent.get('client_id'), sent.get('code_verifier'), sent.get('redirect_uri')],
+    ['authorization_code', 'hwai', verifier, loop.redirectUri])
+  eq('exchange: returns the tokens', t.scope, 'account')
+
+  C.saveConfig({oauth_client_id: 'hwc_old', oauth_base_url: 'https://elsewhere.test'})
+  O.saveTokens(BASE, t, 'u9', O.FIRST_PARTY_CLIENT_ID)
+  eq('save: a browser sign-in refreshes as our client',
+    [C.loadConfig().token, C.loadConfig().oauth_client_id, C.loadConfig().oauth_base_url], ['hwo_at_b', 'hwai', BASE])
 }
 
 // --- a hung sign-in request gives up before the lock can be taken over -----------

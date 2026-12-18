@@ -2954,14 +2954,14 @@ async function decideWithoutTerminal() {
 
 await decideWithoutTerminal()
 
-// --- signing in by device code: its own process, HOME in a temporary folder ------
+// --- signing in by browser and by device code: its own process, HOME in a temporary folder
 {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'headwaters-check-'))
   const r = spawnSync(process.execPath, [new URL('./check-oauth.mjs', import.meta.url).pathname],
     {env: {...process.env, HOME: home, USERPROFILE: home, HEADWATERS_OAUTH_TIMEOUT_MS: '1500'}, encoding: 'utf8'})
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
-  eq('device sign-in checks', r.status, 0)
+  eq('sign-in checks', r.status, 0)
   fs.rmSync(home, {recursive: true, force: true})
 }
 
