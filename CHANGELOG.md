@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- **New: `hwai face:upload`.** Puts a source on a face without compiling it: `hwai face:upload FACE --file PATH --kind document --medium M` for a document, or `--kind thread --face-speaker NAME` for a conversation. Nothing is compiled or billed until you run `hwai face:doc:make` or `hwai face:thread:make`. A thread file is a transcript (`Name: words` lines) or a JSON array of `{role, name, content}`.
+
 ## 0.3.5
 
 Proposed goals.
