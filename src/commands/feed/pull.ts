@@ -4,10 +4,10 @@ import os from 'node:os'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
-import {batches, BUDGET, emptyState, planOf, pullCircuit, recorded} from '../../feeds/circuit.js'
+import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
-import {compileChunk, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
+import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
 import {chatgptLinked} from '../../style.js'
 
@@ -35,7 +35,7 @@ function readHash(t: FeedType, stateId: string, self: string, settings: FeedSett
 
 export const WAITING = 'Waiting for your agent to sort. Link ChatGPT to sort overnight for free.'
 
-type Mode = {kind: 'pull'} | {kind: 'plan'} | {kind: 'apply'; token: PlanToken; answers: unknown[]}
+type Mode = {kind: 'pull'} | {kind: 'plan'} | {kind: 'apply'; token: PlanToken; answers: unknown[]; summaries: Record<string, unknown>}
 
 export default class FeedPull extends BaseCommand {
   static description =
@@ -49,14 +49,23 @@ export default class FeedPull extends BaseCommand {
     'skipped. --stock reads and counts only: no ' +
     'model, nothing sent. The sorting model is billed at its listed price (free on a linked ChatGPT plan for ' +
     'eligible models); compiles at the compile price.\n\n' +
+    'Each sync of a conversation that has something new is uploaded as a part of its own, under the conversation\'s ' +
+    'address: <address>/0001, then /0002, and so on, so a compile reads only what is new (hwai lists a conversation\'s ' +
+    'parts in order with ?series=<address>). A thread part after the first opens with a short summary of the ' +
+    'conversation so far, spoken by "Summary" (never the person), written by the sorting model on the same terms ' +
+    'from the previous part and its own summary. A document part carries no summary. Each part\'s label ends with the ' +
+    'send time of the last message it covers ("<title> to <time>"): when a pull reads messages again (its cursor went ' +
+    'back, or the feed was connected again), only those sent after that time are sent.\n\n' +
     'Sorting in your own agent: --plan reads the feed as a pull would and prints the work as JSON, calling no model ' +
     'and writing nothing: {"feed","face","plan","items","conversations","system":{"route","separate","extract"},' +
-    '"batches":[{"route":"<input>","separate":[{"key","text"}],"extract":[{"key","text"}]}]}. For each batch, ask the ' +
+    '"batches":[{"route":"<input>","separate":[{"key","text"}],"extract":[{"key","text"}]}],"summarize":[{"key","text"}]}. For each batch, ask the ' +
     'model with system.route and the batch\'s route input; its answer must name each of the batch\'s conversations once, ' +
     'by its key. Then, from the conversations route sent to style or compile, join their separate texts in order with a blank line and ask with system.separate; from those it ' +
     'sent to the state, join their extract texts the same way and ask with system.extract. Skip a step with no ' +
-    'conversations. Then --apply <file> (or - for stdin) with {"plan":"<plan>","batches":[{"route":{"routes":[...]},' +
-    '"separate":{"changes":[...]},"extract":{"evidence":[...]}}]}, one entry per batch in order, each answer the JSON ' +
+    'conversations. For each entry of summarize (a conversation already uploaded before), ask with system.summarize and its ' +
+    'text: the summary opens the conversation\'s next part. Then --apply <file> (or - for stdin) with {"plan":"<plan>","batches":[{"route":{"routes":[...]},' +
+    '"separate":{"changes":[...]},"extract":{"evidence":[...]}}],"summaries":{"<key>":{"summary":"..."}}}, one batch entry per batch in order, ' +
+    'and a summary for each summarize entry the pull uploads (one routed nowhere may be left out), each answer the JSON ' +
     'its step asks for (or the model\'s raw text). --apply checks the answers as a model\'s are checked and finishes ' +
     'the pull; it refuses a plan the feed has moved past. Keep neither file: both hold your messages.\n\n' +
     '--unattended is for a schedule: it never bills credits. With ChatGPT linked it sorts there (oauth_only); ' +
@@ -112,7 +121,9 @@ export default class FeedPull extends BaseCommand {
       const token = decode(answers?.plan)
       if (!token) this.error('--apply: the answers carry no plan. Copy "plan" from the --plan output into them.')
       if (!Array.isArray(answers.batches)) this.error('--apply: the answers have no "batches" list.')
-      mode = {kind: 'apply', token, answers: answers.batches}
+      const summaries = answers.summaries ?? {}
+      if (typeof summaries !== 'object' || Array.isArray(summaries)) this.error('--apply: "summaries" must be an object, by conversation key.')
+      mode = {kind: 'apply', token, answers: answers.batches, summaries: summaries as Record<string, unknown>}
     }
     const client = this.makeClient(flags)
     let face
@@ -193,7 +204,16 @@ export default class FeedPull extends BaseCommand {
     const hash = readHash(t, face.stateId, self, settings, chunks)
     if (mode.kind === 'plan') {
       const plan = encode({self, since, items: read.counts.read ?? 0, hash})
-      return {feed: t.id, face: face.alias, ok: true, plan, items: read.counts.read ?? 0, conversations: chunks.length, ...planOf(chunks, self),
+      const work = planOf(chunks, self)
+      // a conversation with a part on the server already: its next part opens with a summary, which the agent writes too
+      const toSummarize = []
+      for (const c of chunks) {
+        if (c.solo) continue
+        const sg = await segmentOf(client, face.alias, c)
+        if (sg.previous) toSummarize.push({key: c.key, text: summaryInput(c.key, c.title, sg.previous)})
+      }
+      return {feed: t.id, face: face.alias, ok: true, plan, items: read.counts.read ?? 0, conversations: chunks.length,
+        system: {...work.system, summarize: summarizeSystem(self)}, batches: work.batches, summarize: toSummarize,
         summary: `${t.title}: ${chunks.length} conversations to sort`}
     }
     if (mode.kind === 'apply') {
@@ -217,24 +237,58 @@ export default class FeedPull extends BaseCommand {
     }
     try {
       say(`${t.title}: ${chunks.length} conversations to sort`)
-      const s = await pullCircuit({client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended,
-        answers: mode.kind === 'apply' ? recorded(mode.answers) : undefined}).run('read', emptyState(chunks))
+      const opts: CircuitOptions = {client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended,
+        answers: mode.kind === 'apply' ? recorded(mode.answers) : undefined}
+      const s = await pullCircuit(opts).run('read', emptyState(chunks))
+      const routes = new Map(s.routes.map((r) => [r.key, r]))
+
+      // compile: each conversation's next part holds only what its last part does not, within the ceiling, richest first
+      const worth = s.face.filter((c) => routes.get(c.key)?.compile)
+      const segments = new Map<string, Segment>()
+      let candidates = worth
+      let alreadySent = 0
+      if (flags.compile || flags.stage) {
+        candidates = []
+        for (const c of worth) {
+          const sg = await segmentOf(client, face.alias, c)
+          const part = newPart(c, sg)
+          if (!part) {
+            alreadySent++
+            continue
+          }
+          candidates.push(part)
+          segments.set(c.key, sg)
+        }
+      }
+      const {take, left, tokens} = withinCeiling(candidates, flags['max-compile-tokens'])
+      // every summary before anything is written: a missing or failed one stops the pull with nothing sent
+      const summaries = new Map<string, string>()
+      for (const c of take) {
+        const prev = segments.get(c.key)?.previous
+        if (c.solo || !prev) continue
+        let answer: unknown
+        if (mode.kind === 'apply') {
+          answer = mode.summaries[c.key]
+          if (answer === undefined || answer === null) throw new Error(`the answers have no summary for ${c.key}: --plan lists it under summarize`)
+        }
+        summaries.set(c.key, await summarize(opts, s, summaryInput(c.key, c.title, prev), answer))
+      }
 
       // style: everyday writing per medium (agent prompts are not a medium of their own)
       const media = new Map<string, FeedChunk[]>()
-      const routes = new Map(s.routes.map((r) => [r.key, r]))
       for (const c of s.face) if (routes.get(c.key)?.style && c.medium !== 'other') (media.get(c.medium) ?? media.set(c.medium, []).get(c.medium)!).push(c)
       let styled = 0
       for (const [medium, cs] of media) styled += await uploadStyle(client, face.alias, medium, cs)
 
-      // compile: within the ceiling, richest first
-      const worth = s.face.filter((c) => routes.get(c.key)?.compile)
-      const {take, left, tokens} = withinCeiling(worth, flags['max-compile-tokens'])
       const compiled = []
       // --stage uploads the same set without starting a compile: each is compiled or deleted later
-      // a conversation already filed under its source_uri on the server is updated in place
       if (flags.compile || flags.stage) {
-        for (const c of take) compiled.push(await compileChunk(client, face.alias, self, c, flags.compile))
+        // a part covers every message read of its conversation, up to the last, including lines the cleaning dropped
+        const readUpTo = new Map(chunks.map((c) => [c.key, c.messages.reduce((t, m) => (m.at > t ? m.at : t), '')]))
+        for (const c of take) {
+          compiled.push(await compileChunk(client, face.alias, self, c, flags.compile,
+            {uri: segments.get(c.key)!.uri, summary: summaries.get(c.key), through: readUpTo.get(c.key) || undefined}))
+        }
       }
 
       // evidence for the state
@@ -246,12 +300,15 @@ export default class FeedPull extends BaseCommand {
       const run = `Read ${read.counts.read ?? 0} items through ${next.imported_through ?? 'now'}: ${styled} messages to style, ` +
         (flags.stage ? `${compiled.length} staged to compile later (about ${tokens} tokens), ` :
           `${compiled.length} compiled (${flags.compile ? `${tokens} tokens` : `${take.length} worth it, about ${tokens} tokens, not started`}), `) +
+        (alreadySent ? `${alreadySent} already sent, ` : '') +
         `${evidence} evidence messages, ${s.flagged.length} flagged.`
       await finish(client, face.stateId, t, next, run, who, flags.ttl)
       return {feed: t.id, ok: true, counts: next.counts, imported_through: next.imported_through,
         sorting: {calls: s.calls, tokens: s.tokens, model: mode.kind === 'apply' ? 'your agent' : flags.model},
-        compile: {started: flags.compile, staged: flags.stage, worth: worth.length, within_ceiling: take.length, deferred: left.length, tokens,
-          items: compiled.map((c) => ({title: c.title, id: c.id, type: c.type, tokens: c.tokens}))},
+        compile: {started: flags.compile, staged: flags.stage, worth: worth.length, already_sent: alreadySent, within_ceiling: take.length,
+          deferred: left.length, tokens,
+          items: compiled.map((c) => ({title: c.title, id: c.id, type: c.type, tokens: c.tokens, source_uri: c.source_uri,
+            summary: summaries.has(c.key)}))},
         flagged: s.flagged, summary: `${t.title}: ${run}`}
     } catch (err) {
       const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message
