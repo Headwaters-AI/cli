@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.9
+
+Sign in through the browser, with your whole account.
+
+- **`hwai account:login` with no username now signs in through the browser.** It opens headwaters.ai, you approve this computer, and the browser comes back to the CLI on this computer. This sign-in reaches your whole account, as a password sign-in does: billing, cards, API keys and the rest. The page says so before you approve.
+- `hwai account:login <username>` with a password works as before.
+- `--device` works as before, and still reaches your plan's allowance only, never billing or API keys.
+- `hwai account:logout` ends a browser sign-in on the server too.
+
 ## 0.3.8
 
 `hwai feed:pull` now uploads only what is new.
