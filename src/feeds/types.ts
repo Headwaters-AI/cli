@@ -82,4 +82,6 @@ export interface FeedSettings extends FeedCursor {
   counts?: Record<string, number>
   /** true while the feed is disabled: it keeps its settings and cursor, and no pull reads it */
   disabled?: boolean
+  /** true after hwai feed:disconnect: nothing syncs, and the cursor stays so a later connect resumes from it */
+  disconnected?: boolean
 }

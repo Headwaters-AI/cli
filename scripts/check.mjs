@@ -3106,6 +3106,89 @@ async function feedThreadsInPlace() {
 }
 await feedThreadsInPlace()
 
+// --- feed:disconnect keeps the record: a later connect resumes from the cursor and re-sends nothing ---
+async function feedDisconnectKeeps() {
+  const items = new Map()
+  const log = []
+  const srv = http.createServer((req, res) => {
+    const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
+    const u = new URL(req.url, 'http://x')
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      const b = body && /json/.test(req.headers['content-type'] ?? '') ? JSON.parse(body) : {}
+      log.push(`${req.method} ${u.pathname}`)
+      if (req.method === 'GET' && u.pathname === '/v1/faces/me') return send(200, {alias: 'me', name: 'Ada', state: 'st1'})
+      if (u.pathname === '/v1/faces/me/upload') return send(200, {thread_id: 't1'})
+      if (u.pathname === '/v1/states/st1/items') {
+        if (req.method === 'POST') { items.set(b.key, {type: 'premise', status: 'open', ...b}); return send(200, {}) }
+        const k = u.searchParams.get('key')
+        return send(200, {data: [...items.values()].filter((p) => !k || p.key === k)})
+      }
+      const m = /^\/v1\/states\/st1\/items\/(.+)$/.exec(u.pathname)
+      if (m) {
+        const key = decodeURIComponent(m[1])
+        if (req.method === 'PATCH' && items.has(key)) { const p = items.get(key); Object.assign(p, b); if ('ttl_seconds' in b) p.ttl = b.ttl_seconds; return send(200, {}) }
+        if (req.method === 'DELETE') return send(items.delete(key) ? 200 : 404, {})
+      }
+      send(200, {})
+    })
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
+  const base = `http://127.0.0.1:${srv.address().port}`
+  const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: base, HEADWATERS_API_KEY: 'sk-check', HWAI_CLAUDE_PROJECTS: home, HWAI_CODEX_SESSIONS: home}
+  const run = (args) => new Promise((r) => {
+    const child = execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err ? err.code : 0, stdout, stderr}))
+    child.stdin.end()
+  })
+  const json = (out) => { try { return JSON.parse(out.stdout) } catch { return undefined } }
+  const KEY = 'the Agent sessions feed is up to date'
+  try {
+    const {HwClient} = await import('../dist/client.js')
+    const {finish, threadsOf, rememberThreads} = await import('../dist/feeds/ledger.js')
+    const {feedType} = await import('../dist/feeds/registry.js')
+    const {compileChunk} = await import('../dist/feeds/send.js')
+    const t = feedType('sessions')
+    const client = new HwClient(base, undefined, 'sk-check')
+    await run(['feed:connect', 'sessions', '--json'])
+    // a pull: a thread is made and remembered, and the cursor moves
+    const msg = (self, text) => ({id: text, at: '2026-12-02T10:00:00Z', self, who: self ? 'Ada' : 'Sam', text})
+    const chunk = {feed: 'sessions', key: 'k:2026-12', title: 'Sam', medium: 'chat', solo: false, messages: [msg(true, 'one'), msg(false, 'two')]}
+    const first = await compileChunk(client, 'me', 'Ada', chunk, false)
+    await rememberThreads(client, 'st1', t, {[chunk.key]: first.id})
+    await finish(client, 'st1', t, {feed: 'sessions', window: '365d', imported_through: '2026-12-02T10:00:00Z', position: 42}, 'run', 'w')
+
+    let r = await run(['feed:disconnect', 'sessions', '--json'])
+    eq('disconnect: succeeds', r.code, 0)
+    eq('disconnect: the premise is kept, never deleted', [items.has(KEY), log.some((l) => l.startsWith('DELETE'))], [true, false])
+    eq('disconnect: the cursor is kept and it is marked disconnected', [items.get(KEY).value.imported_through, items.get(KEY).value.position, items.get(KEY).value.disconnected], ['2026-12-02T10:00:00Z', 42, true])
+    eq('disconnect: it asks for no sync', items.get(KEY).ttl, null)
+    eq('disconnect: the thread record is kept', items.has("the Agent sessions feed's threads"), true)
+    r = await run(['feed:pull', 'sessions', '--json'])
+    eq('disconnected: a pull says it is not connected', [r.code !== 0, json(r)?.feeds?.[0]?.error], [true, 'not connected'])
+    r = await run(['feed:pull', '--all', '--json'])
+    eq('disconnected: --all finds no feed', r.code !== 0, true)
+    r = await run(['feed:disconnect', 'sessions'])
+    eq('disconnect twice: says it is not connected', [r.code !== 0, /not connected/.test(r.stderr)], [true, true])
+
+    r = await run(['feed:connect', 'sessions', '--json'])
+    eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
+    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 23400])
+    eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
+    // the next pull: the same conversation grew, and it goes to the same thread
+    const known = (await threadsOf(client, 'st1', t))[chunk.key]
+    eq('reconnect: the conversation still maps to its thread', known, first.id)
+    log.length = 0
+    const again = await compileChunk(client, 'me', 'Ada', {...chunk, messages: [msg(true, 'three')]}, false, known)
+    eq('reconnect: updated in place, nothing uploaded', [again.id, again.updated, log.some((l) => l.includes('/upload'))], [first.id, true, false])
+  } finally {
+    srv.close()
+    fs.rmSync(home, {recursive: true, force: true})
+  }
+}
+await feedDisconnectKeeps()
+
 // --- feed:pull's circuit: batches side by side, each step says what it found ---
 async function feedNotes() {
   const {pullCircuit, emptyState, foundNote} = await import('../dist/feeds/circuit.js')

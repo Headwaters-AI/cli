@@ -4,7 +4,7 @@ import {disconnect, faceWithState, feedKey} from '../../feeds/ledger.js'
 import {feedIds, feedType} from '../../feeds/registry.js'
 
 export default class FeedDisconnect extends BaseCommand {
-  static description = 'Disconnect a feed from a face: its premise is removed from the face\'s state. What it already sent stays, and so does the note of which thread each conversation became, so a later connect updates those threads and makes no copies. Free.'
+  static description = 'Disconnect a feed from a face: it stops syncing and its sign-in, if it has one, is dropped. The record of what was imported stays on the face\'s state: the cursor, the settings, and which thread each conversation became. What it already sent stays too. hwai feed:connect picks the record up and resumes from the cursor, so nothing is read or sent twice. Free.'
 
   static flags = {
     ...BaseCommand.baseFlags,
