@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+
+- **`hwai feed:pull` keeps one thread per conversation.** A resync adds the new messages to the conversation's existing thread instead of uploading another copy. Each Messages conversation month and each agent session is one thread.
+- **`hwai feed:disconnect` keeps the record of what was imported.** The cursor and the settings stay, so `hwai feed:connect` resumes where it stopped and nothing is read or sent twice.
+
 ## 0.3.6
 
 - **New: `hwai face:upload`.** Puts a source on a face without compiling it: `hwai face:upload FACE --file PATH --kind document --medium M` for a document, or `--kind thread --face-speaker NAME` for a conversation. Nothing is compiled or billed until you run `hwai face:doc:make` or `hwai face:thread:make`. A thread file is a transcript (`Name: words` lines) or a JSON array of `{role, name, content}`.
