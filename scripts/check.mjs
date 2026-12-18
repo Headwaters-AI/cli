@@ -3057,9 +3057,9 @@ async function feedDisable() {
 }
 await feedDisable()
 
-// --- feed:pull: a conversation that already has a thread is updated in place, never uploaded again ---
+// --- feed:pull: a conversation is uploaded with its source_uri; a 409 means update that thread in place ---
 async function feedThreadsInPlace() {
-  const {compileChunk, mergeThread} = await import('../dist/feeds/send.js')
+  const {compileChunk, mergeThread, sourceUri} = await import('../dist/feeds/send.js')
   const line = (name, content) => ({role: name === 'Ada' ? 'user' : 'assistant', content, name})
   const chunk = (...ms) => ({feed: 'imessage', key: 'imessage:7:2026-12', title: 'Sam', medium: 'text message', solo: false,
     messages: ms.map(([who, text], i) => ({id: `m${i}`, at: '2026-12-02T10:00:00Z', self: who === 'Ada', who, text}))})
@@ -3070,7 +3070,8 @@ async function feedThreadsInPlace() {
 
   const calls = []
   let held = old
-  let gone = false
+  let taken = true
+  const uris = []
   const srv = http.createServer((req, res) => {
     const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
     let body = ''
@@ -3078,10 +3079,13 @@ async function feedThreadsInPlace() {
     req.on('end', () => {
       const u = new URL(req.url, 'http://x')
       calls.push(`${req.method} ${u.pathname}`)
-      if (u.pathname === '/v1/compile/threads/t1' && gone) return send(404, {detail: 'no thread'})
+      if (u.pathname === '/v1/faces/me/upload') {
+        uris.push(u.searchParams.get('source_uri'))
+        if (taken) return send(409, {detail: {code: 'source_uri_exists', thread_id: 't1', message: 'a thread has this source_uri'}})
+        return send(200, {thread_id: 't2'})
+      }
       if (req.method === 'GET' && u.pathname === '/v1/compile/threads/t1') return send(200, {messages: held})
       if (req.method === 'PATCH' && u.pathname === '/v1/compile/threads/t1/messages') { held = JSON.parse(body).messages; return send(200, {}) }
-      if (u.pathname === '/v1/faces/me/upload') return send(200, {thread_id: 't2'})
       send(200, {})
     })
   })
@@ -3089,17 +3093,29 @@ async function feedThreadsInPlace() {
   const {HwClient} = await import('../dist/client.js')
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   try {
-    const r = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), true, 't1')
+    eq('uri: Messages, by chat id and month', sourceUri(chunk(['Ada', 'x'])), 'imessage://7/2026-12')
+    eq('uri: agent sessions, by harness and session', sourceUri({feed: 'sessions', key: 'sessions:claude:abc-1'}), 'sessions://claude/abc-1')
+    const r = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), true)
     eq('thread kept: same id, updated, compiled', [r.id, r.updated, r.started], ['t1', true, true])
-    eq('thread kept: no upload, the messages replaced, then made', calls, ['GET /v1/compile/threads/t1', 'PATCH /v1/compile/threads/t1/messages', 'POST /v1/compile/threads/t1/make'])
+    eq('thread kept: uploaded with its source_uri, the 409 leads to the messages replaced, then made', [uris, calls],
+      [['imessage://7/2026-12'], ['POST /v1/faces/me/upload', 'GET /v1/compile/threads/t1', 'PATCH /v1/compile/threads/t1/messages', 'POST /v1/compile/threads/t1/make']])
     eq('thread kept: every message is there once', held.map((m) => m.content), ['one', 'two', 'three'])
     calls.length = 0
-    gone = true
-    const g = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), false, 't1')
-    eq('thread deleted: a new one is made', [g.id, g.updated ?? false, calls.includes('POST /v1/faces/me/upload')], ['t2', false, true])
-    calls.length = 0
+    uris.length = 0
+    taken = false
     const n = await compileChunk(client, 'me', 'Ada', chunk(['Ada', 'three']), false)
-    eq('no earlier thread: uploaded as before', [n.id, calls], ['t2', ['POST /v1/faces/me/upload']])
+    eq('first upload: sends source_uri, makes a new thread, touches nothing else', [n.id, n.updated ?? false, uris, calls], ['t2', false, ['imessage://7/2026-12'], ['POST /v1/faces/me/upload']])
+    taken = true
+    calls.length = 0
+    const other = http.createServer((q, w) => { w.writeHead(409, {'content-type': 'application/json'}); w.end(JSON.stringify({detail: 'nope'})) })
+    await new Promise((r2) => other.listen(0, r2))
+    const c2 = new HwClient(`http://127.0.0.1:${other.address().port}`, undefined, 'sk-check')
+    let failed
+    try { await compileChunk(c2, 'me', 'Ada', chunk(['Ada', 'x']), false) } catch (e) { failed = e.statusCode }
+    other.close()
+    eq('another 409 is an error, not a thread to update', failed, 409)
+    const led = await import('../dist/feeds/ledger.js')
+    eq('the old thread mapping is gone', ['threadsOf', 'rememberThreads', 'threadsKey'].filter((k) => k in led), [])
   } finally {
     srv.close()
   }
@@ -3146,17 +3162,12 @@ async function feedDisconnectKeeps() {
   const KEY = 'the Agent sessions feed is up to date'
   try {
     const {HwClient} = await import('../dist/client.js')
-    const {finish, threadsOf, rememberThreads} = await import('../dist/feeds/ledger.js')
+    const {finish} = await import('../dist/feeds/ledger.js')
     const {feedType} = await import('../dist/feeds/registry.js')
-    const {compileChunk} = await import('../dist/feeds/send.js')
     const t = feedType('sessions')
     const client = new HwClient(base, undefined, 'sk-check')
     await run(['feed:connect', 'sessions', '--json'])
-    // a pull: a thread is made and remembered, and the cursor moves
-    const msg = (self, text) => ({id: text, at: '2026-12-02T10:00:00Z', self, who: self ? 'Ada' : 'Sam', text})
-    const chunk = {feed: 'sessions', key: 'k:2026-12', title: 'Sam', medium: 'chat', solo: false, messages: [msg(true, 'one'), msg(false, 'two')]}
-    const first = await compileChunk(client, 'me', 'Ada', chunk, false)
-    await rememberThreads(client, 'st1', t, {[chunk.key]: first.id})
+    // a pull moved the cursor
     await finish(client, 'st1', t, {feed: 'sessions', window: '365d', imported_through: '2026-12-02T10:00:00Z', position: 42}, 'run', 'w')
 
     let r = await run(['feed:disconnect', 'sessions', '--json'])
@@ -3164,7 +3175,6 @@ async function feedDisconnectKeeps() {
     eq('disconnect: the premise is kept, never deleted', [items.has(KEY), log.some((l) => l.startsWith('DELETE'))], [true, false])
     eq('disconnect: the cursor is kept and it is marked disconnected', [items.get(KEY).value.imported_through, items.get(KEY).value.position, items.get(KEY).value.disconnected], ['2026-12-02T10:00:00Z', 42, true])
     eq('disconnect: it asks for no sync', items.get(KEY).ttl, null)
-    eq('disconnect: the thread record is kept', items.has("the Agent sessions feed's threads"), true)
     r = await run(['feed:pull', 'sessions', '--json'])
     eq('disconnected: a pull says it is not connected', [r.code !== 0, json(r)?.feeds?.[0]?.error], [true, 'not connected'])
     r = await run(['feed:pull', '--all', '--json'])
@@ -3176,12 +3186,6 @@ async function feedDisconnectKeeps() {
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
     eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 23400])
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
-    // the next pull: the same conversation grew, and it goes to the same thread
-    const known = (await threadsOf(client, 'st1', t))[chunk.key]
-    eq('reconnect: the conversation still maps to its thread', known, first.id)
-    log.length = 0
-    const again = await compileChunk(client, 'me', 'Ada', {...chunk, messages: [msg(true, 'three')]}, false, known)
-    eq('reconnect: updated in place, nothing uploaded', [again.id, again.updated, log.some((l) => l.includes('/upload'))], [first.id, true, false])
   } finally {
     srv.close()
     fs.rmSync(home, {recursive: true, force: true})

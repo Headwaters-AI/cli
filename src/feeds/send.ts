@@ -78,24 +78,26 @@ export function mergeThread(existing: ThreadLine[], incoming: FeedChunk): Thread
 }
 
 /**
- * Upload one chunk as a thread (or, when it is all the person's, a document), and start its compile when `start`.
- * `known` is the thread an earlier pull made for this conversation: it is updated in place (its id kept), so a
- * conversation stays one thread. When it is gone (404) a new one is made.
+ * The URI a conversation's thread is filed under on the server, built from the conversation's stable key:
+ * `imessage://<chat id>/<YYYY-MM>` for Messages, `sessions://<harness>/<session>` for agent sessions.
+ * The server holds this as the only record of which thread a conversation became.
  */
-export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean, known?: string): Promise<Compiled> {
+export function sourceUri(c: FeedChunk): string {
+  const rest = c.key.startsWith(`${c.feed}:`) ? c.key.slice(c.feed.length + 1) : c.key
+  const cut = rest.lastIndexOf(':')
+  const [head, tail] = cut < 0 ? [rest, ''] : [rest.slice(0, cut), rest.slice(cut + 1)]
+  return `${c.feed}://${encodeURIComponent(head)}${tail ? `/${encodeURIComponent(tail)}` : ''}`
+}
+
+/**
+ * Upload one chunk as a thread (or, when it is all the person's, a document), and start its compile when `start`.
+ * A thread is uploaded with its `source_uri`. When the face already has a thread with that URI (409
+ * `source_uri_exists`) the new messages are added to that thread in place (its id kept), so a conversation
+ * stays one thread however often it is pulled.
+ */
+export async function compileChunk(client: HwClient, alias: string, self: string, c: FeedChunk, start: boolean): Promise<Compiled> {
   const text = sourceText(c)
   const name = `${c.title} ${c.messages[0]?.at.slice(0, 7) ?? ''}`.replace(/[/\\]/g, '-').trim() + '.txt'
-  if (known && !c.solo) {
-    try {
-      const had = await client.get(`/v1/compile/threads/${seg(known)}`) as {messages?: ThreadLine[]}
-      const messages = mergeThread(had.messages ?? [], c)
-      await client.patch(`/v1/compile/threads/${seg(known)}/messages`, {body: {messages}})
-      if (start) await client.post(`/v1/compile/threads/${seg(known)}/make`, {})
-      return {key: c.key, title: c.title, id: known, type: 'thread', tokens: tokensOf(text.length), started: start, updated: true}
-    } catch (err) {
-      if (!(err instanceof HwAPIError && err.statusCode === 404)) throw err
-    }
-  }
   const form = new FormData()
   form.append('file', new Blob([text], {type: 'text/plain'}), name)
   const params = new URLSearchParams()
@@ -106,8 +108,19 @@ export async function compileChunk(client: HwClient, alias: string, self: string
   } else {
     params.set('type', 'thread')
     params.set('face_speaker', self)
+    params.set('source_uri', sourceUri(c))
   }
-  const up = await client.postForm(`/v1/faces/${seg(alias)}/upload?${params}`, form) as Record<string, unknown>
+  let up: Record<string, unknown>
+  try {
+    up = await client.postForm(`/v1/faces/${seg(alias)}/upload?${params}`, form) as Record<string, unknown>
+  } catch (err) {
+    const known = err instanceof HwAPIError && err.statusCode === 409 && err.errorCode === 'source_uri_exists' ? String(err.details?.thread_id ?? '') : ''
+    if (!known) throw err
+    const had = await client.get(`/v1/compile/threads/${seg(known)}`) as {messages?: ThreadLine[]}
+    await client.patch(`/v1/compile/threads/${seg(known)}/messages`, {body: {messages: mergeThread(had.messages ?? [], c)}})
+    if (start) await client.post(`/v1/compile/threads/${seg(known)}/make`, {})
+    return {key: c.key, title: c.title, id: known, type: 'thread', tokens: tokensOf(text.length), started: start, updated: true}
+  }
   const id = String((c.solo ? up.document_id : up.thread_id) ?? '')
   if (!id) throw new Error(`the upload of ${name} returned no id`)
   if (start) await client.post(`/v1/compile/${c.solo ? 'documents' : 'threads'}/${seg(id)}/make`, {})
