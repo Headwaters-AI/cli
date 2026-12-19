@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.12
+
+- **`hwai state:inbox`**: what is waiting on you, across the states of all your faces, in one call. It lists every premise blocked on you and every proposed goal, each with its face, goal and state. `--json` returns the full answer.
+
 ## 0.3.11
 
 Search your feeds.
