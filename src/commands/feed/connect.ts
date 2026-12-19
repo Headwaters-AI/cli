@@ -9,11 +9,13 @@ export default class FeedConnect extends BaseCommand {
     'Connect a feed to a face. The face must have its own state (hwai state:create --face <alias>): the feed\'s ' +
     'settings and how far it has read are kept there, as a test under the goal "all feeds up to date", so every ' +
     'machine and agent sees the same. Connecting a feed that was disconnected picks up its record and resumes from ' +
-    'its cursor. Nothing is read or sent until hwai feed:pull. Free.'
+    'its cursor. Gmail opens your browser to sign in to Google (read-only access) first. Nothing is read or sent until hwai feed:pull. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> imessage',
     '<%= config.bin %> <%= command.id %> notes --face me --window 730d',
+    '<%= config.bin %> <%= command.id %> mail',
+    '<%= config.bin %> <%= command.id %> gmail --exclude "newsletter@example.com"',
     '<%= config.bin %> <%= command.id %> imessage --exclude "Dr. Lee" --exclude "+15550100"',
   ]
 
@@ -34,6 +36,13 @@ export default class FeedConnect extends BaseCommand {
     const t = feedType(args.feed)
     if (!t) this.error(`No feed called ${args.feed}. These can be connected: ${feedIds().join(', ')} (hwai feed:list).`)
     if (!/^\d+d$/.test(flags.window)) this.error('--window is a number of days, like 365d.')
+    if (t.signIn) {
+      try {
+        await t.signIn()
+      } catch (err) {
+        this.error((err as Error).message)
+      }
+    }
     const problem = t.problem()
     if (problem && !flags.force) this.error(`${t.title} cannot be read on this machine: ${problem}`)
     const client = this.makeClient(flags)

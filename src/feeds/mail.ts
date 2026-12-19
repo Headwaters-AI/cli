@@ -1,0 +1,138 @@
+/**
+ * The Apple Mail feed: the mail Mail.app keeps on this Mac (its Envelope Index database and the .emlx
+ * files next to it), read where it is and never copied. Needs Full Disk Access, like Messages and Notes.
+ * Junk, trash, drafts and bulk mail (lists, notices, no-reply senders) are left out; a conversation is
+ * read when the person wrote in it, and a message is theirs when it came from an address they sent from.
+ */
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {readable, sql, speakerLabel} from './apple.js'
+import {assemble, shortId, parseMessage, type MailItem} from './email.js'
+import type {FeedType, ReadOptions, ReadResult} from './types.js'
+
+const MAIL_DIR = process.env.HWAI_MAIL_DIR || path.join(os.homedir(), 'Library/Mail')
+
+/** The newest Mail data folder (V10, V9, ...). */
+export function mailRoot(dir = MAIL_DIR): string | undefined {
+  try {
+    const v = fs.readdirSync(dir).filter((d) => /^V\d+$/.test(d)).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)))
+    return v.length ? path.join(dir, v[0]) : undefined
+  } catch {
+    return undefined
+  }
+}
+const envelope = () => {
+  const r = mailRoot()
+  return r ? path.join(r, 'MailData', 'Envelope Index') : path.join(MAIL_DIR, 'V10', 'MailData', 'Envelope Index')
+}
+
+const SKIP = /^(?:junk(?: mail| e-?mail)?|spam|trash|bin|deleted(?: messages| items)?|drafts?|outbox|sendlater|send later)$/i
+const SENT = /^(?:sent(?: messages| items| mail)?)$/i
+
+/** A mailbox url as its path parts: imap://account/Shared%20Folders/x/INBOX -> [account, Shared Folders, x, INBOX]. */
+export function mailboxParts(url: string): string[] {
+  return url.replace(/^[a-z]+:\/\//i, '').split('/').filter(Boolean).map((s) => {
+    try {
+      return decodeURIComponent(s)
+    } catch {
+      return s
+    }
+  })
+}
+export const mailboxKind = (url: string): 'skip' | 'sent' | 'other' => {
+  const last = mailboxParts(url).at(-1) ?? ''
+  return SKIP.test(last) ? 'skip' : SENT.test(last) ? 'sent' : 'other'
+}
+
+/** message number -> .emlx path, for one mailbox folder (its own messages, not its sub-mailboxes') */
+function emlxIn(dir: string, out = new Map<number, string>()): Map<number, string> {
+  let names: fs.Dirent[]
+  try {
+    names = fs.readdirSync(dir, {withFileTypes: true})
+  } catch {
+    return out
+  }
+  for (const e of names) {
+    if (e.isDirectory()) {
+      if (!e.name.endsWith('.mbox')) emlxIn(path.join(dir, e.name), out)
+    } else {
+      const m = /^(\d+)\.(?:partial\.)?emlx$/.exec(e.name)
+      if (m && (!out.has(Number(m[1])) || !e.name.includes('partial'))) out.set(Number(m[1]), path.join(dir, e.name))
+    }
+  }
+  return out
+}
+
+/** The message inside an .emlx: a byte count, that many bytes of RFC-822, then a property list. */
+export function emlxMessage(buf: Buffer): Buffer {
+  const nl = buf.indexOf(10)
+  const n = Number(buf.subarray(0, nl).toString('latin1').trim())
+  return Number.isInteger(n) && n > 0 ? buf.subarray(nl + 1, nl + 1 + n) : buf.subarray(nl + 1)
+}
+
+interface Meta {id: number; conv: number; url: string; addr: string | null; name: string | null; subj: string | null; ms: number; rid: number | null}
+
+export const mail: FeedType = {
+  id: 'mail',
+  title: 'Apple Mail',
+  from: 'Mail on this Mac (Apple Mail)',
+  medium: 'email',
+  problem: () => readable(envelope()),
+  async read(opts: ReadOptions): Promise<ReadResult> {
+    const root = mailRoot()
+    const rows = sql(envelope(), `
+      select m.ROWID id, m.conversation_id conv, mb.url url, a.address addr, a.comment name, s.subject subj,
+        coalesce(m.date_received, m.date_sent) d, m.remote_id rid
+      from messages m join mailboxes mb on mb.ROWID = m.mailbox
+        left join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject
+      where m.deleted = 0`)
+    const metas: Meta[] = rows.map((r) => ({id: Number(r.id), conv: Number(r.conv), url: String(r.url), addr: r.addr ? String(r.addr).toLowerCase() : null,
+      name: r.name ? String(r.name) : null, subj: r.subj ? String(r.subj) : null, ms: Number(r.d) * 1000, rid: r.rid == null ? null : Number(r.rid)}))
+    // their addresses: whatever they sent from
+    const mine = new Set(metas.filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
+    const usable = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0)
+    const after = opts.cursor.position ?? 0
+    const since = opts.since ? Date.parse(opts.since) : 0
+    let fresh = usable.filter((m) => m.addr && mine.has(m.addr) && m.ms > (after || since)).sort((a, b) => a.ms - b.ms)
+    if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
+    const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
+    const convs = new Set(fresh.map((m) => m.conv))
+    // only the conversations that will be read are opened
+    const folders = new Map<string, Map<number, string>>()
+    const fileOf = (m: Meta): string | undefined => {
+      const parts = mailboxParts(m.url)
+      if (!root || parts.length < 2) return undefined
+      const dir = path.join(root, parts[0], ...parts.slice(1).map((p) => `${p}.mbox`))
+      let f = folders.get(dir)
+      if (!f) folders.set(dir, f = emlxIn(dir))
+      return f.get(m.id) ?? (m.rid == null ? undefined : f.get(m.rid))
+    }
+    const seen = new Set<string>()
+    const items: MailItem[] = []
+    let bulk = 0
+    for (const m of usable.filter((x) => convs.has(x.conv) && x.ms > since && x.ms <= boundary).sort((a, b) => a.ms - b.ms)) {
+      const file = fileOf(m)
+      if (!file) continue
+      let p
+      try {
+        p = parseMessage(emlxMessage(fs.readFileSync(file)))
+      } catch {
+        continue
+      }
+      // the same message filed in two mailboxes (Archive and Inbox) is one message
+      const uid = p.messageId || `${m.url}:${m.id}`
+      if (seen.has(uid)) continue
+      seen.add(uid)
+      const self = !!m.addr && mine.has(m.addr)
+      if (!self && p.bulk) {
+        bulk++
+        continue
+      }
+      items.push({id: `mail:${shortId(uid)}`, thread: String(m.conv), ms: m.ms, self, sender: p.from?.name || m.name || m.addr || '', address: m.addr ?? '',
+        subject: p.subject || m.subj || '', text: p.text})
+    }
+    const r = assemble('mail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(it.sender.includes('@') ? null : it.sender, 'Someone', opts.self))
+    return {...r, counts: {...r.counts, bulk}}
+  },
+}

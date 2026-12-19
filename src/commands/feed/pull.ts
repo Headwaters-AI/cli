@@ -180,8 +180,9 @@ export default class FeedPull extends BaseCommand {
     // --apply reads what its plan read: the same window, and as many items (new ones wait for the next pull)
     const since = mode.kind === 'apply' ? mode.token.since : new Date(Date.now() - days * 86_400_000).toISOString()
     const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
-    const read: ReadResult = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
-      : t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit})
+    const read: ReadResult | Error = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
+      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit}).catch((e: Error) => e)
+    if (read instanceof Error) return {feed: t.id, ok: false, error: read.message, summary: `${t.title}: ${read.message}`}
     const chunks: FeedChunk[] = read.chunks
 
     if (flags.stock) {

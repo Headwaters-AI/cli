@@ -104,7 +104,7 @@ export const sessions: FeedType = {
   problem() {
     return ROOTS.some((r) => fs.existsSync(r.dir)) ? undefined : 'No Claude Code or Codex sessions on this machine.'
   },
-  read(opts: ReadOptions): ReadResult {
+  async read(opts: ReadOptions): Promise<ReadResult> {
     const after = opts.cursor.imported_through ?? opts.since ?? ''
     const afterMs = after ? Date.parse(after) : 0
     const chunks = new Map<string, FeedChunk>()
