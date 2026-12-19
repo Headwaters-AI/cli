@@ -1,0 +1,275 @@
+/**
+ * The Gmail feed: the mail in the threads the person has written in, read over Google's API with a sign-in
+ * that can only read (scope gmail.messages.readonly). The refresh token is kept in ~/.headwaters/gmail.json (mode
+ * 0600) and dropped by hwai feed:disconnect. Nothing read is written to disk.
+ */
+import {createHash, randomBytes} from 'node:crypto'
+import {spawn} from 'node:child_process'
+import fs from 'node:fs'
+import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import {CONFIG_PATH} from '../config.js'
+import {speakerLabel} from './apple.js'
+import {assemble, parseMessage, type MailItem} from './email.js'
+import type {FeedType, ReadOptions, ReadResult} from './types.js'
+
+/**
+ * Headwaters' Google client for installed apps, which this build signs in with (HWAI_GOOGLE_CLIENT_ID and
+ * HWAI_GOOGLE_CLIENT_SECRET use another). Google treats a desktop client's secret as public: it ships in the
+ * app, and PKCE is what protects each sign-in.
+ */
+export const SHIPPED_CLIENT = {id: '943581892503-jv8mkq3f4q33r3k8fm907dcdr15po9ld.apps.googleusercontent.com', secret: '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'}
+
+export const SCOPE = 'https://www.googleapis.com/auth/gmail.messages.readonly'
+const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
+const TOKEN = 'https://oauth2.googleapis.com/token'
+const API = 'https://gmail.googleapis.com'
+const BATCH = 25
+const ATTEMPTS = 6
+export const AGAIN = 'Google has ended this sign-in (one in a test app lasts 7 days): run hwai feed:connect gmail again.'
+
+export const clientOf = () => ({
+  id: process.env.HWAI_GOOGLE_CLIENT_ID || SHIPPED_CLIENT.id,
+  secret: process.env.HWAI_GOOGLE_CLIENT_SECRET || SHIPPED_CLIENT.secret,
+})
+
+export const TOKEN_PATH = path.join(path.dirname(CONFIG_PATH), 'gmail.json')
+
+interface Stored {refresh_token: string; scope?: string}
+function stored(): Stored | undefined {
+  try {
+    const s = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')) as Stored
+    return s.refresh_token ? s : undefined
+  } catch {
+    return undefined
+  }
+}
+function store(s: Stored): void {
+  fs.mkdirSync(path.dirname(TOKEN_PATH), {recursive: true, mode: 0o700})
+  fs.writeFileSync(TOKEN_PATH, JSON.stringify(s), {mode: 0o600})
+  fs.chmodSync(TOKEN_PATH, 0o600)
+}
+
+// ---------- sign-in: OAuth for installed apps, PKCE, loopback redirect ----------
+const b64url = (b: Buffer) => b.toString('base64url')
+export const pkce = () => {
+  const verifier = b64url(randomBytes(48))
+  return {verifier, challenge: b64url(createHash('sha256').update(verifier).digest())}
+}
+
+export function authUrl(clientId: string, redirect: string, challenge: string, state: string): string {
+  const q = new URLSearchParams({client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: SCOPE, access_type: 'offline',
+    prompt: 'consent', code_challenge: challenge, code_challenge_method: 'S256', state})
+  return `${AUTH}?${q}`
+}
+
+function openBrowser(url: string): void {
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
+  try {
+    spawn(cmd, args as string[], {stdio: 'ignore', detached: true}).on('error', () => {}).unref()
+  } catch {
+    // the link is printed too
+  }
+}
+
+async function tokenCall(body: Record<string, string>): Promise<Record<string, unknown>> {
+  const c = clientOf()
+  const res = await fetch(TOKEN, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({client_id: c.id, client_secret: c.secret, ...body})})
+  const j = await res.json().catch(() => ({})) as Record<string, unknown>
+  if (!res.ok) {
+    if (j.error === 'invalid_grant') throw new Error(AGAIN)
+    throw new Error(`Google refused the sign-in (${String(j.error ?? res.status)}).`)
+  }
+  return j
+}
+
+/** Browser sign-in. Resolves once the refresh token is stored. */
+async function signInWithBrowser(say: (l: string) => void): Promise<void> {
+  const {verifier, challenge} = pkce()
+  const state = b64url(randomBytes(16))
+  const code = await new Promise<{code: string; redirect: string}>((resolve, reject) => {
+    let redirect = ''
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (u.pathname !== '/') {
+        res.writeHead(404).end()
+        return
+      }
+      const ok = u.searchParams.get('state') === state && u.searchParams.get('code')
+      res.writeHead(ok ? 200 : 400, {'content-type': 'text/plain'}).end(ok ? 'Gmail is connected to hwai. You can close this tab.' : 'The sign-in did not complete. Go back to hwai.')
+      clearTimeout(timer)
+      srv.close()
+      if (ok) resolve({code: String(u.searchParams.get('code')), redirect})
+      else reject(new Error(`Google did not sign you in${u.searchParams.get('error') ? ` (${u.searchParams.get('error')})` : ''}.`))
+    })
+    const timer = setTimeout(() => {
+      srv.close()
+      reject(new Error('Nobody signed in to Google within 5 minutes.'))
+    }, 300_000)
+    srv.listen(0, '127.0.0.1', () => {
+      redirect = `http://127.0.0.1:${(srv.address() as {port: number}).port}`
+      const url = authUrl(clientOf().id, redirect, challenge, state)
+      say(`Opening your browser to sign in to Google (read-only access to Gmail). If it does not open, go to:\n${url}`)
+      openBrowser(url)
+    })
+  })
+  const t = await tokenCall({grant_type: 'authorization_code', code: code.code, redirect_uri: code.redirect, code_verifier: verifier})
+  if (typeof t.refresh_token !== 'string') throw new Error('Google sent no refresh token. Remove hwai under myaccount.google.com/permissions and connect again.')
+  if (typeof t.scope === 'string' && t.scope.split(' ').some((s) => s !== SCOPE && !/^(openid|email|profile)$|userinfo/.test(s))) {
+    throw new Error('Google granted more than read-only access to Gmail, so nothing was stored.')
+  }
+  store({refresh_token: t.refresh_token, scope: String(t.scope ?? SCOPE)})
+}
+
+async function accessToken(): Promise<string> {
+  const s = stored()
+  if (!s) throw new Error('Gmail is not signed in: run hwai feed:connect gmail.')
+  const t = await tokenCall({grant_type: 'refresh_token', refresh_token: s.refresh_token})
+  return String(t.access_token)
+}
+
+// ---------- the API, with the backoff Gmail asks for ----------
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const RETRY = new Set([429, 500, 502, 503])
+
+async function get(token: string, url: string): Promise<unknown> {
+  for (let a = 0; ; a++) {
+    const res = await fetch(url.startsWith('http') ? url : API + url, {headers: {authorization: `Bearer ${token}`}})
+    if (res.ok) return res.json()
+    if (RETRY.has(res.status) && a < ATTEMPTS) {
+      await sleep(Math.min(2 ** (a + 1), 16) * 1000)
+      continue
+    }
+    if (res.status === 401) throw new Error(AGAIN)
+    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
+    throw new Error(`Gmail answered ${res.status}${why ? `: ${why}` : '.'}`)
+  }
+}
+
+/** The JSON of each sub-response in a batch reply, by the index of the request it answers. */
+export function batchReplies(contentType: string, body: string): Map<number, Record<string, unknown>> {
+  const out = new Map<number, Record<string, unknown>>()
+  const b = /boundary="?([^";]+)"?/.exec(contentType)?.[1]
+  if (!b) return out
+  for (const part of body.split(`--${b}`)) {
+    const idx = /Content-ID:\s*<?response-i?(\d+)>?/i.exec(part)?.[1] ?? /Content-ID:[^\n]*?i(\d+)/i.exec(part)?.[1]
+    const brace = part.indexOf('{')
+    if (idx === undefined || brace < 0) continue
+    try {
+      out.set(Number(idx), JSON.parse(part.slice(brace, part.lastIndexOf('}') + 1)) as Record<string, unknown>)
+    } catch {
+      // a reply that is not JSON is retried like a throttled one
+    }
+  }
+  return out
+}
+
+/** Every path fetched, 25 at a time, the throttled ones again with backoff. Failures that will not pass (404) are dropped. */
+async function batchGet(token: string, paths: string[], okKey: string): Promise<Map<string, Record<string, unknown>>> {
+  const got = new Map<string, Record<string, unknown>>()
+  let todo = [...paths]
+  for (let a = 0; todo.length && a < ATTEMPTS; a++) {
+    if (a) await sleep(Math.min(2 ** a, 16) * 1000)
+    const again: string[] = []
+    for (let i = 0; i < todo.length; i += BATCH) {
+      const chunk = todo.slice(i, i + BATCH)
+      const boundary = 'hwai_batch'
+      const payload = chunk.map((p, n) => `--${boundary}\r\nContent-Type: application/http\r\nContent-ID: <i${n}>\r\n\r\nGET ${p}\r\n`).join('') + `--${boundary}--`
+      const res = await fetch(`${API}/batch/gmail/v1`, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': `multipart/mixed; boundary=${boundary}`}, body: payload})
+      if (res.status === 401) throw new Error(AGAIN)
+      if (!res.ok) {
+        again.push(...chunk)
+        continue
+      }
+      const replies = batchReplies(res.headers.get('content-type') ?? '', await res.text())
+      chunk.forEach((p, n) => {
+        const r = replies.get(n)
+        const code = (r?.error as {code?: number} | undefined)?.code
+        if (r && okKey in r) got.set(p, r)
+        else if (!r || (code !== undefined && RETRY.has(code))) again.push(p)
+      })
+    }
+    todo = again
+  }
+  return got
+}
+
+// ---------- the feed ----------
+interface Mini {id: string; threadId: string; ms: number; sent: boolean}
+
+export const gmail: FeedType = {
+  id: 'gmail',
+  title: 'Gmail',
+  from: 'your Gmail: the threads you have written in',
+  medium: 'email',
+  problem() {
+    if (!clientOf().id) return 'Gmail is not available in this build yet.'
+    if (!stored()) return 'Gmail is not signed in: run hwai feed:connect gmail.'
+    return undefined
+  },
+  async signIn() {
+    if (!clientOf().id) throw new Error('Gmail is not available in this build yet.')
+    if (stored()) return
+    await signInWithBrowser((l) => process.stderr.write(`${l}\n`))
+  },
+  signOut() {
+    try {
+      fs.unlinkSync(TOKEN_PATH)
+    } catch {
+      // already gone
+    }
+  },
+  async read(opts: ReadOptions): Promise<ReadResult> {
+    const token = await accessToken()
+    const after = opts.cursor.position ?? 0
+    const since = opts.since ? Date.parse(opts.since) : 0
+    const floor = after || since
+    // the threads the person has written in since the floor (a day's margin: Gmail's date is a calendar date)
+    const q = `in:sent${floor ? ` after:${Math.floor(floor / 1000) - 86_400}` : ''}`
+    const threads: string[] = []
+    const seen = new Set<string>()
+    let page = ''
+    do {
+      const r = await get(token, `/gmail/v1/users/me/messages?${new URLSearchParams({q, maxResults: '500', ...(page ? {pageToken: page} : {})})}`) as
+        {messages?: Array<{threadId?: string; id: string}>; nextPageToken?: string}
+      for (const m of r.messages ?? []) {
+        const t = m.threadId ?? m.id
+        if (!seen.has(t)) {
+          seen.add(t)
+          threads.push(t)
+        }
+      }
+      page = r.nextPageToken ?? ''
+    } while (page)
+    const minis: Mini[] = []
+    const idx = await batchGet(token, threads.map((t) => `/gmail/v1/users/me/threads/${t}?format=minimal`), 'messages')
+    for (const r of idx.values()) {
+      for (const m of (r.messages as Array<{id: string; threadId: string; internalDate?: string; labelIds?: string[]}>) ?? []) {
+        minis.push({id: m.id, threadId: m.threadId, ms: Number(m.internalDate ?? 0), sent: (m.labelIds ?? []).includes('SENT')})
+      }
+    }
+    let fresh = minis.filter((m) => m.sent && m.ms > floor).sort((a, b) => a.ms - b.ms)
+    if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
+    const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
+    const convs = new Set(fresh.map((m) => m.threadId))
+    const want = minis.filter((m) => convs.has(m.threadId) && m.ms > since && m.ms <= boundary)
+    const raw = await batchGet(token, want.map((m) => `/gmail/v1/users/me/messages/${m.id}?format=raw`), 'raw')
+    const items: MailItem[] = []
+    let bulk = 0
+    for (const m of want) {
+      const r = raw.get(`/gmail/v1/users/me/messages/${m.id}?format=raw`)
+      if (!r) continue
+      const p = parseMessage(Buffer.from(String(r.raw), 'base64url'))
+      const self = m.sent
+      if (!self && p.bulk) {
+        bulk++
+        continue
+      }
+      items.push({id: `gmail:${m.id}`, thread: m.threadId, ms: m.ms, self, sender: p.from?.name || p.from?.address || '', address: p.from?.address ?? '', subject: p.subject, text: p.text})
+    }
+    const res = assemble('gmail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(it.sender.includes('@') ? null : it.sender, 'Someone', opts.self))
+    return {...res, counts: {...res.counts, bulk}}
+  },
+}

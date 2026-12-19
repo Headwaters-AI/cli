@@ -297,6 +297,18 @@ error it prints nothing and exits 0. `hwai state:hud on`, `off` or `auto` sets w
 the HUD, in `.headwaters/hud` next to the state file. `auto`, the default, shows it when the
 directory has a state.
 
+## Feeds
+
+A feed reads one of your own sources where it is and sends a face what you wrote in it. `hwai feed:list` shows what this machine can read, `hwai feed:connect <feed>` connects one to a face, and `hwai feed:pull <feed> --stock` counts what is new without sending anything.
+
+| Feed | What it reads |
+|---|---|
+| `imessage` | Messages on this Mac, one conversation at a time. |
+| `notes` | Apple Notes on this Mac. |
+| `mail` | Mail in Apple Mail on this Mac. Needs Full Disk Access for your terminal. It reads the conversations you wrote in, keeps your words and the replies you answered, and leaves out junk, trash, drafts, newsletters and no-reply mail. |
+| `gmail` | Your Gmail: the threads you have written in, with the same cleaning as Mail. `hwai feed:connect gmail` opens your browser to sign in to Google with read-only access. The sign-in is kept in `~/.headwaters/gmail.json` on this computer and deleted by `hwai feed:disconnect gmail`. If Google ends it, connect again. |
+| `sessions` | What you typed to Claude Code and Codex on this machine. |
+
 ## Authentication
 
 Login stores a JWT at `~/.headwaters/config.json`. You can also authenticate with environment
