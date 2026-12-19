@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.10
+
+Two new feeds: Apple Mail, and Gmail in early access.
+
+- **`hwai feed:connect mail`** reads the mail the Mail app keeps on this Mac. It only reads, and nothing is copied. It takes the conversations you wrote in, keeps each message's own words (quoted replies, forwarded blocks and phone signatures are cut), and skips junk, trash, drafts and bulk mail such as newsletters. Like the other Mac feeds, it needs Full Disk Access for your terminal.
+- **`hwai feed:connect gmail`** (early access) opens your browser to sign in to Google with read-only access to your mail. For now only accounts Headwaters has added as testers can sign in, and Google asks them to sign in again every 7 days: run `hwai feed:connect gmail` again when it says so. `hwai feed:disconnect gmail` forgets the sign-in.
+- **`hwai feed:pull`** no longer stops when one feed cannot be read: that feed is reported as failed and the others carry on.
+
 ## 0.3.9
 
 Sign in through the browser, with your whole account.
