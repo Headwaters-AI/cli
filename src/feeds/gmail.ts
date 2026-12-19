@@ -14,9 +14,11 @@ import {speakerLabel} from './apple.js'
 import {assemble, parseMessage, type MailItem} from './email.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
-/** The Google OAuth client this build signs in with. Empty until Headwaters has one: set HWAI_GOOGLE_CLIENT_ID and HWAI_GOOGLE_CLIENT_SECRET to use your own. */
-// Headwaters' Google client for installed apps. Google treats a desktop client's secret as public: it
-// ships in the app, and PKCE is what protects each sign-in.
+/**
+ * Headwaters' Google client for installed apps, which this build signs in with (HWAI_GOOGLE_CLIENT_ID and
+ * HWAI_GOOGLE_CLIENT_SECRET use another). Google treats a desktop client's secret as public: it ships in the
+ * app, and PKCE is what protects each sign-in.
+ */
 export const SHIPPED_CLIENT = {id: '943581892503-jv8mkq3f4q33r3k8fm907dcdr15po9ld.apps.googleusercontent.com', secret: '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'}
 
 export const SCOPE = 'https://www.googleapis.com/auth/gmail.messages.readonly'
