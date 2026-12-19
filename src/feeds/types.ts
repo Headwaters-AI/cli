@@ -69,7 +69,11 @@ export interface FeedType {
   medium: string
   /** what the machine must allow first, or undefined when it can read now */
   problem(): string | undefined
-  read(opts: ReadOptions): ReadResult
+  read(opts: ReadOptions): Promise<ReadResult>
+  /** a sign-in this feed needs before it can read (connect runs it); drops nothing and asks for nothing when already signed in */
+  signIn?(): Promise<void>
+  /** forget the sign-in (disconnect runs it) */
+  signOut?(): void
 }
 
 /** The value written to a feed's premise: its settings and cursor, nothing it read. */

@@ -22,7 +22,7 @@ export const FDA_HINT = 'Give Full Disk Access to the app that runs hwai (your t
 
 export class NoAccess extends Error {}
 
-function sql(db: string, query: string): Array<Record<string, unknown>> {
+export function sql(db: string, query: string): Array<Record<string, unknown>> {
   try {
     const txt = execFileSync(SQLITE, ['-readonly', '-json', db, query], {maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
     return txt.trim() ? JSON.parse(txt) as Array<Record<string, unknown>> : []
@@ -34,7 +34,7 @@ function sql(db: string, query: string): Array<Record<string, unknown>> {
   }
 }
 
-function readable(db: string): string | undefined {
+export function readable(db: string): string | undefined {
   if (process.platform !== 'darwin') return 'This feed reads a Mac\'s own data: run it on the Mac.'
   if (!fs.existsSync(db)) return `Nothing to read: ${path.basename(db)} is not on this Mac.`
   try {
@@ -146,7 +146,7 @@ export const imessage: FeedType = {
   from: 'Messages on this Mac (iMessage and SMS)',
   medium: 'text message',
   problem: () => readable(CHAT_DB),
-  read(opts: ReadOptions): ReadResult {
+  async read(opts: ReadOptions): Promise<ReadResult> {
     const contacts = readContacts()
     const after = opts.cursor.position ?? 0
     const since = !after && opts.since ? Math.floor(toApple(opts.since) * 1e9) : 0
@@ -238,7 +238,7 @@ export const notes: FeedType = {
   from: 'Apple Notes on this Mac',
   medium: 'journal entry',
   problem: () => readable(NOTES_DB),
-  read(opts: ReadOptions): ReadResult {
+  async read(opts: ReadOptions): Promise<ReadResult> {
     const after = opts.cursor.imported_through ?? opts.since
     const since = after ? toApple(after) : 0
     // locked, shared and deleted notes are never read

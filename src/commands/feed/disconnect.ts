@@ -27,6 +27,7 @@ export default class FeedDisconnect extends BaseCommand {
       this.error((err as Error).message)
     }
     const ok = await disconnect(client, face.stateId, t)
+    t.signOut?.()
     if (!ok) this.error(`${t.title} is not connected to ${face.alias}.`)
     if (!this.jsonEnabled()) this.log(`Disconnected ${t.title} from ${face.alias}.`)
     return {feed: t.id, face: face.alias, removed: feedKey(t)}

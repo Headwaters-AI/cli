@@ -3610,5 +3610,88 @@ await feedPlanApply()
   }
 }
 
+
+// --- feeds: mail (Apple Mail and Gmail share one reader and one threader) ---
+{
+  const {isolate, parseMessage, assemble, subjectOf, decodeWords, isBulk, parseHeaders} = await import('../dist/feeds/email.js')
+  const {mailboxKind, mailboxParts, emlxMessage} = await import('../dist/feeds/mail.js')
+  const {authUrl, pkce, batchReplies, SCOPE, gmail} = await import('../dist/feeds/gmail.js')
+  const {feedIds} = await import('../dist/feeds/registry.js')
+  eq('mail: both feeds are registered', [feedIds().includes('mail'), feedIds().includes('gmail')], [true, true])
+
+  eq('mail: a reply keeps only its own words', isolate('Sounds good, Thursday it is.\n\nOn Mon, 5 Jan 2026 at 10:00, Sam Example <sam@example.com> wrote:\n> can we meet?'), 'Sounds good, Thursday it is.')
+  eq('mail: an attribution that wraps lines is cut', isolate('Yes.\n\nOn Tue, Jan 6, 2026 at 9:15 AM Sam\nExample <sam@example.com>\nwrote:\n> hi'), 'Yes.')
+  eq('mail: a forwarded block is cut', isolate('See below.\n\n---------- Forwarded message ---------\nFrom: A <a@example.com>\nbody'), 'See below.')
+  eq('mail: an Outlook header block is cut', isolate('Thanks.\n\nFrom: Sam <sam@example.com>\nSent: Monday\nTo: Me\nSubject: x\n\nold'), 'Thanks.')
+  eq('mail: an original-message line is cut', isolate('Done.\n-----Original Message-----\nold'), 'Done.')
+  eq('mail: a mobile signature is cut', isolate('On my way.\n\nSent from my iPhone'), 'On my way.')
+  eq('mail: a plain body is whole', isolate('One.\n\nTwo.'), 'One.\n\nTwo.')
+  eq('mail: an all-quote body is empty', isolate('> only quoted\n> lines'), '')
+  eq('mail: Re: and Fwd: are not part of a subject', subjectOf('Re: RE: Fwd: Plans for May'), 'Plans for May')
+  eq('mail: encoded words decode', [decodeWords('=?utf-8?B?Q2Fmw6k=?= menu'), decodeWords('=?utf-8?Q?Caf=C3=A9_menu?=')], ['Café menu', 'Café menu'])
+
+  const eml = (headers, body) => headers.join('\r\n') + '\r\n\r\n' + body
+  const plain = parseMessage(eml(['From: =?utf-8?Q?Ana_Example?= <Ana@Example.com>', 'Subject: Re: Lunch', 'Message-ID: <m1@example.com>', 'Date: Mon, 05 Jan 2026 10:00:00 +0000',
+    'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: quoted-printable'], 'Caf=C3=A9 at noon?\r\n\r\nOn Sun, 4 Jan 2026, Bo <bo@example.com> wrote:\r\n> old'))
+  eq('mail: a message is read to its own prose', [plain.text, plain.subject, plain.from, plain.messageId, plain.at, plain.bulk],
+    ['Café at noon?', 'Re: Lunch', {name: 'Ana Example', address: 'ana@example.com'}, 'm1@example.com', '2026-01-05T10:00:00.000Z', false])
+  const multi = parseMessage(eml(['From: Bo <bo@example.com>', 'Subject: x', 'Content-Type: multipart/alternative; boundary="b1"'],
+    '--b1\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n' + Buffer.from('Plain wins.').toString('base64') + '\r\n--b1\r\nContent-Type: text/html\r\n\r\n<p>Html loses.</p>\r\n--b1--'))
+  eq('mail: multipart prefers the plain part', multi.text, 'Plain wins.')
+  const htmlOnly = parseMessage(eml(['From: Bo <bo@example.com>', 'Content-Type: text/html; charset=utf-8'], '<p>Hello&nbsp;there</p><style>p{}</style>'))
+  eq('mail: html-only is stripped to text', htmlOnly.text, 'Hello there')
+  const att = parseMessage(eml(['From: Bo <bo@example.com>', 'Content-Type: multipart/mixed; boundary="m"'],
+    '--m\r\nContent-Type: text/plain\r\n\r\nBody.\r\n--m\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=a.txt\r\n\r\nATTACHED\r\n--m--'))
+  eq('mail: an attachment is not the message', att.text, 'Body.')
+  eq('mail: a charset the reader does not know does not stop it', parseMessage(eml(['From: Bo <bo@example.com>', 'Content-Type: text/plain; charset=x-nope'], 'Fine.')).text, 'Fine.')
+
+  const bulkOf = (hs, from) => isBulk(parseHeaders(hs.join('\r\n')), from)
+  eq('mail: bulk is a list header, a bulk precedence, an automatic reply or a no-reply sender',
+    [bulkOf(['List-Unsubscribe: <mailto:u@example.com>'], undefined), bulkOf(['Precedence: bulk'], undefined), bulkOf(['Auto-Submitted: auto-replied'], undefined),
+      bulkOf([], {name: '', address: 'no-reply@example.com'}), bulkOf(['Auto-Submitted: no'], {name: '', address: 'sam@example.com'})], [true, true, true, true, false])
+
+  eq('mail: Mail.app mailboxes are told apart', ['imap://acct/Junk%20Mail', 'imap://acct/Deleted%20Items', 'imap://acct/Sent%20Messages', 'imap://acct/INBOX', 'imap://acct/Shared%20Folders/x@example.com/Sent%20Items'].map(mailboxKind), ['skip', 'skip', 'sent', 'other', 'sent'])
+  eq('mail: a mailbox url is its parts', mailboxParts('imap://acct/Shared%20Folders/x@example.com/INBOX'), ['acct', 'Shared Folders', 'x@example.com', 'INBOX'])
+  eq('mail: an emlx is its counted bytes, not the plist after', emlxMessage(Buffer.from('12\nSubject: hi\n<plist/>')).toString(), 'Subject: hi\n')
+
+  const T = (d) => Date.parse(`2026-0${d}T12:00:00Z`)
+  const it = (id, thread, ms, self, text, sender = self ? 'Me' : 'Sam', subject = 'Plans') => ({id, thread, ms, self, sender, address: self ? 'me@example.com' : 'sam@example.com', subject, text})
+  const opts = (o = {}) => ({self: 'Me', cursor: {}, exclude: [], ...o})
+  const label = (x) => x.self ? 'Me' : x.sender
+  const items = [it('a', 't1', T(1), false, 'Can you come?'), it('b', 't1', T(2), true, 'Yes.'), it('c', 't1', T(3), false, 'Great.'),
+    it('d', 't2', T(2) + 1, false, 'Newsletter-ish but human.', 'Kim', 'Other'), it('e', 't3', T(4), false, 'Never answered.', 'Lee', 'Unanswered'), it('f', 't1', T(5), true, 'See you.')]
+  let r = assemble('mail', 'email', items, opts(), label)
+  eq('mail: threads with something of the person\'s own are read, the rest are not', [r.chunks.length, r.counts], [1, {read: 4, mine: 2, theirs: 2, conversations: 1}])
+  eq('mail: a thread reads in order and tells self from other', r.chunks[0].messages.map((m) => [m.id, m.self, m.who]), [['a', false, 'Sam'], ['b', true, 'Me'], ['c', false, 'Sam'], ['f', true, 'Me']])
+  eq('mail: a thread is a chunk of the email medium, with the subject as its title', [r.chunks[0].medium, r.chunks[0].title, r.chunks[0].solo, r.chunks[0].key], ['email', 'Plans', false, 'mail:t1'])
+  eq('mail: the cursor is the newest message of their own', [r.next.position, r.next.imported_through], [T(5), '2026-05-01T12:00:00.000Z'])
+  const again = assemble('mail', 'email', items, opts({cursor: r.next}), label)
+  eq('mail: a second pull from the cursor reads nothing', [again.counts.read, again.chunks.length, again.next.position], [0, 0, T(5)])
+  const more = [...items, it('g', 't1', T(6), false, 'Thanks.'), it('h', 't1', T(7), true, 'Welcome.')]
+  r = assemble('mail', 'email', more, opts({cursor: {position: T(5)}}), label)
+  eq('mail: only what is newer than the cursor comes in a thread already read', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['g', 'h'])
+  r = assemble('mail', 'email', [it('x', 't9', T(1), false, 'Question.'), it('y', 't9', T(2), true, 'Answer.')], opts({cursor: {position: T(3)}, since: new Date(T(1) - 1000).toISOString()}), label)
+  eq('mail: a thread the person did not write in after the cursor is not read', r.counts.read, 0)
+  r = assemble('mail', 'email', [it('x', 't9', T(1), false, 'Question.'), it('y', 't9', T(4), true, 'Answer.')], opts({cursor: {position: T(3)}, since: new Date(T(1) - 1000).toISOString()}), label)
+  eq('mail: ...and so does a new one', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['x', 'y'])
+  r = assemble('mail', 'email', items, opts({limit: 1}), label)
+  eq('mail: a limit counts their own messages, oldest first, and holds back what is newer', [r.chunks.flatMap((c) => c.messages.map((m) => m.id)), r.next.position], [['a', 'b'], T(2)])
+  r = assemble('mail', 'email', items, opts({since: new Date(T(2) - 1000).toISOString()}), label)
+  eq('mail: the first pull\'s window drops older mail', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'c', 'f'])
+  r = assemble('mail', 'email', items, opts({exclude: ['sam@example.com']}), label)
+  eq('mail: an excluded sender is left out', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'f'])
+
+  eq('gmail: the sign-in asks for read-only access and nothing else', new URL(authUrl('cid', 'http://127.0.0.1:1', 'ch', 's')).searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly')
+  const u = new URL(authUrl('cid', 'http://127.0.0.1:1', 'ch', 's'))
+  eq('gmail: the sign-in is PKCE on a loopback redirect', [u.searchParams.get('code_challenge_method'), u.searchParams.get('redirect_uri'), u.searchParams.get('access_type')], ['S256', 'http://127.0.0.1:1', 'offline'])
+  const k = pkce()
+  eq('gmail: the challenge is the verifier\'s SHA-256', k.challenge, (await import('node:crypto')).createHash('sha256').update(k.verifier).digest('base64url'))
+  eq('gmail: SCOPE is the read-only one', SCOPE, 'https://www.googleapis.com/auth/gmail.readonly')
+  const reply = '--B\r\nContent-Type: application/http\r\nContent-ID: <response-i1>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"id":"two","raw":"x"}\r\n--B\r\nContent-Type: application/http\r\nContent-ID: <response-i0>\r\n\r\nHTTP/1.1 429 Too Many\r\n\r\n{"error":{"code":429}}\r\n--B--'
+  const br = batchReplies('multipart/mixed; boundary=B', reply)
+  eq('gmail: a batch reply maps each answer to its request', [br.get(1)?.id, br.get(0)?.error?.code], ['two', 429])
+  if (!process.env.HWAI_GOOGLE_CLIENT_ID) eq('gmail: with no client the feed says it is not available yet', /not available in this build/.test(gmail.problem() ?? ''), true)
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)

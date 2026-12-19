@@ -113,7 +113,7 @@ export async function connect(client: HwClient, stateId: string, t: FeedType, s:
 /**
  * Stop a feed: nothing pulls it, and it asks for no sync. Its record stays on the premise (the cursor, the
  * settings), so connecting it again resumes where it stopped. Returns false when it is not connected.
- * (No feed here holds a sign-in of its own: each reads this machine. A feed that did would drop it here.)
+ * (A feed with a sign-in drops it in the command, through its signOut.)
  */
 export async function disconnect(client: HwClient, stateId: string, t: FeedType): Promise<boolean> {
   const s = await settingsOf(client, stateId, t)
