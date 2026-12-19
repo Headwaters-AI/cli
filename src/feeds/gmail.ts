@@ -1,6 +1,6 @@
 /**
  * The Gmail feed: the mail in the threads the person has written in, read over Google's API with a sign-in
- * that can only read (scope gmail.readonly). The refresh token is kept in ~/.headwaters/gmail.json (mode
+ * that can only read (scope gmail.messages.readonly). The refresh token is kept in ~/.headwaters/gmail.json (mode
  * 0600) and dropped by hwai feed:disconnect. Nothing read is written to disk.
  */
 import {createHash, randomBytes} from 'node:crypto'
@@ -17,7 +17,7 @@ import type {FeedType, ReadOptions, ReadResult} from './types.js'
 /** The Google OAuth client this build signs in with. Empty until Headwaters has one: set HWAI_GOOGLE_CLIENT_ID and HWAI_GOOGLE_CLIENT_SECRET to use your own. */
 export const SHIPPED_CLIENT = {id: '', secret: ''}
 
-export const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
+export const SCOPE = 'https://www.googleapis.com/auth/gmail.messages.readonly'
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
 const API = 'https://gmail.googleapis.com'
