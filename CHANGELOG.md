@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.11
+
+Search your feeds.
+
+- **`hwai feed:search <feed> "<words>"`** finds messages in a connected feed: `imessage`, `mail` or `gmail`. It searches everything the feed holds on this computer, not only what a pull sent to your face. Every word must match; hits come newest first, each with its conversation, who sent it, when, and the text. `--limit`, `--since`, `--until` and `--from` narrow it. Nothing is sent to Headwaters.
+
 ## 0.3.10
 
 Two new feeds: Apple Mail, and Gmail in early access.
