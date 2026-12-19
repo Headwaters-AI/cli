@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
+import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
 
 const HOME = os.homedir()
@@ -140,12 +141,60 @@ const excluded = (opts: ReadOptions, ...names: Array<string | null | undefined>)
   names.some((n) => n && opts.exclude.includes(n.toLowerCase()))
 
 // ---------- Messages ----------
+/** A SQL LIKE test for one word, for words plain enough that SQLite's ASCII-only case folding cannot miss one. */
+const likeWord = (w: string) => (/^[\x20-\x7e]+$/.test(w) ? `m.text like '%${w.replace(/'/g, "''").replace(/[\\%_]/g, '\\$&')}%' escape '\\'` : '1')
+
+/** Messages that match, newest first: pages of the database are read from the newest back, and reading stops at the limit. */
+async function searchMessages(q: SearchQuery, self: string): Promise<SearchHit[]> {
+  const contacts = readContacts()
+  const hits: SearchHit[] = []
+  const PAGE = 2000
+  const lo = q.since === undefined ? '0' : String(BigInt(Math.floor((q.since / 1000 - APPLE_EPOCH) * 1e6)) * 1000n)
+  // the date column is a 64-bit integer, larger than a number holds exactly: the page's last date is carried as the text SQLite gave
+  const hi = q.until === undefined ? '9223372036854775807' : String(BigInt(Math.floor((q.until / 1000 - APPLE_EPOCH) * 1e6)) * 1000n + 999n)
+  // messages with text only in attributedBody cannot be tested in SQL, so they always come through
+  const plain = q.words.map(likeWord).join(' and ')
+  let d = hi
+  let rowid = Number.MAX_SAFE_INTEGER
+  for (;;) {
+    const rows = sql(CHAT_DB, `
+      select m.ROWID id, m.is_from_me me, m.date d, cast(m.date as text) ds, m.text t,
+        case when (m.text is null or m.text = '') and m.attributedBody is not null then hex(m.attributedBody) end ab,
+        c.chat_identifier cid, c.display_name dn, c.style st, h.id hid
+      from message m
+        join chat_message_join cmj on cmj.message_id = m.ROWID
+        join chat c on c.ROWID = cmj.chat_id
+        left join handle h on h.ROWID = m.handle_id
+      where m.associated_message_type = 0 and m.item_type = 0 and m.date >= ${lo}
+        and (m.date < ${d} or (m.date = ${d} and m.ROWID < ${rowid}))
+        and ((m.text is null or m.text = '') or (${plain}))
+      order by m.date desc, m.ROWID desc limit ${PAGE}`)
+    for (const r of rows) {
+      const text = (r.t ? String(r.t) : (r.ab ? typedstreamText(Buffer.from(String(r.ab), 'hex')) : '') || '').replace(/￼/g, '').trim()
+      if (!text || !hasWords(q.words, text)) continue
+      const group = Number(r.st) === 43
+      const other = group ? null : nameFor(r.cid, contacts)
+      const label = String(r.dn || '') || (group ? 'group chat' : other || String(r.cid || 'someone'))
+      const me = Number(r.me) === 1
+      const handle = me ? '' : String(r.hid || (group ? '' : r.cid || ''))
+      const who = me ? self : (group ? nameFor(r.hid, contacts) : other) || handle || 'someone'
+      if (!fromMatches(q.from, me, who, handle, label)) continue
+      hits.push({feed: 'imessage', conversation: {id: String(r.cid ?? ''), label}, from: who, self: me, at: iso(appleSecs(Number(r.d))), text})
+      if (hits.length >= q.limit) return hits
+    }
+    if (rows.length < PAGE) return hits
+    const last = rows[rows.length - 1]
+    d = String(last.ds)
+    rowid = Number(last.id)
+  }
+}
 export const imessage: FeedType = {
   id: 'imessage',
   title: 'Messages',
   from: 'Messages on this Mac (iMessage and SMS)',
   medium: 'text message',
   problem: () => readable(CHAT_DB),
+  search: searchMessages,
   async read(opts: ReadOptions): Promise<ReadResult> {
     const contacts = readContacts()
     const after = opts.cursor.position ?? 0

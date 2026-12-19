@@ -309,6 +309,8 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 | `gmail` | Your Gmail: the threads you have written in, with the same cleaning as Mail. `hwai feed:connect gmail` opens your browser to sign in to Google with read-only access. The sign-in is kept in `~/.headwaters/gmail.json` on this computer and deleted by `hwai feed:disconnect gmail`. If Google ends it, connect again. |
 | `sessions` | What you typed to Claude Code and Codex on this machine. |
 
+`hwai feed:search <feed> "<words>"` finds messages in `imessage`, `mail` or `gmail` themselves, not only what a pull sent to a face. Messages and Mail are read on this computer, Gmail is searched through Google with your stored sign-in, and nothing is sent to Headwaters. Every word must appear, in any case; the newest come first, each with its conversation, sender, time and text. `--limit` (default 20), `--since` and `--until` (YYYY-MM-DD) and `--from <name or number>` narrow it (`--from me` for your own).
+
 ## Authentication
 
 Login stores a JWT at `~/.headwaters/config.json`. You can also authenticate with environment

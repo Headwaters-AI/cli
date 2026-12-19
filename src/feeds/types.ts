@@ -3,6 +3,7 @@
  * read where they are and streamed through the pull circuit into a face and its state. Nothing read
  * here is written to disk: a pull holds one batch in memory, sends what it should, and drops it.
  */
+import type {SearchHit, SearchQuery} from './search.js'
 
 /** One message, note or post, after formatting and before any judgement. */
 export interface FeedMessage {
@@ -70,6 +71,8 @@ export interface FeedType {
   /** what the machine must allow first, or undefined when it can read now */
   problem(): string | undefined
   read(opts: ReadOptions): Promise<ReadResult>
+  /** the messages that match a search, newest first, read where they are: nothing is sent anywhere (hwai feed:search) */
+  search?(q: SearchQuery, self: string): Promise<SearchHit[]>
   /** a sign-in this feed needs before it can read (connect runs it); drops nothing and asks for nothing when already signed in */
   signIn?(): Promise<void>
   /** forget the sign-in (disconnect runs it) */

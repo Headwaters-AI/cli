@@ -3693,5 +3693,164 @@ await feedPlanApply()
   eq('gmail: the build ships a Google client for installed apps', /\.apps\.googleusercontent\.com$/.test(SHIPPED_CLIENT.id) && !!SHIPPED_CLIENT.secret, true)
 }
 
+// --- feed:search: the words go to the feed where it is; the hits are the same shape for every feed ---
+{
+  const {execFileSync, execFile: execF} = await import('node:child_process')
+  const {pathToFileURL} = await import('node:url')
+  const {wordsOf, hasWords, fromMatches, inRange} = await import('../dist/feeds/search.js')
+  const {feedType} = await import('../dist/feeds/registry.js')
+  const dist = (f) => pathToFileURL(path.resolve('dist', f)).href
+  eq('search: words are lower case and split on spaces', wordsOf('  Dinner   FRIDAY '), ['dinner', 'friday'])
+  eq('search: every word must appear, in any case', [hasWords(['dinner', 'friday'], 'Friday DINNER?'), hasWords(['dinner', 'sunday'], 'Friday DINNER?')], [true, false])
+  eq('search: --from matches a part of a name or handle, and "me" is the person\'s own', [fromMatches('SAM', false, 'Sam Example'), fromMatches('sam', false, 'Bo', null), fromMatches('me', true), fromMatches('me', false, 'me@example.com')], [true, false, true, false])
+  eq('search: a range holds both ends', [inRange({words: [], limit: 1, since: 10, until: 20}, 10), inRange({words: [], limit: 1, since: 10, until: 20}, 21)], [true, false])
+  eq('search: Messages, Mail and Gmail can be searched; Notes cannot', ['imessage', 'mail', 'gmail', 'notes'].map((f) => !!feedType(f).search), [true, true, true, false])
+
+  // the command refuses what it cannot search before it reads anything
+  const cmd = (args) => new Promise((r) => {
+    const child = execF(process.execPath, ['bin/run.js', ...args], {env: {...process.env, HEADWATERS_API_KEY: 'sk-check', HEADWATERS_BASE_URL: 'http://127.0.0.1:9'}}, (err, stdout, stderr) => r({code: err ? err.code : 0, stdout, stderr}))
+    child.stdin.end()
+  })
+  let r = await cmd(['feed:search', 'notes', 'idea'])
+  eq('feed:search: Notes is refused', [r.code !== 0, /cannot be searched/.test(r.stderr)], [true, true])
+  r = await cmd(['feed:search', 'imessage', 'dinner', '--since', '12/01/2026'])
+  eq('feed:search: a date must be YYYY-MM-DD', [r.code !== 0, /--since takes a date as YYYY-MM-DD/.test(r.stderr)], [true, true])
+  r = await cmd(['feed:search', 'imessage', 'dinner', '--since', '2026-12-05', '--until', '2026-12-01'])
+  eq('feed:search: --since after --until is refused', [r.code !== 0, /--since is after --until/.test(r.stderr)], [true, true])
+  r = await cmd(['feed:search', 'nowhere', 'x'])
+  eq('feed:search: an unknown feed is named', [r.code !== 0, /No feed called nowhere/.test(r.stderr)], [true, true])
+
+  const sqlite = '/usr/bin/sqlite3'
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwsearch-'))
+  // a child process, so each feed reads the fixture paths its environment names
+  const child = (env, code) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], {env: {...process.env, ...env}, encoding: 'utf8', maxBuffer: 1 << 26}))
+  const T = (iso) => Date.parse(iso)
+  try {
+    if (!fs.existsSync(sqlite)) {
+      console.error('skip  feed:search Messages and Mail: no sqlite3 on this machine')
+    } else {
+      // ---- Messages: a tiny chat.db, one message stored only as an attributed string, a tapback, a page boundary ----
+      const ns = (iso) => (T(iso) / 1000 - 978307200) * 1e9
+      const blob = (text) => {
+        const t = Buffer.from(text, 'utf8')
+        return Buffer.concat([Buffer.from('\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01+', 'latin1'), Buffer.from([t.length]), t]).toString('hex')
+      }
+      const chatDb = path.join(tmp, 'chat.db')
+      const q = (s) => s.replace(/'/g, "''")
+      const rows = [
+        [1, 'Dinner on Friday at the Harbor Cafe', null, 0, '2026-12-01T18:00:00Z', 1, 0, 1],
+        [2, 'Friday works, see you there', null, 1, '2026-12-01T18:05:00Z', 0, 0, 1],
+        [3, null, blob('DINNER plans changed to Saturday'), 0, '2026-12-05T09:00:00Z', 2, 0, 2],
+        [4, 'Loved "Dinner on Friday"', null, 0, '2026-12-05T09:01:00Z', 1, 2000, 1],
+        [5, 'dinner long ago', null, 0, '2025-01-10T12:00:00Z', 1, 0, 1],
+      ]
+      const sqlText = `
+        create table message (ROWID integer primary key, text text, attributedBody blob, is_from_me int, date int, handle_id int, associated_message_type int default 0, item_type int default 0);
+        create table chat (ROWID integer primary key, chat_identifier text, display_name text, style int);
+        create table handle (ROWID integer primary key, id text);
+        create table chat_message_join (chat_id int, message_id int);
+        insert into handle values (1, '+15550100'), (2, '+15550101');
+        insert into chat values (1, '+15550100', '', 45), (2, 'chat123', 'Book club', 43);
+        ${rows.map(([id, t, ab, me, at, h, assoc, chat]) => `insert into message values (${id}, ${t === null ? 'null' : `'${q(t)}'`}, ${ab ? `X'${ab}'` : 'null'}, ${me}, ${ns(at)}, ${h}, ${assoc}, 0); insert into chat_message_join values (${chat}, ${id});`).join('\n')}
+        -- 2100 newer messages that match no word but cannot be tested in SQL, so the old match sits past the first page
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 2100)
+          insert into message select 100 + i, null, X'${blob('filler')}', 0, ${ns('2026-06-01T00:00:00Z')} + i * 1000000000, 1, 0, 0 from n;
+        insert into chat_message_join select 1, ROWID from message where ROWID > 100;`
+      execFileSync(sqlite, [chatDb], {input: sqlText})
+      const im = (qq) => child({HWAI_CHAT_DB: chatDb, HOME: tmp}, `const {imessage} = await import(${JSON.stringify(dist('feeds/apple.js'))}); console.log(JSON.stringify(await imessage.search(${JSON.stringify({limit: 20, ...qq})}, 'me')))`)
+      let h = im({words: ['dinner']})
+      eq('imessage search: newest first, the attributed string and the old message found, the tapback not', h.map((x) => [x.at.slice(0, 10), x.text]),
+        [['2026-12-05', 'DINNER plans changed to Saturday'], ['2026-12-01', 'Dinner on Friday at the Harbor Cafe'], ['2025-01-10', 'dinner long ago']])
+      eq('imessage search: the conversation is its id and label as Messages names them, with who and when', [h[0].feed, h[0].conversation, h[0].from, h[0].self, h[0].at, h[1].conversation, h[1].from],
+        ['imessage', {id: 'chat123', label: 'Book club'}, '+15550101', false, '2026-12-05T09:00:00.000Z', {id: '+15550100', label: '+15550100'}, '+15550100'])
+      eq('imessage search: every word must match', im({words: ['dinner', 'friday']}).map((x) => x.text), ['Dinner on Friday at the Harbor Cafe'])
+      eq('imessage search: --from me finds the person\'s own', im({words: ['friday'], from: 'me'}).map((x) => [x.text, x.self, x.from]), [['Friday works, see you there', true, 'me']])
+      eq('imessage search: --from a number', im({words: ['dinner'], from: '0101'}).map((x) => x.conversation.id), ['chat123'])
+      eq('imessage search: --since and --until bound the days', [im({words: ['dinner'], since: T('2026-01-01T00:00:00Z')}).length, im({words: ['dinner'], until: T('2026-12-02T00:00:00Z')}).length], [2, 2])
+      eq('imessage search: --limit stops at the newest', im({words: ['dinner'], limit: 1}).map((x) => x.at.slice(0, 10)), ['2026-12-05'])
+
+      // ---- Mail: an Envelope Index and .emlx files ----
+      const root = path.join(tmp, 'Mail', 'V10')
+      fs.mkdirSync(path.join(root, 'MailData'), {recursive: true})
+      const emlx = (box, id, headers, body) => {
+        const dir = path.join(root, 'acct1', `${box}.mbox`, 'Messages')
+        fs.mkdirSync(dir, {recursive: true})
+        const msg = headers.join('\r\n') + '\r\n\r\n' + body
+        fs.writeFileSync(path.join(dir, `${id}.emlx`), `${Buffer.byteLength(msg)}\n${msg}<?xml version="1.0"?><plist></plist>`)
+      }
+      const mailRows = [
+        [1, 10, 1, 'sam@example.com', 'Sam Example', 'Invoice 42', '2026-12-02T10:00:00Z', 'INBOX', 'Please pay the invoice by Friday', 'm1@example.com'],
+        [2, 10, 2, 'me@example.com', 'Me', 'Re: Invoice 42', '2026-12-03T10:00:00Z', 'Sent Messages', 'Paid the INVOICE today', 'm2@example.com'],
+        [3, 11, 3, 'spam@example.com', 'Spam', 'invoice spam', '2026-12-04T10:00:00Z', 'Junk', 'invoice invoice', 'm3@example.com'],
+        [5, 12, 1, 'sam@example.com', 'Sam Example', 'Last year', '2025-01-10T10:00:00Z', 'INBOX', 'The invoice from last year', 'm5@example.com'],
+      ]
+      for (const [id, , , addr, name, subj, at, box, body, mid] of mailRows) {
+        emlx(box, id, [`From: ${name} <${addr}>`, `Subject: ${subj}`, `Message-ID: <${mid}>`, `Date: ${new Date(at).toUTCString()}`, 'Content-Type: text/plain; charset=utf-8'], body)
+      }
+      const secs = (iso) => Math.floor(T(iso) / 1000)
+      execFileSync(sqlite, [path.join(root, 'MailData', 'Envelope Index')], {input: `
+        create table messages (ROWID integer primary key, conversation_id int, mailbox int, sender int, subject int, date_received int, date_sent int, remote_id int, deleted int default 0);
+        create table mailboxes (ROWID integer primary key, url text);
+        create table addresses (ROWID integer primary key, address text, comment text);
+        create table subjects (ROWID integer primary key, subject text);
+        insert into mailboxes values (1, 'imap://acct1/INBOX'), (2, 'imap://acct1/Sent%20Messages'), (3, 'imap://acct1/Junk');
+        insert into addresses values (1, 'sam@example.com', 'Sam Example'), (2, 'me@example.com', 'Me'), (3, 'spam@example.com', 'Spam');
+        ${mailRows.map(([id, conv, , addr, , subj, at, box], i) => `insert into subjects values (${i + 1}, '${q(subj)}'); insert into messages values (${id}, ${conv}, ${['INBOX', 'Sent Messages', 'Junk'].indexOf(box) + 1}, ${['sam@example.com', 'me@example.com', 'spam@example.com'].indexOf(addr) + 1}, ${i + 1}, ${secs(at)}, ${secs(at)}, null, 0);`).join('\n')}`})
+      // the Sent mailbox's url has %20 in it; the folder on disk is the decoded name
+      const mm = (qq) => child({HWAI_MAIL_DIR: path.join(tmp, 'Mail'), HOME: tmp}, `const {mail} = await import(${JSON.stringify(dist('feeds/mail.js'))}); console.log(JSON.stringify(await mail.search(${JSON.stringify({limit: 20, ...qq})}, 'me')))`)
+      let m = mm({words: ['invoice']})
+      eq('mail search: newest first; Junk is left out; the quoted history is not searched', m.map((x) => [x.at.slice(0, 10), x.from, x.self]),
+        [['2026-12-03', 'me', true], ['2026-12-02', 'Sam Example', false], ['2025-01-10', 'Sam Example', false]])
+      eq('mail search: the conversation is its id and subject', [m[0].conversation, m[1].conversation, m[1].text], [{id: '10', label: 'Invoice 42'}, {id: '10', label: 'Invoice 42'}, 'Please pay the invoice by Friday'])
+      eq('mail search: the subject counts, every word must match', [mm({words: ['invoice', '42']}).length, mm({words: ['invoice', 'pay']}).map((x) => x.at.slice(0, 10))], [2, ['2026-12-02']])
+      eq('mail search: --from a name and --from me', [mm({words: ['invoice'], from: 'SAM'}).length, mm({words: ['invoice'], from: 'me'}).map((x) => x.self)], [2, [true]])
+      eq('mail search: dates and limit', [mm({words: ['invoice'], since: T('2026-01-01T00:00:00Z')}).length, mm({words: ['invoice'], limit: 1}).length], [2, 1])
+    }
+
+    // ---- Gmail: a mocked API; the search asks Google, checks the words here, and sends nothing anywhere else ----
+    const eml = (from, subj, body) => Buffer.from(`From: ${from}\r\nSubject: ${subj}\r\nDate: Thu, 03 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain\r\n\r\n${body}`).toString('base64url')
+    const api = {
+      a: {id: 'a', threadId: 't1', internalDate: String(T('2026-12-03T10:00:00Z')), labelIds: ['INBOX'], raw: eml('Sam Example <sam@example.com>', 'Report', 'The quarterly report draft is attached')},
+      b: {id: 'b', threadId: 't1', internalDate: String(T('2026-12-04T10:00:00Z')), labelIds: ['SENT'], raw: eml('Me <me@example.com>', 'Re: Report', 'Got the report draft, thanks\r\n\r\nOn Thu, 3 Dec 2026, Sam wrote:\r\n> final version soon')},
+      c: {id: 'c', threadId: 't2', internalDate: String(T('2026-12-02T10:00:00Z')), labelIds: ['INBOX'], raw: eml('Bo <bo@example.com>', 'Other', 'The report is late')},
+    }
+    const home = path.join(tmp, 'g')
+    fs.mkdirSync(home, {recursive: true})
+    const out = child({HOME: home}, `
+      import fs from 'node:fs'
+      const api = ${JSON.stringify(api)}
+      const {gmail, TOKEN_PATH} = await import(${JSON.stringify(dist('feeds/gmail.js'))})
+      fs.mkdirSync(TOKEN_PATH.replace(/[^/]*$/, ''), {recursive: true})
+      fs.writeFileSync(TOKEN_PATH, JSON.stringify({refresh_token: 'r'}))
+      const urls = []
+      globalThis.fetch = async (url, init = {}) => {
+        url = String(url)
+        urls.push(url)
+        const json = (b, h = {}) => new Response(JSON.stringify(b), {headers: {'content-type': 'application/json', ...h}})
+        if (url.includes('/token')) return json({access_token: 'tok'})
+        if (url.includes('/batch/')) {
+          const ids = [...String(init.body).matchAll(/messages\\/(\\w+)\\?format=raw/g)].map((m) => m[1])
+          const parts = ids.map((id, n) => '--resp\\r\\nContent-Type: application/http\\r\\nContent-ID: <response-i' + n + '>\\r\\n\\r\\nHTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' + JSON.stringify(api[id]) + '\\r\\n').join('')
+          return new Response(parts + '--resp--', {headers: {'content-type': 'multipart/mixed; boundary=resp'}})
+        }
+        return json({messages: [{id: 'a'}, {id: 'b'}, {id: 'c'}]})
+      }
+      const run = async (q) => gmail.search({limit: 20, ...q}, 'me')
+      const first = await run({words: ['report', 'draft'], since: ${T('2026-12-01T00:00:00Z')}, until: ${T('2026-12-05T23:59:59Z')}, from: 'sam'})
+      const listed = urls.filter((u) => u.includes('/users/me/messages?')).map((u) => new URL(u).searchParams.get('q'))
+      const all = await run({words: ['report', 'draft']})
+      const mine = await run({words: ['report'], from: 'me'})
+      const limited = await run({words: ['report'], limit: 1})
+      console.log(JSON.stringify({first, listed, all, mine, limited, hosts: [...new Set(urls.map((u) => new URL(u).host))]}))`)
+    eq('gmail search: the words, sender and dates go to Google\'s own search', out.listed[0], '"report" "draft" from:"sam" after:1796083200 before:1796515200')
+    eq('gmail search: the words are checked here too, so a looser Google match is dropped, and the quoted history is not searched', [out.all.map((x) => x.conversation.id + ':' + x.at.slice(0, 10)), out.first.length], [['t1:2026-12-04', 't1:2026-12-03'], 1])
+    eq('gmail search: the conversation is its thread and subject; sent mail is the person\'s own', [out.all[0].conversation, out.all[0].from, out.all[0].self, out.all[1].from, out.all[1].text], [{id: 't1', label: 'Report'}, 'me', true, 'Sam Example', 'The quarterly report draft is attached'])
+    eq('gmail search: --from me and --limit', [out.mine.map((x) => x.self), out.limited.map((x) => x.at.slice(0, 10))], [[true], ['2026-12-04']])
+    eq('gmail search: nothing but Google was asked', out.hosts.sort(), ['gmail.googleapis.com', 'oauth2.googleapis.com'])
+  } finally {
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)

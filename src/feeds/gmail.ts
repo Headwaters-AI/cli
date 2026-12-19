@@ -11,7 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
 import {speakerLabel} from './apple.js'
-import {assemble, parseMessage, type MailItem} from './email.js'
+import {assemble, parseMessage, subjectOf, type MailItem} from './email.js'
+import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
 /**
@@ -199,6 +200,38 @@ async function batchGet(token: string, paths: string[], okKey: string): Promise<
 // ---------- the feed ----------
 interface Mini {id: string; threadId: string; ms: number; sent: boolean}
 
+/** Gmail's own search for the words, then each message read and the words checked here, so what comes back is what a substring search would find. */
+async function searchGmail(q: SearchQuery, self: string): Promise<SearchHit[]> {
+  const token = await accessToken()
+  const quoted = (w: string) => `"${w.replace(/"/g, '')}"`
+  const terms = [...q.words.map(quoted)]
+  if (q.from) terms.push(q.from.toLowerCase() === 'me' ? 'from:me' : `from:${quoted(q.from)}`)
+  if (q.since !== undefined) terms.push(`after:${Math.floor(q.since / 1000)}`)
+  if (q.until !== undefined) terms.push(`before:${Math.floor(q.until / 1000) + 1}`)
+  const hits: SearchHit[] = []
+  let page = ''
+  for (let n = 0; n < 50; n++) {
+    const r = await get(token, `/gmail/v1/users/me/messages?${new URLSearchParams({q: terms.join(' '), maxResults: '100', ...(page ? {pageToken: page} : {})})}`) as
+      {messages?: Array<{id: string}>; nextPageToken?: string}
+    const paths = (r.messages ?? []).map((m) => `/gmail/v1/users/me/messages/${m.id}?format=raw`)
+    const raw = await batchGet(token, paths, 'raw')
+    for (const key of paths) {
+      const m = raw.get(key) as {id: string; threadId?: string; internalDate?: string; labelIds?: string[]; raw: string} | undefined
+      if (!m) continue
+      const p = parseMessage(Buffer.from(String(m.raw), 'base64url'))
+      if (!hasWords(q.words, p.subject, p.text)) continue
+      const me = (m.labelIds ?? []).includes('SENT')
+      if (!fromMatches(q.from, me, p.from?.name, p.from?.address)) continue
+      hits.push({feed: 'gmail', conversation: {id: m.threadId ?? m.id, label: subjectOf(p.subject) || 'email'},
+        from: me ? self : p.from?.name || p.from?.address || 'someone', self: me,
+        at: new Date(Number(m.internalDate ?? 0)).toISOString(), text: p.text})
+    }
+    page = r.nextPageToken ?? ''
+    if (hits.length >= q.limit || !page) break
+  }
+  return hits.sort((a, b) => b.at.localeCompare(a.at)).slice(0, q.limit)
+}
+
 export const gmail: FeedType = {
   id: 'gmail',
   title: 'Gmail',
@@ -209,6 +242,7 @@ export const gmail: FeedType = {
     if (!stored()) return 'Gmail is not signed in: run hwai feed:connect gmail.'
     return undefined
   },
+  search: searchGmail,
   async signIn() {
     if (!clientOf().id) throw new Error('Gmail is not available in this build yet.')
     if (stored()) return
