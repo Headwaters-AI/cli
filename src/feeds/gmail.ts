@@ -15,7 +15,9 @@ import {assemble, parseMessage, type MailItem} from './email.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
 /** The Google OAuth client this build signs in with. Empty until Headwaters has one: set HWAI_GOOGLE_CLIENT_ID and HWAI_GOOGLE_CLIENT_SECRET to use your own. */
-export const SHIPPED_CLIENT = {id: '', secret: ''}
+// Headwaters' Google client for installed apps. Google treats a desktop client's secret as public: it
+// ships in the app, and PKCE is what protects each sign-in.
+export const SHIPPED_CLIENT = {id: '943581892503-jv8mkq3f4q33r3k8fm907dcdr15po9ld.apps.googleusercontent.com', secret: ''}
 
 export const SCOPE = 'https://www.googleapis.com/auth/gmail.messages.readonly'
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
@@ -32,7 +34,7 @@ export const clientOf = () => ({
 
 export const TOKEN_PATH = path.join(path.dirname(CONFIG_PATH), 'gmail.json')
 
-interface Stored {refresh_token: string; email?: string; scope?: string}
+interface Stored {refresh_token: string; scope?: string}
 function stored(): Stored | undefined {
   try {
     const s = JSON.parse(fs.readFileSync(TOKEN_PATH, 'utf8')) as Stored
@@ -86,6 +88,7 @@ async function signInWithBrowser(say: (l: string) => void): Promise<void> {
   const {verifier, challenge} = pkce()
   const state = b64url(randomBytes(16))
   const code = await new Promise<{code: string; redirect: string}>((resolve, reject) => {
+    let redirect = ''
     const srv = http.createServer((req, res) => {
       const u = new URL(req.url ?? '/', 'http://127.0.0.1')
       if (u.pathname !== '/') {
@@ -96,7 +99,7 @@ async function signInWithBrowser(say: (l: string) => void): Promise<void> {
       res.writeHead(ok ? 200 : 400, {'content-type': 'text/plain'}).end(ok ? 'Gmail is connected to hwai. You can close this tab.' : 'The sign-in did not complete. Go back to hwai.')
       clearTimeout(timer)
       srv.close()
-      if (ok) resolve({code: String(u.searchParams.get('code')), redirect: `http://127.0.0.1:${(srv.address() as {port: number}).port}`})
+      if (ok) resolve({code: String(u.searchParams.get('code')), redirect})
       else reject(new Error(`Google did not sign you in${u.searchParams.get('error') ? ` (${u.searchParams.get('error')})` : ''}.`))
     })
     const timer = setTimeout(() => {
@@ -104,8 +107,8 @@ async function signInWithBrowser(say: (l: string) => void): Promise<void> {
       reject(new Error('Nobody signed in to Google within 5 minutes.'))
     }, 300_000)
     srv.listen(0, '127.0.0.1', () => {
-      const port = (srv.address() as {port: number}).port
-      const url = authUrl(clientOf().id, `http://127.0.0.1:${port}`, challenge, state)
+      redirect = `http://127.0.0.1:${(srv.address() as {port: number}).port}`
+      const url = authUrl(clientOf().id, redirect, challenge, state)
       say(`Opening your browser to sign in to Google (read-only access to Gmail). If it does not open, go to:\n${url}`)
       openBrowser(url)
     })
@@ -115,8 +118,7 @@ async function signInWithBrowser(say: (l: string) => void): Promise<void> {
   if (typeof t.scope === 'string' && t.scope.split(' ').some((s) => s !== SCOPE && !/^(openid|email|profile)$|userinfo/.test(s))) {
     throw new Error('Google granted more than read-only access to Gmail, so nothing was stored.')
   }
-  const profile = await get(String(t.access_token), '/gmail/v1/users/me/profile') as {emailAddress?: string}
-  store({refresh_token: t.refresh_token, email: profile.emailAddress, scope: String(t.scope ?? SCOPE)})
+  store({refresh_token: t.refresh_token, scope: String(t.scope ?? SCOPE)})
 }
 
 async function accessToken(): Promise<string> {
@@ -139,7 +141,8 @@ async function get(token: string, url: string): Promise<unknown> {
       continue
     }
     if (res.status === 401) throw new Error(AGAIN)
-    throw new Error(`Gmail answered ${res.status}.`)
+    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
+    throw new Error(`Gmail answered ${res.status}${why ? `: ${why}` : '.'}`)
   }
 }
 
@@ -221,7 +224,6 @@ export const gmail: FeedType = {
     const after = opts.cursor.position ?? 0
     const since = opts.since ? Date.parse(opts.since) : 0
     const floor = after || since
-    const me = stored()?.email?.toLowerCase() ?? ''
     // the threads the person has written in since the floor (a day's margin: Gmail's date is a calendar date)
     const q = `in:sent${floor ? ` after:${Math.floor(floor / 1000) - 86_400}` : ''}`
     const threads: string[] = []
@@ -258,7 +260,7 @@ export const gmail: FeedType = {
       const r = raw.get(`/gmail/v1/users/me/messages/${m.id}?format=raw`)
       if (!r) continue
       const p = parseMessage(Buffer.from(String(r.raw), 'base64url'))
-      const self = m.sent || (!!me && p.from?.address === me)
+      const self = m.sent
       if (!self && p.bulk) {
         bulk++
         continue

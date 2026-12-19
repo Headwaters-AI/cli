@@ -3615,7 +3615,7 @@ await feedPlanApply()
 {
   const {isolate, parseMessage, assemble, subjectOf, decodeWords, isBulk, parseHeaders} = await import('../dist/feeds/email.js')
   const {mailboxKind, mailboxParts, emlxMessage} = await import('../dist/feeds/mail.js')
-  const {authUrl, pkce, batchReplies, SCOPE, gmail} = await import('../dist/feeds/gmail.js')
+  const {authUrl, pkce, batchReplies, SCOPE, SHIPPED_CLIENT} = await import('../dist/feeds/gmail.js')
   const {feedIds} = await import('../dist/feeds/registry.js')
   eq('mail: both feeds are registered', [feedIds().includes('mail'), feedIds().includes('gmail')], [true, true])
 
@@ -3690,7 +3690,7 @@ await feedPlanApply()
   const reply = '--B\r\nContent-Type: application/http\r\nContent-ID: <response-i1>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"id":"two","raw":"x"}\r\n--B\r\nContent-Type: application/http\r\nContent-ID: <response-i0>\r\n\r\nHTTP/1.1 429 Too Many\r\n\r\n{"error":{"code":429}}\r\n--B--'
   const br = batchReplies('multipart/mixed; boundary=B', reply)
   eq('gmail: a batch reply maps each answer to its request', [br.get(1)?.id, br.get(0)?.error?.code], ['two', 429])
-  if (!process.env.HWAI_GOOGLE_CLIENT_ID) eq('gmail: with no client the feed says it is not available yet', /not available in this build/.test(gmail.problem() ?? ''), true)
+  eq('gmail: the build ships a Google client for installed apps', /\.apps\.googleusercontent\.com$/.test(SHIPPED_CLIENT.id), true)
 }
 
 console.log(`${ran - failed}/${ran} checks passed`)
