@@ -8,7 +8,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {readable, sql, speakerLabel} from './apple.js'
-import {assemble, shortId, parseMessage, type MailItem} from './email.js'
+import {assemble, shortId, parseMessage, subjectOf, type MailItem} from './email.js'
+import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
 const MAIL_DIR = process.env.HWAI_MAIL_DIR || path.join(os.homedir(), 'Library/Mail')
@@ -73,22 +74,73 @@ export function emlxMessage(buf: Buffer): Buffer {
 
 interface Meta {id: number; conv: number; url: string; addr: string | null; name: string | null; subj: string | null; ms: number; rid: number | null}
 
+/** Every message the Envelope Index lists that is not deleted. */
+function metasOf(): Meta[] {
+  const rows = sql(envelope(), `
+    select m.ROWID id, m.conversation_id conv, mb.url url, a.address addr, a.comment name, s.subject subj,
+      coalesce(m.date_received, m.date_sent) d, m.remote_id rid
+    from messages m join mailboxes mb on mb.ROWID = m.mailbox
+      left join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject
+    where m.deleted = 0`)
+  return rows.map((r) => ({id: Number(r.id), conv: Number(r.conv), url: String(r.url), addr: r.addr ? String(r.addr).toLowerCase() : null,
+    name: r.name ? String(r.name) : null, subj: r.subj ? String(r.subj) : null, ms: Number(r.d) * 1000, rid: r.rid == null ? null : Number(r.rid)}))
+}
+
+/** Messages that match, newest first: the newest are opened first and opening stops at the limit. */
+async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
+  const root = mailRoot()
+  const metas = metasOf()
+  const mine = new Set(metas.filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
+  const f = q.from?.toLowerCase()
+  const wanted = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0 && inRange(q, m.ms) &&
+    (!f || f === 'me' ? true : `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f)) &&
+    (f !== 'me' || (!!m.addr && mine.has(m.addr)))).sort((a, b) => b.ms - a.ms)
+  const folders = new Map<string, Map<number, string>>()
+  const fileOf = (m: Meta): string | undefined => {
+    const parts = mailboxParts(m.url)
+    if (!root || parts.length < 2) return undefined
+    const dir = path.join(root, parts[0], ...parts.slice(1).map((p) => `${p}.mbox`))
+    let fl = folders.get(dir)
+    if (!fl) folders.set(dir, fl = emlxIn(dir))
+    return fl.get(m.id) ?? (m.rid == null ? undefined : fl.get(m.rid))
+  }
+  const seen = new Set<string>()
+  const hits: SearchHit[] = []
+  for (const m of wanted) {
+    const file = fileOf(m)
+    if (!file) continue
+    let p
+    try {
+      p = parseMessage(emlxMessage(fs.readFileSync(file)))
+    } catch {
+      continue
+    }
+    const subject = p.subject || m.subj || ''
+    if (!hasWords(q.words, subject, p.text)) continue
+    // the same message filed in two mailboxes (Archive and Inbox) is one message
+    const uid = p.messageId || `${m.url}:${m.id}`
+    if (seen.has(uid)) continue
+    seen.add(uid)
+    const me = !!m.addr && mine.has(m.addr)
+    const who = me ? self : p.from?.name || m.name || m.addr || 'someone'
+    if (!fromMatches(q.from, me, p.from?.name, p.from?.address, m.name, m.addr)) continue
+    hits.push({feed: 'mail', conversation: {id: String(m.conv), label: subjectOf(subject) || 'email'}, from: who, self: me,
+      at: new Date(m.ms).toISOString(), text: p.text})
+    if (hits.length >= q.limit) break
+  }
+  return hits
+}
+
 export const mail: FeedType = {
   id: 'mail',
   title: 'Apple Mail',
   from: 'Mail on this Mac (Apple Mail)',
   medium: 'email',
   problem: () => readable(envelope()),
+  search: searchMail,
   async read(opts: ReadOptions): Promise<ReadResult> {
     const root = mailRoot()
-    const rows = sql(envelope(), `
-      select m.ROWID id, m.conversation_id conv, mb.url url, a.address addr, a.comment name, s.subject subj,
-        coalesce(m.date_received, m.date_sent) d, m.remote_id rid
-      from messages m join mailboxes mb on mb.ROWID = m.mailbox
-        left join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject
-      where m.deleted = 0`)
-    const metas: Meta[] = rows.map((r) => ({id: Number(r.id), conv: Number(r.conv), url: String(r.url), addr: r.addr ? String(r.addr).toLowerCase() : null,
-      name: r.name ? String(r.name) : null, subj: r.subj ? String(r.subj) : null, ms: Number(r.d) * 1000, rid: r.rid == null ? null : Number(r.rid)}))
+    const metas = metasOf()
     // their addresses: whatever they sent from
     const mine = new Set(metas.filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
     const usable = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0)
