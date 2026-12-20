@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.16
+
+A new feed: Outlook.
+
+- **Outlook**: connect it with `hwai feed:connect outlook` to read your Outlook.com, Hotmail or Microsoft 365 mail, like Gmail: the conversations you have written in. You sign in to Microsoft in your browser.
+  It reads only, unless you choose drafts or full when connecting.
+  `hwai feed:search outlook`, `feed:send`, `feed:outbox` and `feed:release` work with it as with Gmail; drafts are kept in your Outlook drafts.
+- **Names from Contacts in your mail**: Mail and Gmail now name a sender by the name your Contacts have for their address.
+- **`hwai feed:contacts "<name, number or address>"`**: who someone in your feeds is, from the Contacts on this Mac. Read on your Mac; nothing is sent.
+
 ## 0.3.15
 
 Changing what agents may do with Gmail no longer risks your sign-in.
