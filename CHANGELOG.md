@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.18
+
+Three new feeds, and a way to add your own.
+
+- **Calendar**: the events in Calendar on your Mac, a year back and a year ahead, then what was added or changed. Birthdays, subscribed calendars, hidden events and reminders are left out. Needs Full Disk Access.
+- **WhatsApp**: WhatsApp for Mac, read on every pull, with people named from your Contacts. Without the app, chats exported from your phone, saved in `~/.headwaters/feeds/whatsapp`.
+- **Telegram**: chats exported from Telegram Desktop as JSON, saved in `~/.headwaters/feeds/telegram`.
+- **Feed helpers**: any program named `hwai-feed-<id>` in `~/.headwaters/feeds` or on your PATH is a feed, and `feed:list`, `feed:connect`, `feed:pull`, `feed:search` and `feed:send` use it. The README has the protocol and a complete example.
+
 ## 0.3.17
 
 A new feed: Signal.
