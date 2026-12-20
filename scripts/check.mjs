@@ -4041,19 +4041,19 @@ await feedPlanApply()
         create table Participant (ROWID integer primary key, owner_id integer, identity_id integer, email text, is_self integer);
         create table Recurrence (ROWID integer primary key, owner_id integer, frequency integer, interval integer, end_date real);
         create table CalendarItem (ROWID integer primary key, UUID text, summary text, description text, start_date real, end_date real, all_day integer,
-          calendar_id integer, location_id integer, hidden integer, birthday_id integer, has_recurrences integer, entity_type integer, last_modified real, status integer);
+          calendar_id integer, location_id integer, hidden integer, birthday_id integer, has_recurrences integer, due_date real, last_modified real, status integer);
         insert into Calendar values (1, 'Home', null), (2, 'Holidays', 'webcal://holidays');
         insert into Location values (1, 'Harbor Cafe', '1 Quay St');
         insert into Identity values (1, 'Sam Lee', 'mailto:sam@x.org', null, null);
         insert into Participant values (1, 1, 1, 'sam@x.org', 0), (2, 1, null, 'me@x.org', 1);
         insert into CalendarItem values
-          (1, 'u1', 'Dinner with Sam', 'Bring the map', ${at(10)}, ${at(10) + 7200}, 0, 1, 1, 0, -1, 0, 2, ${at(-5)}, 0),
-          (2, 'u2', 'Holiday', null, ${at(20)}, ${at(21)}, 1, 2, null, 0, -1, 0, 2, ${at(-4)}, 0),
-          (3, 'u3', 'Hidden', null, ${at(5)}, ${at(5)}, 0, 1, null, 1, -1, 0, 2, ${at(-3)}, 0),
-          (4, 'u4', 'Team call', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, 2, ${at(-900)}, 0),
-          (5, 'u5', 'Old course', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, 2, ${at(-900)}, 0),
-          (6, 'u6', 'Long ago', null, ${at(-800)}, ${at(-800)}, 0, 1, null, 0, -1, 0, 2, ${at(-800)}, 0),
-          (7, 'u7', 'Reminder', null, ${at(3)}, ${at(3)}, 0, 1, null, 0, -1, 0, 3, ${at(-2)}, 0);
+          (1, 'u1', 'Dinner with Sam', 'Bring the map', ${at(10)}, ${at(10) + 7200}, 0, 1, 1, 0, -1, 0, null, ${at(-5)}, 0),
+          (2, 'u2', 'Holiday', null, ${at(20)}, ${at(21)}, 1, 2, null, 0, -1, 0, null, ${at(-4)}, 0),
+          (3, 'u3', 'Hidden', null, ${at(5)}, ${at(5)}, 0, 1, null, 1, -1, 0, null, ${at(-3)}, 0),
+          (4, 'u4', 'Team call', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, null, ${at(-900)}, 0),
+          (5, 'u5', 'Old course', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, null, ${at(-900)}, 0),
+          (6, 'u6', 'Long ago', null, ${at(-800)}, ${at(-800)}, 0, 1, null, 0, -1, 0, null, ${at(-800)}, 0),
+          (7, 'u7', 'Reminder', null, ${at(3)}, ${at(3)}, 0, 1, null, 0, -1, 0, ${at(4)}, ${at(-2)}, 0);
         insert into Recurrence values (1, 4, 2, 1, null), (2, 5, 2, 1, ${at(-500)});`)
       const cenv = {HWAI_CALENDAR_DB: cal}
       const c1 = run('calendar', 'read', {self: 'Me', cursor: {}, exclude: [], since: new Date(now - 365 * DAY).toISOString()}, cenv)

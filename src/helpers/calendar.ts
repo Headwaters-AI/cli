@@ -2,7 +2,7 @@
  * The Apple Calendar feed: the events in Calendar on this Mac (iCloud, Google, Exchange and local calendars,
  * as Calendar shows them), read from its own store. An event is evidence of what the person has planned, so a
  * pull reads what was added or changed since the last one, from a year back to a year ahead. Birthdays,
- * subscribed calendars (holidays) and hidden events are left out. Read only.
+ * subscribed calendars (holidays), hidden events and reminders (what has a due date) are left out. Read only.
  */
 import os from 'node:os'
 import path from 'node:path'
@@ -47,7 +47,7 @@ function events(where: string): Row[] {
     from CalendarItem i
     join Calendar c on c.ROWID = i.calendar_id
     left join Location l on l.ROWID = i.location_id
-    where i.entity_type = 2 and coalesce(i.hidden, 0) = 0 and coalesce(i.birthday_id, -1) <= 0
+    where i.due_date is null and coalesce(i.hidden, 0) = 0 and coalesce(i.birthday_id, -1) <= 0
       and c.subcal_url is null and coalesce(i.summary, '') <> ''
       and (i.start_date between ${now - YEAR} and ${now + YEAR}
         or (i.has_recurrences = 1 and i.start_date < ${now + YEAR}
