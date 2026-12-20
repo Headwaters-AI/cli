@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.14
+
+- **`hwai face:edit --clear-tags`** removes every tag from a face. `--tag` replaces the tags, but could not leave a face with none.
+
 ## 0.3.13
 
 Feeds can write as well as read.
