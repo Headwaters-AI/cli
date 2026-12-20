@@ -4120,6 +4120,7 @@ await feedPlanApply()
     eq('files: a plan and its apply read the same', JSON.stringify(again.chunks) === JSON.stringify(r4.chunks), true)
     eq('files: the manifest is the person\'s own', (fs.statSync(path.join(tmp, '.headwaters', 'files', 'st_1.json')).mode & 0o777).toString(8), '600')
     const refs = F.refsOf([path.join(docs, 'notes.txt'), 'gmail://thread/1', docs])
+    eq('files: --ref: a file:// URI of this machine is hashed like its path', F.refsOf([F.fileUri(path.join(docs, 'notes.txt'))])[0], refs[0])
     eq('files: --ref: a file at its hash, a URI kept as given, a folder by its files',
       [refs[0].uri === F.fileUri(path.join(docs, 'notes.txt')), refs[0].version.length, refs[1], refs[2].uri.endsWith('/My%20Plans/'), F.refsOf(['none']), F.refsOf([])],
       [true, 64, {uri: 'gmail://thread/1', version: 'seen'}, true, null, undefined])

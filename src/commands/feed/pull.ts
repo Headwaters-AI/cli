@@ -294,7 +294,13 @@ export default class FeedPull extends BaseCommand {
       }
 
       // evidence for the state
-      const lines = s.evidence.map((e) => JSON.stringify({feed: t.id, ...e}))
+      // a source with its own URI (a file) goes with the evidence at the version read, so a premise written from it can ref it
+      const refOf = new Map(chunks.filter((c) => c.uri).flatMap((c) => [[c.key, c.uri!] as const, ...c.messages.map((m) => [m.id, c.uri!] as const)]))
+      const versionOf = new Map((read.versions ?? []).map((v) => [v.uri, v.version]))
+      const lines = s.evidence.map((e) => {
+        const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
+        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {})})
+      })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 
       const next: FeedSettings = {...settings, ...read.next, feed: t.id, last_pull: new Date().toISOString(),

@@ -218,6 +218,8 @@ export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
       changed++
       versions.push({uri, version: hash})
       const mtime = fs.statSync(f).mtime.toISOString()
+      // a short key the sorting repeats exactly (it drops a "files:" prefix); the file's URI goes with it
+      const key = `file-${createHash('sha256').update(uri).digest('hex').slice(0, 12)}`
       const paras: Record<string, string> = {}
       const messages: FeedMessage[] = []
       for (const para of paragraphs(text)) {
@@ -227,12 +229,11 @@ export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
         // file's change (never by the clock, so a plan and its apply read the same)
         paras[h] = old?.paras[h] ?? mtime
         // only what is new: a paragraph sent before is never sorted, compiled or cited again
-        if (!old?.paras[h]) messages.push({id: `${uri}#${h}`, at: paras[h]!, self: true, who: opts.self, text: para})
+        if (!old?.paras[h]) messages.push({id: `${key}.${h.slice(0, 8)}`, at: paras[h]!, self: true, who: opts.self, text: para})
       }
       next.files[uri] = {hash, paras}
       if (messages.length) {
-        // a short key the sorting repeats exactly (it drops a "files:" prefix); the file's URI goes with it
-        chunks.push({feed: 'files', key: `file-${createHash('sha256').update(uri).digest('hex').slice(0, 12)}`, uri, title: path.basename(f), medium: 'other', solo: true,
+        chunks.push({feed: 'files', key, uri, title: path.basename(f), medium: 'other', solo: true,
           messages: messages.sort((a, b) => a.at.localeCompare(b.at))})
       }
     }
@@ -261,8 +262,11 @@ export function refsOf(raw: string[] | undefined): Array<{uri: string; version: 
   if (!raw?.length) return undefined
   if (raw.length === 1 && raw[0] === 'none') return null
   return raw.map((r) => {
-    if (/^[a-z][a-z0-9+.-]*:\/\//.test(r)) return {uri: r, version: 'seen'}
-    const abs = path.resolve(r.replace(/^~(?=$|\/)/, os.homedir()))
+    // a file:// URI of this machine is read as its path, so it is hashed now like one
+    const here = `file://${host()}/`
+    const local = r.startsWith(here) ? `/${r.slice(here.length).split('/').map((x) => decodeURIComponent(x)).join('/')}` : undefined
+    if (!local && /^[a-z][a-z0-9+.-]*:\/\//.test(r)) return {uri: r, version: 'seen'}
+    const abs = local ?? path.resolve(r.replace(/^~(?=$|\/)/, os.homedir()))
     let st: fs.Stats
     try {
       st = fs.statSync(abs)
