@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// An example feed helper: reads messages from a JSON Lines file, one message a line:
+//   {"chat": "Sam", "id": "m1", "at": "2026-12-01T10:00:00Z", "from": "Sam", "self": false, "text": "..."}
+// The file is HWAI_FEED_JSONL, else ~/.headwaters/feeds/jsonl.jsonl. Copy this file to ~/.headwaters/feeds/,
+// make it executable, and `hwai feed:list` shows the feed "jsonl". The protocol is in hwai's README (Feed helpers).
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const FILE = process.env.HWAI_FEED_JSONL || path.join(os.homedir(), '.headwaters', 'feeds', 'jsonl.jsonl')
+const answer = (o) => process.stdout.write(JSON.stringify(o))
+const fail = (error) => { answer({ error }); process.exit(1) }
+
+function messages() {
+  let raw
+  try { raw = fs.readFileSync(FILE, 'utf8') } catch { return null }
+  return raw.split('\n').filter((l) => l.trim()).flatMap((l, i) => {
+    try {
+      const m = JSON.parse(l)
+      return [{ chat: String(m.chat ?? 'chat'), id: String(m.id ?? i), at: m.at, from: String(m.from ?? ''), self: m.self === true, text: String(m.text ?? '') }]
+    } catch { return [] }
+  }).filter((m) => m.text && !Number.isNaN(Date.parse(m.at)))
+}
+
+const verb = process.argv[2]
+let input = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { input += d })
+process.stdin.on('end', () => {
+  const req = input.trim() ? JSON.parse(input) : {}
+  if (verb === 'describe') {
+    return answer({ title: 'JSON Lines', from: `messages in ${FILE}`, medium: 'chat', can: ['read', 'search'],
+      ...(messages() === null ? { problem: `No file at ${FILE}.` } : {}) })
+  }
+  const all = messages()
+  if (all === null) fail(`No file at ${FILE}.`)
+  if (verb === 'read') {
+    // after the cursor, not before the first pull's window, oldest first, at most `limit`
+    const after = Date.parse(req.cursor?.imported_through ?? '') || 0
+    const since = Date.parse(req.since ?? '') || 0
+    const exclude = new Set((req.exclude ?? []).map((x) => String(x).toLowerCase()))
+    let picked = all.filter((m) => Date.parse(m.at) > after && Date.parse(m.at) >= since && !exclude.has(m.chat.toLowerCase()))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    if (req.limit) picked = picked.slice(0, req.limit)
+    // one chunk per chat and month: the unit hwai routes, compiles and cites
+    const chunks = new Map()
+    for (const m of picked) {
+      const key = `jsonl:${m.chat}:${m.at.slice(0, 7)}`
+      if (!chunks.has(key)) chunks.set(key, { key, title: m.chat, medium: 'chat', solo: false, messages: [] })
+      chunks.get(key).messages.push({ id: m.id, at: m.at, self: m.self, who: m.self ? req.self : m.from, text: m.text })
+    }
+    const last = picked[picked.length - 1]
+    return answer({ chunks: [...chunks.values()], next: last ? { imported_through: last.at } : (req.cursor ?? {}),
+      counts: { messages: picked.length, yours: picked.filter((m) => m.self).length, conversations: new Set(picked.map((m) => m.chat)).size } })
+  }
+  if (verb === 'search') {
+    const q = req.query ?? {}
+    const hits = all.filter((m) => (q.words ?? []).every((w) => m.text.toLowerCase().includes(w))
+      && (!q.since || Date.parse(m.at) >= q.since) && (!q.until || Date.parse(m.at) <= q.until)
+      && (!q.from || (q.from === 'me' ? m.self : m.from.toLowerCase().includes(String(q.from).toLowerCase()))))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, q.limit ?? 20)
+      .map((m) => ({ conversation: { id: m.chat, label: m.chat }, from: m.self ? req.self : m.from, self: m.self, at: m.at, text: m.text }))
+    return answer({ hits })
+  }
+  fail(`This helper cannot ${verb}.`)
+})

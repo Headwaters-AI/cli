@@ -307,9 +307,32 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 | `notes` | Apple Notes on this Mac. |
 | `mail` | Mail in Apple Mail on this Mac. Needs Full Disk Access for your terminal. It reads the conversations you wrote in, keeps your words and the replies you answered, and leaves out junk, trash, drafts, newsletters and no-reply mail. |
 | `gmail` | Your Gmail: the threads you have written in, with the same cleaning as Mail. `hwai feed:connect gmail` opens your browser to sign in to Google with read-only access. The sign-in is kept in `~/.headwaters/gmail.json` on this computer and deleted by `hwai feed:disconnect gmail`. If Google ends it, connect again. |
+| `outlook` | Your Outlook.com, Hotmail or Microsoft 365 mail: the conversations you have written in. `hwai feed:connect outlook` opens your browser to sign in to Microsoft. |
+| `signal` | Signal for Mac, linked to your phone. Connecting asks macOS once for Signal's key in your Keychain. Needs `sqlcipher` (`brew install sqlcipher`). Read only. |
 | `sessions` | What you typed to Claude Code and Codex on this machine. |
+| `whatsapp` | WhatsApp for Mac, read on this Mac on every pull (needs Full Disk Access). Without the app, chats exported from your phone (More > Export chat, Without media) saved in `~/.headwaters/feeds/whatsapp`; with one chat, name yourself in `~/.headwaters/feeds/whatsapp.json` as `{"me": "<your name in WhatsApp>"}`. |
+| `telegram` | Chats exported from Telegram Desktop as Machine-readable JSON (Settings > Advanced > Export Telegram data), saved in `~/.headwaters/feeds/telegram` or Telegram Desktop's own folder in Downloads. Channels and bots are left out. |
+| `calendar` | The events in Calendar on this Mac (needs Full Disk Access): a first pull reads a year back and a year ahead, then what was added or changed. Birthdays, subscribed calendars and hidden events are left out. |
 
-`hwai feed:search <feed> "<words>"` finds messages in `imessage`, `mail` or `gmail` themselves, not only what a pull sent to a face. Messages and Mail are read on this computer, Gmail is searched through Google with your stored sign-in, and nothing is sent to Headwaters. Every word must appear, in any case; the newest come first, each with its conversation, sender, time and text. `--limit` (default 20), `--since` and `--until` (YYYY-MM-DD) and `--from <name or number>` narrow it (`--from me` for your own).
+`hwai feed:search <feed> "<words>"` finds messages in `imessage`, `mail`, `gmail`, `outlook`, `signal` or a helper that can search, themselves, not only what a pull sent to a face. Messages and Mail are read on this computer, Gmail is searched through Google with your stored sign-in, and nothing is sent to Headwaters. Every word must appear, in any case; the newest come first, each with its conversation, sender, time and text. `--limit` (default 20), `--since` and `--until` (YYYY-MM-DD) and `--from <name or number>` narrow it (`--from me` for your own).
+
+### Feed helpers
+
+WhatsApp, Telegram and Calendar are helpers the CLI carries itself. Any program named `hwai-feed-<id>`, in `~/.headwaters/feeds` or on your PATH, is the feed `<id>`: `hwai feed:list` shows it, and `feed:connect`, `feed:pull`, `feed:search` and `feed:send` use it like any other feed. A built-in feed of the same id wins. The id is lower case letters, digits and hyphens.
+
+hwai runs the helper with one verb as its argument and a JSON request on stdin, and reads one JSON answer from stdout. What the helper writes to stderr reaches you as it is.
+
+| Verb | Request | Answer |
+|---|---|---|
+| `describe` | `{}` | `{"title", "from", "medium", "can": ["read", "search", "sign-in", "send", "draft"], "problem"?}` |
+| `read` | `{"self", "cursor", "since"?, "exclude", "limit"?}` | `{"chunks": [{"key", "title", "medium", "solo", "messages": [{"id", "at", "self", "who", "text"}]}], "next": {"imported_through"?, "position"?}, "counts": {}}` |
+| `search` | `{"query": {"words", "since"?, "until"?, "from"?, "limit"}, "self"}` | `{"hits": [{"conversation": {"id", "label"}, "from", "self", "at", "text"}]}` |
+| `sign-in` | `{"write"}` | `{}` |
+| `sign-out` | `{}` | `{}` |
+| `send` | `{"to"?, "body", "subject"?, "thread"?}` | `{"id"}` |
+| `draft`, `read-draft`, `send-draft` | as `send`; `{"id"}` | `{"id"}`; the message; `{"id"}` |
+
+`describe` runs each time hwai lists the feeds, so keep it fast (under 10 seconds) and say in `problem` what is missing (an export, a sign-in). `read` returns messages after `cursor.imported_through`, oldest first, at most `limit`, one chunk per conversation and month, with keys starting `<id>:`. A helper that fails exits non-zero with `{"error": "<what went wrong>"}` on stdout. [`examples/feed-helper/hwai-feed-jsonl`](examples/feed-helper/hwai-feed-jsonl) is a complete helper that reads messages from a JSON Lines file.
 
 ## Authentication
 
