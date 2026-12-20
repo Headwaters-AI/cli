@@ -310,12 +310,15 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 | `outlook` | Your Outlook.com, Hotmail or Microsoft 365 mail: the conversations you have written in. `hwai feed:connect outlook` opens your browser to sign in to Microsoft. |
 | `signal` | Signal for Mac, linked to your phone. Connecting asks macOS once for Signal's key in your Keychain. Needs `sqlcipher` (`brew install sqlcipher`). Read only. |
 | `sessions` | What you typed to Claude Code and Codex on this machine. |
+| `whatsapp` | WhatsApp for Mac, read on this Mac on every pull (needs Full Disk Access). Without the app, chats exported from your phone (More > Export chat, Without media) saved in `~/.headwaters/feeds/whatsapp`; with one chat, name yourself in `~/.headwaters/feeds/whatsapp.json` as `{"me": "<your name in WhatsApp>"}`. |
+| `telegram` | Chats exported from Telegram Desktop as Machine-readable JSON (Settings > Advanced > Export Telegram data), saved in `~/.headwaters/feeds/telegram` or Telegram Desktop's own folder in Downloads. Channels and bots are left out. |
+| `calendar` | The events in Calendar on this Mac (needs Full Disk Access): a first pull reads a year back and a year ahead, then what was added or changed. Birthdays, subscribed calendars and hidden events are left out. |
 
 `hwai feed:search <feed> "<words>"` finds messages in `imessage`, `mail`, `gmail`, `outlook`, `signal` or a helper that can search, themselves, not only what a pull sent to a face. Messages and Mail are read on this computer, Gmail is searched through Google with your stored sign-in, and nothing is sent to Headwaters. Every word must appear, in any case; the newest come first, each with its conversation, sender, time and text. `--limit` (default 20), `--since` and `--until` (YYYY-MM-DD) and `--from <name or number>` narrow it (`--from me` for your own).
 
 ### Feed helpers
 
-Any program named `hwai-feed-<id>`, in `~/.headwaters/feeds` or on your PATH, is the feed `<id>`: `hwai feed:list` shows it, and `feed:connect`, `feed:pull`, `feed:search` and `feed:send` use it like any other feed. A built-in feed of the same id wins. The id is lower case letters, digits and hyphens.
+WhatsApp, Telegram and Calendar are helpers the CLI carries itself. Any program named `hwai-feed-<id>`, in `~/.headwaters/feeds` or on your PATH, is the feed `<id>`: `hwai feed:list` shows it, and `feed:connect`, `feed:pull`, `feed:search` and `feed:send` use it like any other feed. A built-in feed of the same id wins. The id is lower case letters, digits and hyphens.
 
 hwai runs the helper with one verb as its argument and a JSON request on stdin, and reads one JSON answer from stdout. What the helper writes to stderr reaches you as it is.
 

@@ -4,21 +4,21 @@ import {mail} from './mail.js'
 import {outlook} from './outlook.js'
 import {sessions} from './sessions.js'
 import {signal} from './signal.js'
-import {findHelpers, helperFeed} from './helpers.js'
+import {findHelpers, helperFeed, type Helper} from './helpers.js'
 import type {FeedType} from './types.js'
 
-/** The feeds this CLI carries. Calendar and social feeds join here as they are built. */
+/** The feeds this CLI carries in itself. WhatsApp, Telegram and Calendar are its own helpers (dist/helpers). */
 export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions]
 
 /** The helpers found on this machine (hwai-feed-<id>), but not one with a built-in feed's id: the built-in wins. */
-function helpers(): Map<string, string> {
+function helpers(): Map<string, Helper> {
   const h = findHelpers()
   for (const t of BUILT_IN) h.delete(t.id)
   return h
 }
 
 const made = new Map<string, FeedType>()
-function helperType(id: string, file: string): FeedType {
+function helperType(id: string, file: Helper): FeedType {
   let t = made.get(id)
   if (!t) made.set(id, (t = helperFeed(id, file)))
   return t
@@ -30,7 +30,6 @@ export function feedTypes(): FeedType[] {
 }
 
 export const COMING = [
-  {id: 'calendar', title: 'Calendar', why: 'coming soon'},
   {id: 'social', title: 'X, Bluesky, Substack', why: 'coming soon'},
 ]
 

@@ -15,11 +15,15 @@
  *
  * A helper that fails exits non-zero, with {"error": "<what went wrong, in a line>"} on stdout. What it writes
  * to stderr reaches the person as it is (a sign-in link, progress). A built-in feed of the same id wins.
+ *
+ * The CLI's own helpers (dist/helpers/<id>.js, run with this Node) come first, so a person's helper never
+ * replaces one of them; then ~/.headwaters/feeds, then the PATH.
  */
 import {spawn, spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {fileURLToPath} from 'node:url'
 import type {Outgoing} from './outbox.js'
 import type {SearchHit, SearchQuery} from './search.js'
 import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
@@ -46,9 +50,29 @@ function runnable(p: string): boolean {
   }
 }
 
-/** Each helper found, by id: the first of a name wins, as on the PATH. */
-export function findHelpers(): Map<string, string> {
-  const found = new Map<string, string>()
+/** The command that runs a helper: its own file, or Node with one of the CLI's own. */
+export type Helper = string[]
+
+/** The CLI's own helpers: dist/helpers/<id>.js */
+export function ownHelpers(): Map<string, Helper> {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'helpers')
+  const found = new Map<string, Helper>()
+  let names: string[] = []
+  try {
+    names = fs.readdirSync(dir)
+  } catch {
+    return found
+  }
+  for (const n of names.sort()) {
+    const id = n.endsWith('.js') ? n.slice(0, -3) : ''
+    if (ID_RE.test(id)) found.set(id, [process.execPath, path.join(dir, n)])
+  }
+  return found
+}
+
+/** Each helper found, by id: the CLI's own first, then the first of a name, as on the PATH. */
+export function findHelpers(): Map<string, Helper> {
+  const found = ownHelpers()
   for (const dir of helperDirs()) {
     let names: string[]
     try {
@@ -61,7 +85,7 @@ export function findHelpers(): Map<string, string> {
       const id = n.slice(PREFIX.length)
       if (!ID_RE.test(id) || found.has(id)) continue
       const p = path.join(dir, n)
-      if (runnable(p)) found.set(id, p)
+      if (runnable(p)) found.set(id, [p])
     }
   }
   return found
@@ -90,9 +114,9 @@ function failure(id: string, verb: string, stdout: string, code: number | null):
 const s = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 
 /** Its answer to describe, run once a process. A helper that cannot describe itself shows as a problem. */
-function describe(id: string, file: string): Described {
-  const r = spawnSync(file, ['describe'], {input: '{}', encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'inherit']})
-  const fallback = {title: id, from: `the helper ${file}`, medium: 'chat', can: []}
+function describe(id: string, cmd: Helper): Described {
+  const r = spawnSync(cmd[0]!, [...cmd.slice(1), 'describe'], {input: '{}', encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'inherit']})
+  const fallback = {title: id, from: `the helper ${cmd.at(-1)}`, medium: 'chat', can: []}
   if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') return {...fallback, problem: `The ${id} feed helper took more than 10s to describe itself.`}
   if (r.error || r.status !== 0) return {...fallback, problem: failure(id, 'describe itself', r.stdout ?? '', r.status).message}
   try {
@@ -106,9 +130,9 @@ function describe(id: string, file: string): Described {
 }
 
 /** Run one verb: the request on stdin, the answer parsed from stdout. */
-export function call<T>(id: string, file: string, verb: string, request: unknown, timeoutMs = 600_000): Promise<T> {
+export function call<T>(id: string, cmd: Helper, verb: string, request: unknown, timeoutMs = 600_000): Promise<T> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, [verb], {stdio: ['pipe', 'pipe', 'inherit']})
+    const child = spawn(cmd[0]!, [...cmd.slice(1), verb], {stdio: ['pipe', 'pipe', 'inherit']})
     let out = ''
     const timer = setTimeout(() => {
       child.kill()
@@ -178,7 +202,7 @@ function cleanHits(id: string, raw: unknown): SearchHit[] {
 }
 
 /** A helper as a feed: what it can do comes from describe, and each method runs one verb. */
-export function helperFeed(id: string, file: string): FeedType {
+export function helperFeed(id: string, file: Helper): FeedType {
   const d = describe(id, file)
   const can = (v: string) => d.can.includes(v)
   const t: FeedType = {

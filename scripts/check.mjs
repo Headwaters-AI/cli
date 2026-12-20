@@ -13,7 +13,7 @@
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import {spawnSync, execFile} from 'node:child_process'
+import {spawnSync, execFile, execFileSync} from 'node:child_process'
 import {
   freshnessOf,
   revisionsBehind,
@@ -3929,6 +3929,147 @@ await feedPlanApply()
   } finally {
     if (was.dir === undefined) delete process.env.HWAI_FEEDS_DIR; else process.env.HWAI_FEEDS_DIR = was.dir
     if (was.file === undefined) delete process.env.HWAI_FEED_JSONL; else process.env.HWAI_FEED_JSONL = was.file
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
+}
+
+// ---------- the CLI's own feed helpers: WhatsApp, Telegram, Calendar ----------
+{
+  const os = await import('node:os')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-own-'))
+  // each helper runs as hwai runs it: Node, its file, a verb, the request on stdin, fixture paths in its environment
+  const run = (id, verb, req, env) => {
+    const r = spawnSync(process.execPath, [new URL(`../dist/helpers/${id}.js`, import.meta.url).pathname, verb],
+      {input: JSON.stringify(req), encoding: 'utf8', env: {...process.env, HWAI_FEEDS_DIR: path.join(tmp, 'feeds'), ...env}})
+    return JSON.parse(r.stdout || '{}')
+  }
+  const sqlite = '/usr/bin/sqlite3'
+  const db = (file, sqlText) => execFileSync(sqlite, [file], {input: sqlText})
+  const DAY = 86_400_000
+  const apple = (ms) => ms / 1000 - 978307200
+  try {
+    const {feedIds, feedType} = await import('../dist/feeds/registry.js')
+    eq('own helpers: WhatsApp, Telegram and Calendar are feeds, and Calendar is no longer coming', [['whatsapp', 'telegram', 'calendar'].every((x) => feedIds().includes(x)), feedType('telegram').title], [true, 'Telegram'])
+
+    // ---- Telegram: a full export and a later one-chat export that overlaps it ----
+    const tg = path.join(tmp, 'tg')
+    fs.mkdirSync(path.join(tg, 'DataExport_1'), {recursive: true})
+    fs.mkdirSync(path.join(tg, 'ChatExport_2'), {recursive: true})
+    const u = (iso) => String(Date.parse(iso) / 1000)
+    fs.writeFileSync(path.join(tg, 'DataExport_1', 'result.json'), JSON.stringify({personal_information: {user_id: 111}, chats: {list: [
+      {name: 'Sam', type: 'personal_chat', id: 222, messages: [
+        {id: 1, type: 'message', date_unixtime: u('2026-12-01T10:00:00Z'), from: 'Sam', from_id: 'user222', text: 'Dinner Friday?'},
+        {id: 2, type: 'message', date_unixtime: u('2026-12-01T10:05:00Z'), from: 'Pat', from_id: 'user111', text: ['Yes, ', {type: 'bold', text: 'booked'}, ' for 8.']},
+        {id: 3, type: 'service', date_unixtime: u('2026-12-01T10:06:00Z'), actor: 'Sam', text: ''}]},
+      {name: 'News', type: 'public_channel', id: 333, messages: [{id: 1, type: 'message', date_unixtime: u('2026-12-01T10:00:00Z'), from: 'News', text: 'Headline'}]},
+      {name: 'Climbing', type: 'private_supergroup', id: 444, messages: [
+        {id: 7, type: 'message', date_unixtime: u('2026-12-02T10:00:00Z'), from: 'Ana', from_id: 'user555', text: 'Hut is full on the 14th'},
+        {id: 8, type: 'message', date_unixtime: u('2026-12-02T10:01:00Z'), from: 'Pat', from_id: 'user111', text: 'I will book the 21st'}]},
+      {type: 'saved_messages', id: 111, messages: [{id: 9, type: 'message', date_unixtime: u('2026-12-03T08:00:00Z'), from: 'Pat', from_id: 'user111', text: 'Renew passport before March'}]},
+    ]}}))
+    fs.writeFileSync(path.join(tg, 'ChatExport_2', 'result.json'), JSON.stringify({name: 'Sam', type: 'personal_chat', id: 222, messages: [
+      {id: 2, type: 'message', date_unixtime: u('2026-12-01T10:05:00Z'), from: 'Pat', from_id: 'user111', text: 'Yes, booked for 8.'},
+      {id: 4, type: 'message', date_unixtime: u('2026-12-04T09:00:00Z'), from: 'Sam', from_id: 'user222', text: 'See you then'}]}))
+    const tenv = {HWAI_TELEGRAM_DIRS: tg}
+    const t1 = run('telegram', 'read', {self: 'Me', cursor: {}, exclude: []}, tenv)
+    eq('telegram: chats from both exports, a message in both once, channels and notices left out, the person found',
+      [t1.counts, t1.chunks.map((c) => [c.title, c.solo, c.messages.map((m) => [m.who, m.self, m.text])])],
+      [{messages: 6, yours: 3, conversations: 3}, [
+        ['Sam', false, [['Sam', false, 'Dinner Friday?'], ['Me', true, 'Yes, booked for 8.'], ['Sam', false, 'See you then']]],
+        ['group chat: Climbing', false, [['Ana', false, 'Hut is full on the 14th'], ['Me', true, 'I will book the 21st']]],
+        ['Saved Messages', true, [['Me', true, 'Renew passport before March']]]]])
+    eq('telegram: nothing after the cursor', run('telegram', 'read', {self: 'Me', cursor: t1.next, exclude: []}, tenv).counts.messages, 0)
+    eq('telegram: a chat left out', run('telegram', 'read', {self: 'Me', cursor: {}, exclude: ['climbing']}, tenv).counts.conversations, 2)
+    eq('telegram: search with --from me', run('telegram', 'search', {query: {words: ['book'], from: 'me', limit: 5}, self: 'Me'}, tenv).hits.map((h) => h.conversation.label), ['group chat: Climbing', 'Sam'])
+    eq('telegram: with no export, it says how to make one', /Export Telegram data/.test(run('telegram', 'describe', {}, {HWAI_TELEGRAM_DIRS: path.join(tmp, 'none')}).problem ?? ''), true)
+
+    // ---- WhatsApp: exports from an iPhone and an Android phone ----
+    const wa = path.join(tmp, 'wa')
+    fs.mkdirSync(wa)
+    fs.writeFileSync(path.join(wa, 'WhatsApp Chat - Sam Lee.txt'), [
+      '‎[01/12/2026, 09:59:00] Sam Lee: ‎Messages and calls are end-to-end encrypted.',
+      '[01/12/2026, 10:00:05] Sam Lee: Dinner Friday?', '[01/12/2026, 10:05:00] Pat Doe: Yes, booked for 8.', 'See you there',
+      '[01/12/2026, 10:06:00] Sam Lee: ‎image omitted', '[13/12/2026, 09:00:00] Sam Lee: Running late'].join('\n'))
+    fs.writeFileSync(path.join(wa, 'WhatsApp Chat with Ana.txt'), ['12/2/26, 9:15 PM - Ana: Hut is full on the 14th',
+      '12/2/26, 9:20 PM - Pat Doe: I will book the 21st', '12/14/26, 8:00 AM - Ana: <Media omitted>'].join('\n'))
+    const wenv = {HWAI_WHATSAPP_DB: path.join(tmp, 'no-store'), HWAI_WHATSAPP_DIRS: wa, TZ: 'UTC'}
+    const w1 = run('whatsapp', 'read', {self: 'Pat', cursor: {}, exclude: []}, wenv)
+    eq('whatsapp exports: both date orders, lines joined, notices and media left out, the person is the one sender in every chat',
+      [w1.counts, w1.chunks.map((c) => [c.title, c.messages.map((m) => [m.at.slice(0, 16), m.who, m.self, m.text])])],
+      [{messages: 5, yours: 2, conversations: 2}, [
+        ['Sam Lee', [['2026-12-01T10:00', 'Sam Lee', false, 'Dinner Friday?'], ['2026-12-01T10:05', 'Pat', true, 'Yes, booked for 8.\nSee you there'], ['2026-12-13T09:00', 'Sam Lee', false, 'Running late']]],
+        ['Ana', [['2026-12-02T21:15', 'Ana', false, 'Hut is full on the 14th'], ['2026-12-02T21:20', 'Pat', true, 'I will book the 21st']]]]])
+    fs.rmSync(path.join(wa, 'WhatsApp Chat with Ana.txt'))
+    eq('whatsapp exports: one chat, and who is the person is asked, not guessed', /whatsapp\.json/.test(run('whatsapp', 'read', {self: 'Pat', cursor: {}, exclude: []}, wenv).error ?? ''), true)
+    fs.mkdirSync(path.join(tmp, 'feeds'), {recursive: true})
+    fs.writeFileSync(path.join(tmp, 'feeds', 'whatsapp.json'), JSON.stringify({me: 'Pat Doe'}))
+    eq('whatsapp exports: the person as whatsapp.json names them', run('whatsapp', 'read', {self: 'Pat', cursor: {}, exclude: []}, wenv).counts, {messages: 3, yours: 1, conversations: 1})
+
+    if (!fs.existsSync(sqlite) || process.platform !== 'darwin') {
+      console.error('skip  WhatsApp for Mac and Calendar stores: not a Mac with sqlite3')
+    } else {
+      // ---- WhatsApp for Mac's store ----
+      const store = path.join(tmp, 'ChatStorage.sqlite')
+      const a = (iso) => apple(Date.parse(iso))
+      db(store, `create table ZWACHATSESSION (Z_PK integer primary key, ZCONTACTJID text, ZPARTNERNAME text, ZSESSIONTYPE integer);
+        create table ZWAGROUPMEMBER (Z_PK integer primary key, ZMEMBERJID text, ZCONTACTNAME text);
+        create table ZWAPROFILEPUSHNAME (Z_PK integer primary key, ZJID text, ZPUSHNAME text);
+        create table ZWAMESSAGE (Z_PK integer primary key, ZTEXT text, ZISFROMME integer, ZMESSAGEDATE real, ZCHATSESSION integer, ZMESSAGETYPE integer, ZGROUPMEMBER integer, ZFROMJID text);
+        insert into ZWACHATSESSION values (1, '15550001111@s.whatsapp.net', 'Sam', 0), (2, '12036@g.us', 'Climbing', 1), (3, 'status@broadcast', '', 0);
+        insert into ZWAGROUPMEMBER values (1, '15550002222@s.whatsapp.net', 'Ana'), (2, '998877@lid', null);
+        insert into ZWAPROFILEPUSHNAME values (1, '998877@lid', 'Ben P');
+        insert into ZWAMESSAGE values (10, 'Dinner Friday?', 0, ${a('2026-12-01T10:00:00Z')}, 1, 0, null, '15550001111@s.whatsapp.net'),
+          (11, 'Yes, booked for 8.', 1, ${a('2026-12-01T10:05:00Z')}, 1, 0, null, null), (12, null, 0, ${a('2026-12-01T10:06:00Z')}, 1, 1, null, null),
+          (13, 'Hut is full on the 14th', 0, ${a('2026-12-02T10:00:00Z')}, 2, 0, 1, '12036@g.us'), (14, 'Take the 21st', 0, ${a('2026-12-02T10:01:00Z')}, 2, 0, 2, '12036@g.us'),
+          (15, 'I will book it', 1, ${a('2026-12-02T10:02:00Z')}, 2, 0, null, null), (16, 'my status', 1, ${a('2026-12-02T10:03:00Z')}, 3, 0, null, null);`)
+      const senv = {HWAI_WHATSAPP_DB: store, HWAI_WHATSAPP_DIRS: path.join(tmp, 'none')}
+      const s1 = run('whatsapp', 'read', {self: 'Me', cursor: {}, exclude: []}, senv)
+      eq('whatsapp for Mac: text only, no status updates, group senders by contact or profile name, a row cursor',
+        [s1.counts, s1.next.position, s1.chunks.map((c) => [c.title, c.messages.map((m) => [m.who, m.self])])],
+        [{messages: 5, yours: 2, conversations: 2}, 15, [['Sam', [['Sam', false], ['Me', true]]], ['group chat: Climbing', [['Ana', false], ['Ben P', false], ['Me', true]]]]])
+      eq('whatsapp for Mac: after the cursor, only rows after it', run('whatsapp', 'read', {self: 'Me', cursor: {imported_through: '2026-12-02T10:00:00.000Z', position: 13}, exclude: []}, senv).counts.messages, 2)
+      db(store, 'alter table ZWAMESSAGE rename column ZTEXT to ZBODY;')
+      eq('whatsapp for Mac: a store laid out differently is named, with exports as the way round', /ZWAMESSAGE has no ZTEXT/.test(run('whatsapp', 'describe', {}, senv).problem ?? ''), true)
+
+      // ---- Calendar ----
+      const cal = path.join(tmp, 'Calendar.sqlitedb')
+      const now = Date.now()
+      const at = (days) => apple(now + days * DAY)
+      db(cal, `create table Calendar (ROWID integer primary key, title text, subcal_url text);
+        create table Location (ROWID integer primary key, title text, address text);
+        create table Identity (ROWID integer primary key, display_name text, address text, first_name text, last_name text);
+        create table Participant (ROWID integer primary key, owner_id integer, identity_id integer, email text, is_self integer);
+        create table Recurrence (ROWID integer primary key, owner_id integer, frequency integer, interval integer, end_date real);
+        create table CalendarItem (ROWID integer primary key, UUID text, summary text, description text, start_date real, end_date real, all_day integer,
+          calendar_id integer, location_id integer, hidden integer, birthday_id integer, has_recurrences integer, entity_type integer, last_modified real, status integer);
+        insert into Calendar values (1, 'Home', null), (2, 'Holidays', 'webcal://holidays');
+        insert into Location values (1, 'Harbor Cafe', '1 Quay St');
+        insert into Identity values (1, 'Sam Lee', 'mailto:sam@x.org', null, null);
+        insert into Participant values (1, 1, 1, 'sam@x.org', 0), (2, 1, null, 'me@x.org', 1);
+        insert into CalendarItem values
+          (1, 'u1', 'Dinner with Sam', 'Bring the map', ${at(10)}, ${at(10) + 7200}, 0, 1, 1, 0, -1, 0, 2, ${at(-5)}, 0),
+          (2, 'u2', 'Holiday', null, ${at(20)}, ${at(21)}, 1, 2, null, 0, -1, 0, 2, ${at(-4)}, 0),
+          (3, 'u3', 'Hidden', null, ${at(5)}, ${at(5)}, 0, 1, null, 1, -1, 0, 2, ${at(-3)}, 0),
+          (4, 'u4', 'Team call', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, 2, ${at(-900)}, 0),
+          (5, 'u5', 'Old course', null, ${at(-1000)}, ${at(-1000) + 1800}, 0, 1, null, 0, -1, 1, 2, ${at(-900)}, 0),
+          (6, 'u6', 'Long ago', null, ${at(-800)}, ${at(-800)}, 0, 1, null, 0, -1, 0, 2, ${at(-800)}, 0),
+          (7, 'u7', 'Reminder', null, ${at(3)}, ${at(3)}, 0, 1, null, 0, -1, 0, 3, ${at(-2)}, 0);
+        insert into Recurrence values (1, 4, 2, 1, null), (2, 5, 2, 1, ${at(-500)});`)
+      const cenv = {HWAI_CALENDAR_DB: cal}
+      const c1 = run('calendar', 'read', {self: 'Me', cursor: {}, exclude: [], since: new Date(now - 365 * DAY).toISOString()}, cenv)
+      const texts = c1.chunks.flatMap((c) => c.messages.map((m) => m.text))
+      eq('calendar: events a year either side and series still running; not subscribed, hidden, ended, old or reminders',
+        [c1.counts.events, texts.some((t) => t.startsWith('Dinner with Sam: ') && t.includes('At Harbor Cafe, 1 Quay St.') && t.includes('With Sam Lee.') && t.includes('Notes: Bring the map')),
+          texts.some((t) => t.startsWith('Team call: ') && t.includes('(repeats every week)')), c1.chunks.every((c) => c.solo && c.medium === 'other')],
+        [2, true, true, true])
+      eq('calendar: nothing after the cursor', run('calendar', 'read', {self: 'Me', cursor: c1.next, exclude: []}, cenv).counts.events, 0)
+      db(cal, `update CalendarItem set last_modified = ${at(0)}, summary = 'Dinner with Sam and Ana' where ROWID = 1;`)
+      const c2 = run('calendar', 'read', {self: 'Me', cursor: c1.next, exclude: []}, cenv)
+      eq('calendar: an event changed since is read again, as a new message', [c2.counts.events, c2.chunks[0]?.messages[0]?.text.startsWith('Dinner with Sam and Ana: ')], [1, true])
+      eq('calendar: a calendar left out', run('calendar', 'read', {self: 'Me', cursor: {}, exclude: ['home'], since: new Date(now - 365 * DAY).toISOString()}, cenv).counts.events, 0)
+      eq('calendar: search', run('calendar', 'search', {query: {words: ['harbor'], limit: 5}, self: 'Me'}, cenv).hits.length, 1)
+    }
+  } finally {
     fs.rmSync(tmp, {recursive: true, force: true})
   }
 }
