@@ -3692,6 +3692,15 @@ await feedPlanApply()
   eq('gmail: a batch reply maps each answer to its request', [br.get(1)?.id, br.get(0)?.error?.code], ['two', 429])
   eq('gmail: the build ships a Google client for installed apps', /\.apps\.googleusercontent\.com$/.test(SHIPPED_CLIENT.id) && !!SHIPPED_CLIENT.secret, true)
   {
+    {
+      const {openKey} = await import('../dist/feeds/signal.js')
+      const c = await import('node:crypto')
+      const key = 'ab'.repeat(32)
+      const k = c.pbkdf2Sync('keychain-pw', 'saltysalt', 1003, 16, 'sha1')
+      const e = c.createCipheriv('aes-128-cbc', k, Buffer.alloc(16, 0x20))
+      const sealed = Buffer.concat([Buffer.from('v10'), e.update(key), e.final()]).toString('hex')
+      eq('signal: the database key is opened with the Keychain password, as Signal for Mac seals it', [openKey(sealed, 'keychain-pw'), feedIds().includes('signal')], [key, true])
+    }
     const ol = await import('../dist/feeds/outlook.js')
     const u = new URL(ol.authUrl('http://localhost:5000', 'chal', 'st', ol.READ_SCOPES))
     eq('outlook: registered, and signs in to Microsoft with PKCE on localhost, asking to read only', [feedIds().includes('outlook'),
