@@ -11,7 +11,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
-import {speakerLabel} from './apple.js'
+import {contactName, speakerLabel} from './apple.js'
 import {assemble, parseMessage, subjectOf, type MailItem} from './email.js'
 import type {Outgoing} from './outbox.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
@@ -393,7 +393,7 @@ export const gmail: FeedType = {
       }
       items.push({id: `gmail:${m.id}`, thread: m.threadId, ms: m.ms, self, sender: p.from?.name || p.from?.address || '', address: p.from?.address ?? '', subject: p.subject, text: p.text})
     }
-    const res = assemble('gmail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(it.sender.includes('@') ? null : it.sender, 'Someone', opts.self))
+    const res = assemble('gmail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
     return {...res, counts: {...res.counts, bulk}}
   },
 }

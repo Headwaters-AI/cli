@@ -125,7 +125,25 @@ export function readContacts(): Contacts {
   }
   return {byHandle, people}
 }
-function nameFor(handle: unknown, c: Contacts): string | null {
+/** Contacts, read once per run: every feed names people with it. */
+let CONTACTS: Contacts | undefined
+export const contacts = (): Contacts => (CONTACTS ??= readContacts())
+
+/** The name Contacts has for a phone number or an email address, if any. */
+export const contactName = (handle: unknown): string | null => nameFor(handle, contacts())
+
+/** People in Contacts whose name holds `q`, or who have `q` as a number or address: each with every handle they have. */
+export function findContacts(q: string): Array<{name: string; handles: string[]}> {
+  const c = contacts()
+  const want = q.trim().toLowerCase()
+  const byName = new Map<string, string[]>()
+  for (const [h, n] of c.byHandle) byName.set(n, [...(byName.get(n) ?? []), h])
+  const hit = nameFor(q, c)
+  return [...byName].filter(([n]) => (want && n.toLowerCase().includes(want)) || n === hit)
+    .map(([name, handles]) => ({name, handles: handles.map((h) => (h.includes('@') ? h : `…${h}`))}))
+}
+
+export function nameFor(handle: unknown, c: Contacts): string | null {
   if (!handle) return null
   const h = String(handle)
   return c.byHandle.get(h.includes('@') ? h.toLowerCase() : (phoneKey(h) ?? '')) || null
