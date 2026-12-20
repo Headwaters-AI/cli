@@ -32,7 +32,7 @@ const TOKEN = 'https://oauth2.googleapis.com/token'
 const API = 'https://gmail.googleapis.com'
 const BATCH = 25
 const ATTEMPTS = 6
-export const AGAIN = 'Google has ended this sign-in (one in a test app lasts 7 days): run hwai feed:connect gmail again.'
+export const AGAIN = 'Google no longer accepts this sign-in: run hwai feed:connect gmail again.'
 
 export const clientOf = () => ({
   id: process.env.HWAI_GOOGLE_CLIENT_ID || SHIPPED_CLIENT.id,
@@ -307,9 +307,10 @@ export const gmail: FeedType = {
   async signIn(write?: boolean) {
     if (!clientOf().id) throw new Error('Gmail is not available in this build yet.')
     const s = stored()
-    if (s && (write === undefined || write === canWrite(s))) return
-    // a mode that writes needs drafting; going back to read ends the sign-in that could write
-    if (s && !write) await revoke(s.refresh_token)
+    // a sign-in is only ever added to, never ended by a mode change: reading needs no new one, and one
+    // that can draft also reads. The mode itself is kept on this machine. Ending a sign-in here first
+    // and then waiting on the browser left a dead sign-in when that wait was abandoned.
+    if (s && (!write || canWrite(s))) return
     await signInWithBrowser((l) => process.stderr.write(`${l}\n`), write === true)
   },
   async send(o: Outgoing) {
@@ -335,7 +336,10 @@ export const gmail: FeedType = {
     const r = await post(token, '/gmail/v1/users/me/drafts/send', {id})
     return String(r.id)
   },
-  signOut() {
+  // disconnecting is where a sign-in ends: Google is told first, then the file goes
+  async signOut() {
+    const s = stored()
+    if (s) await revoke(s.refresh_token)
     try {
       fs.unlinkSync(TOKEN_PATH)
     } catch {

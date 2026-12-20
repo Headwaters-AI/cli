@@ -86,7 +86,7 @@ export interface FeedType {
   /** a draft from draft(): sent now; the channel's id for the message */
   sendDraft?(id: string): Promise<string>
   /** forget the sign-in (disconnect runs it) */
-  signOut?(): void
+  signOut?(): void | Promise<void>
 }
 
 /** The value written to a feed's premise: its settings and cursor, nothing it read. */
