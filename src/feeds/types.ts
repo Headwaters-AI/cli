@@ -3,6 +3,7 @@
  * read where they are and streamed through the pull circuit into a face and its state. Nothing read
  * here is written to disk: a pull holds one batch in memory, sends what it should, and drops it.
  */
+import type {Outgoing} from './outbox.js'
 import type {SearchHit, SearchQuery} from './search.js'
 
 /** One message, note or post, after formatting and before any judgement. */
@@ -73,8 +74,17 @@ export interface FeedType {
   read(opts: ReadOptions): Promise<ReadResult>
   /** the messages that match a search, newest first, read where they are: nothing is sent anywhere (hwai feed:search) */
   search?(q: SearchQuery, self: string): Promise<SearchHit[]>
-  /** a sign-in this feed needs before it can read (connect runs it); drops nothing and asks for nothing when already signed in */
-  signIn?(): Promise<void>
+  /** a sign-in this feed needs before it can read (connect runs it); drops nothing and asks for nothing when already signed in.
+   * With write true it must also be able to write (a mode other than read); with write false, read only. */
+  signIn?(write?: boolean): Promise<void>
+  /** send one message now, from the person's own account; the channel's id for it */
+  send?(o: Outgoing): Promise<string>
+  /** keep one message in the channel's own drafts, for feeds that have them; its pointer (<feed>-draft:<id>) */
+  draft?(o: Outgoing): Promise<string>
+  /** a draft from draft(): what it says */
+  readDraft?(id: string): Promise<Outgoing>
+  /** a draft from draft(): sent now; the channel's id for the message */
+  sendDraft?(id: string): Promise<string>
   /** forget the sign-in (disconnect runs it) */
   signOut?(): void
 }
@@ -89,6 +99,8 @@ export interface FeedSettings extends FeedCursor {
   counts?: Record<string, number>
   /** true while the feed is disabled: it keeps its settings and cursor, and no pull reads it */
   disabled?: boolean
+  /** what agents may do with it, as set on the machine that holds its sign-in: read, drafts or full */
+  mode?: string
   /** true after hwai feed:disconnect: nothing syncs, and the cursor stays so a later connect resumes from it */
   disconnected?: boolean
 }

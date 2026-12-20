@@ -3852,5 +3852,16 @@ await feedPlanApply()
   }
 }
 
+// ---------- two-way feeds: pointers and the mail a write sends ----------
+{
+  const {parseRef} = await import('../dist/feeds/outbox.js')
+  const {mime} = await import('../dist/feeds/gmail.js')
+  eq('outbox: a pointer to this or another machine\'s outbox', parseRef('outbox://my-mac/3f2a9c1b04de'), {kind: 'outbox', host: 'my-mac', id: '3f2a9c1b04de'})
+  eq('outbox: a pointer to a channel\'s own draft', parseRef('gmail-draft:r-123'), {kind: 'native', feed: 'gmail', id: 'r-123'})
+  eq('outbox: anything else is not a pointer', [parseRef('nonsense'), parseRef('outbox://m/../x')], [undefined, undefined])
+  const m = Buffer.from(mime({to: 'a@b.c', subject: 'Café', body: 'Héllo', inReplyTo: '<x@y>'}), 'base64url').toString()
+  eq('gmail write: an encoded subject, the reply headers, and the body in base64', [/^Subject: =\?UTF-8\?B\?Q2Fmw6k=\?=$/m.test(m), /^In-Reply-To: <x@y>$/m.test(m), Buffer.from(m.split('\r\n\r\n')[1], 'base64').toString()], [true, true, 'Héllo'])
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)
