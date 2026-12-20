@@ -1,15 +1,15 @@
 import {imessage, notes} from './apple.js'
 import {gmail} from './gmail.js'
 import {mail} from './mail.js'
+import {outlook} from './outlook.js'
 import {sessions} from './sessions.js'
 import type {FeedType} from './types.js'
 
 /** Every feed type this CLI can read. Calendar and social feeds join here as they are built. */
-export const FEED_TYPES: FeedType[] = [imessage, notes, mail, gmail, sessions]
+export const FEED_TYPES: FeedType[] = [imessage, notes, mail, gmail, outlook, sessions]
 
 export const COMING = [
   {id: 'calendar', title: 'Calendar', why: 'coming soon'},
-  {id: 'outlook', title: 'Outlook', why: 'coming soon'},
   {id: 'social', title: 'X, Bluesky, Substack', why: 'coming soon'},
 ]
 
