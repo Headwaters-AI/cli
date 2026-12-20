@@ -1,4 +1,5 @@
 import {Args, Flags} from '@oclif/core'
+import {refsOf} from '../../feeds/files.js'
 import {BaseCommand} from '../../base.js'
 import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
 
@@ -42,6 +43,7 @@ export default class PremiseEdit extends ReplyCommand {
     status: Flags.string({description: 'verified, refuted or open. A test: its result. Any other premise: an authority\'s verdict, with --said. (stated, assumed, unresolved, invalidated still work.) A proposed goal: stated spawns it, with no --said.'}),
     description: Flags.string({description: 'What the premise is, in a line.'}),
     await: Flags.string({description: 'What it waits on: authority, environment, a test\'s key, or none.'}),
+    ref: Flags.string({description: 'A source it was read from: a path on this machine (kept as its file:// URI and the hash of it now) or a URI (repeatable). When a sync reports that source at a new version, the premise is open again. none clears them.', multiple: true}),
     tested: Flags.string({description: 'With --status on a test: the candidate the run was on.'}),
     evidence: Flags.string({description: 'What a test run showed (stored as a message).'}),
     note: Flags.string({description: 'Free text it was changed from (a paraphrase or a remark), kept in its context as a note.'}),
@@ -76,6 +78,7 @@ export default class PremiseEdit extends ReplyCommand {
       on: flags.on === undefined ? undefined : (keyList(flags.on, '--on') ?? []),
       refinement: flags.refinement,
       said: flags.said,
+      refs: refsArg(flags.ref, (m) => this.error(m)),
       op: flags.op,
       and: flags.and,
       or: flags.or,
@@ -92,5 +95,14 @@ export default class PremiseEdit extends ReplyCommand {
     } catch (err) {
       this.error((err as Error).message)
     }
+  }
+}
+
+/** --ref as the refs field; a path that is not here stops the command */
+function refsArg(raw: string[] | undefined, fail: (m: string) => never) {
+  try {
+    return refsOf(raw)
+  } catch (err) {
+    return fail((err as Error).message)
   }
 }

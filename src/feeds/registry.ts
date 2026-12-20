@@ -3,12 +3,13 @@ import {gmail} from './gmail.js'
 import {mail} from './mail.js'
 import {outlook} from './outlook.js'
 import {sessions} from './sessions.js'
+import {files} from './files.js'
 import {signal} from './signal.js'
 import {findHelpers, helperFeed, type Helper} from './helpers.js'
 import type {FeedType} from './types.js'
 
 /** The feeds this CLI carries in itself. WhatsApp, Telegram and Calendar are its own helpers (dist/helpers). */
-export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions]
+export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions, files]
 
 /** The helpers found on this machine (hwai-feed-<id>), but not one with a built-in feed's id: the built-in wins. */
 function helpers(): Map<string, Helper> {

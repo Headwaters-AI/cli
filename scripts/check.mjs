@@ -4074,5 +4074,60 @@ await feedPlanApply()
   }
 }
 
+// --- files: folders and files on this machine, as a feed (#2575) --------------------
+{
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-files-'))
+  const home = process.env.HOME
+  process.env.HOME = tmp
+  try {
+    const F = await import('../dist/feeds/files.js')
+    const {sourceUri} = await import('../dist/feeds/send.js')
+    const {feedType: ft} = await import('../dist/feeds/registry.js')
+    const docs = path.join(tmp, 'My Plans')
+    fs.mkdirSync(path.join(docs, 'node_modules'), {recursive: true})
+    fs.mkdirSync(path.join(docs, '.hidden'), {recursive: true})
+    const long = (w) => `${w} `.repeat(30).trim()
+    fs.writeFileSync(path.join(docs, 'plan.md'), `# Plan\n\n${long('alpha')}\n\n${long('beta')}\n`)
+    fs.writeFileSync(path.join(docs, 'notes.txt'), long('gamma'))
+    fs.writeFileSync(path.join(docs, 'photo.png'), 'not text')
+    fs.writeFileSync(path.join(docs, 'node_modules', 'x.md'), long('skip'))
+    fs.writeFileSync(path.join(docs, '.hidden', 'y.md'), long('skip'))
+    const old = new Date(Date.now() - 86_400_000)
+    for (const f of ['plan.md', 'notes.txt']) fs.utimesSync(path.join(docs, f), old, old)
+    const uri = F.fileUri(path.join(docs, 'plan.md'))
+    eq('files: a file URI names this machine and encodes the path', [uri.startsWith(`file://${F.host()}/`), uri.endsWith('/My%20Plans/plan.md'), F.folderUri(docs).endsWith('/My%20Plans/')], [true, true, true])
+    eq('files: short paragraphs join the next', F.paragraphs(`# Plan\n\n${long('alpha')}\n\n\n${long('beta')}`).length, 2)
+    eq('files: a feed that reads paths', [ft('files')?.takesPaths, F.normalPaths([docs])[0] === docs], [true, true])
+    let threw = false
+    try { F.normalPaths([path.join(tmp, 'gone')]) } catch { threw = true }
+    eq('files: a path that is not here is refused', threw, true)
+    const opts = (cursor) => ({self: 'Me', cursor, exclude: [], paths: [docs], key: 'st_1'})
+    const r1 = await F.readFiles(opts({}))
+    eq('files: the first read: each text file once, none hidden, in node_modules or not text; each a document under its own URI',
+      [r1.chunks.map((c) => c.title).sort(), r1.versions.length, r1.counts.files, r1.chunks.every((c) => c.solo && c.uri === sourceUri(c) && c.uri.startsWith('file://')), r1.chunks.find((c) => c.title === 'plan.md').messages.length],
+      [['notes.txt', 'plan.md'], 2, 2, true, 2])
+    const r2 = await F.readFiles(opts(r1.next))
+    eq('files: after a pull, nothing unchanged is read or reported', [r2.chunks.length, r2.versions.length, r2.counts.changed], [0, 0, 0])
+    fs.appendFileSync(path.join(docs, 'plan.md'), `\n${long('delta')}\n`)
+    const r3 = await F.readFiles(opts(r2.next))
+    const ms = r3.chunks[0]?.messages ?? []
+    eq('files: a changed file is reported, and only its new paragraph is read, dated by the change',
+      [r3.chunks.length, r3.versions.length, ms.length, ms[0]?.text.startsWith('delta'), ms[0]?.at > r1.chunks.find((c) => c.title === 'plan.md').messages[0].at],
+      [1, 1, 1, true, true])
+    const r4 = await F.readFiles(opts(r2.next))
+    eq('files: a pull that did not finish is read again in full', [r4.chunks.length, r4.versions.length], [1, 1])
+    const again = await F.readFiles(opts(r2.next))
+    eq('files: a plan and its apply read the same', JSON.stringify(again.chunks) === JSON.stringify(r4.chunks), true)
+    eq('files: the manifest is the person\'s own', (fs.statSync(path.join(tmp, '.headwaters', 'files', 'st_1.json')).mode & 0o777).toString(8), '600')
+    const refs = F.refsOf([path.join(docs, 'notes.txt'), 'gmail://thread/1', docs])
+    eq('files: --ref: a file at its hash, a URI kept as given, a folder by its files',
+      [refs[0].uri === F.fileUri(path.join(docs, 'notes.txt')), refs[0].version.length, refs[1], refs[2].uri.endsWith('/My%20Plans/'), F.refsOf(['none']), F.refsOf([])],
+      [true, 64, {uri: 'gmail://thread/1', version: 'seen'}, true, null, undefined])
+  } finally {
+    process.env.HOME = home
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)
