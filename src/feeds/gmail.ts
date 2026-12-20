@@ -307,10 +307,9 @@ export const gmail: FeedType = {
   async signIn(write?: boolean) {
     if (!clientOf().id) throw new Error('Gmail is not available in this build yet.')
     const s = stored()
-    // a sign-in is only ever added to, never ended by a mode change: reading needs no new one, and one
-    // that can draft also reads. The mode itself is kept on this machine. Ending a sign-in here first
-    // and then waiting on the browser left a dead sign-in when that wait was abandoned.
-    if (s && (!write || canWrite(s))) return
+    if (s && (write === undefined || write === canWrite(s))) return
+    // a new sign-in replaces the one on file only once Google has given it: until then the old one stays
+    // and keeps working, so a sign-in left unfinished in the browser (or timed out) changes nothing
     await signInWithBrowser((l) => process.stderr.write(`${l}\n`), write === true)
   },
   async send(o: Outgoing) {
