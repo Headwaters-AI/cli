@@ -3880,5 +3880,58 @@ await feedPlanApply()
   eq('gmail write: an encoded subject, the reply headers, and the body in base64', [/^Subject: =\?UTF-8\?B\?Q2Fmw6k=\?=$/m.test(m), /^In-Reply-To: <x@y>$/m.test(m), Buffer.from(m.split('\r\n\r\n')[1], 'base64').toString()], [true, true, 'Héllo'])
 }
 
+// ---------- feed helpers: a program named hwai-feed-<id> is a feed ----------
+{
+  const os = await import('node:os')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-feeds-'))
+  const was = {dir: process.env.HWAI_FEEDS_DIR, file: process.env.HWAI_FEED_JSONL}
+  try {
+    const dir = path.join(tmp, 'feeds')
+    fs.mkdirSync(dir)
+    fs.copyFileSync(new URL('../examples/feed-helper/hwai-feed-jsonl', import.meta.url), path.join(dir, 'hwai-feed-jsonl'))
+    fs.chmodSync(path.join(dir, 'hwai-feed-jsonl'), 0o755)
+    fs.writeFileSync(path.join(dir, 'hwai-feed-broken'), '#!/bin/sh\necho \'{"error":"no export found"}\'; exit 1\n', {mode: 0o755})
+    fs.writeFileSync(path.join(dir, 'hwai-feed-gmail'), '#!/bin/sh\necho hijack\n', {mode: 0o755})
+    fs.writeFileSync(path.join(dir, 'hwai-feed-noexec'), '#!/bin/sh\n', {mode: 0o644})
+    fs.writeFileSync(path.join(dir, 'hwai-feed-Bad_Id'), '#!/bin/sh\n', {mode: 0o755})
+    const msgs = path.join(tmp, 'm.jsonl')
+    fs.writeFileSync(msgs, [
+      {chat: 'Sam', id: '1', at: '2026-12-01T10:00:00Z', from: 'Sam', text: 'Still on for the 14th?'},
+      {chat: 'Sam', id: '2', at: '2026-12-01T10:05:00Z', self: true, text: 'Yes, the hut is booked.'},
+      {chat: 'Club', id: '3', at: '2026-12-02T18:00:00Z', from: 'Ana', text: 'Next book by January.'},
+    ].map((x) => JSON.stringify(x)).join('\n') + '\nnot json\n')
+    process.env.HWAI_FEEDS_DIR = dir
+    process.env.HWAI_FEED_JSONL = msgs
+    const {feedIds, feedType} = await import('../dist/feeds/registry.js')
+    const {cleanRead} = await import('../dist/feeds/helpers.js')
+    const {parseRef} = await import('../dist/feeds/outbox.js')
+    const ids = feedIds()
+    eq('helpers: found by name; a built-in id stays the built-in; not runnable or a bad name is not a feed',
+      [ids.includes('jsonl'), ids.includes('broken'), ids.filter((x) => x === 'gmail').length, ids.includes('noexec'), ids.some((x) => /bad/i.test(x))], [true, true, 1, false, false])
+    eq('helpers: the built-in gmail is not replaced', feedType('gmail').title, 'Gmail')
+    const j = feedType('jsonl')
+    eq('helpers: describe gives the title, medium and what it can do', [j.title, j.medium, j.problem() ?? null, !!j.search, !!j.send], ['JSON Lines', 'chat', null, true, false])
+    eq('helpers: one that fails to describe itself shows why', feedType('broken').problem(), 'The broken feed helper could not describe itself: no export found')
+    const r = await j.read({self: 'Me', cursor: {}, exclude: [], since: '2026-01-01T00:00:00Z'})
+    eq('helpers: read gives chunks under the feed\'s id, the person named, a cursor and counts',
+      [r.chunks.map((c) => [c.feed, c.key, c.messages.map((m) => m.who)]), r.next, r.counts],
+      [[['jsonl', 'jsonl:Sam:2026-12', ['Sam', 'Me']], ['jsonl', 'jsonl:Club:2026-12', ['Ana']]], {imported_through: '2026-12-02T18:00:00Z'}, {messages: 3, yours: 1, conversations: 2}])
+    eq('helpers: nothing after the cursor', (await j.read({self: 'Me', cursor: r.next, exclude: []})).chunks.length, 0)
+    const hits = await j.search({words: ['hut'], limit: 5}, 'Me')
+    eq('helpers: search', hits.map((h) => [h.feed, h.conversation.label, h.self]), [['jsonl', 'Sam', true]])
+    let err = ''
+    await feedType('broken').read({self: 'Me', cursor: {}, exclude: []}).catch((e) => { err = e.message })
+    eq('helpers: a failed verb says what the helper said', err, 'The broken feed helper could not read: no export found')
+    eq('helpers: a helper\'s answer is made safe: its own feed id, keys under it, empty or undated messages dropped',
+      cleanRead('x', {chunks: [{feed: 'gmail', key: 'k1', messages: [{at: '2026-12-01', text: 'hi'}, {at: 'never', text: 'no'}, {at: '2026-12-01', text: ' '}]}, {key: 'k2', messages: []}], next: {imported_through: 1}, counts: {n: 1, bad: 'x'}}),
+      {chunks: [{feed: 'x', key: 'x:k1', title: 'k1', medium: 'chat', solo: false, messages: [{id: 'k1:0', at: '2026-12-01T00:00:00.000Z', self: false, who: 'Someone', text: 'hi'}]}], next: {}, counts: {n: 1}})
+    eq('helpers: a draft pointer for a feed whose id has digits or a hyphen', parseRef('we-chat2-draft:abc'), {kind: 'native', feed: 'we-chat2', id: 'abc'})
+  } finally {
+    if (was.dir === undefined) delete process.env.HWAI_FEEDS_DIR; else process.env.HWAI_FEEDS_DIR = was.dir
+    if (was.file === undefined) delete process.env.HWAI_FEED_JSONL; else process.env.HWAI_FEED_JSONL = was.file
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)

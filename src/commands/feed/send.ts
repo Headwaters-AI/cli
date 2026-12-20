@@ -2,9 +2,7 @@ import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {hold, modeOf} from '../../feeds/outbox.js'
-import {feedIds, feedType} from '../../feeds/registry.js'
-
-const writable = () => feedIds().filter((f) => feedType(f)?.send)
+import {BUILT_IN, feedType} from '../../feeds/registry.js'
 
 export default class FeedSend extends BaseCommand {
   static description =
@@ -30,7 +28,7 @@ export default class FeedSend extends BaseCommand {
   }
 
   static args = {
-    feed: Args.string({description: `The feed: ${writable().join(', ')}.`, required: true}),
+    feed: Args.string({description: `The feed: ${BUILT_IN.filter((t) => t.send).map((t) => t.id).join(', ')}, or a feed helper that can send.`, required: true}),
   }
 
   async run(): Promise<unknown> {

@@ -97,7 +97,7 @@ export type Ref = {kind: 'outbox'; host: string; id: string} | {kind: 'native'; 
 export function parseRef(ref: string): Ref | undefined {
   const o = OUT_RE.exec(ref)
   if (o) return {kind: 'outbox', host: o[1], id: o[2]}
-  const n = /^([a-z]+)-draft:(\S+)$/.exec(ref)
+  const n = /^([a-z][a-z0-9-]*)-draft:(\S+)$/.exec(ref)
   return n ? {kind: 'native', feed: n[1], id: n[2]} : undefined
 }
 
