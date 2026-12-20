@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.17
+
+A new feed: Signal.
+
+- **Signal**: connect it with `hwai feed:connect signal` to read Signal for Mac on this Mac, like Messages: your one-to-one and group conversations, with people named by your Contacts or their Signal profile.
+  Connecting asks macOS once to let hwai open Signal's key in your Keychain; later syncs ask nothing. `hwai feed:disconnect signal` forgets it.
+  Install Signal for Mac and link it to your phone with your message history first, and install sqlcipher (`brew install sqlcipher`).
+  `hwai feed:search signal` works too. Signal is read only for now.
+
 ## 0.3.16
 
 A new feed: Outlook.
