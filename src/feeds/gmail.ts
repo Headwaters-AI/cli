@@ -69,7 +69,7 @@ export function authUrl(clientId: string, redirect: string, challenge: string, s
   return `${AUTH}?${q}`
 }
 
-function openBrowser(url: string): void {
+export function openBrowser(url: string): void {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]]
   try {
     spawn(cmd, args as string[], {stdio: 'ignore', detached: true}).on('error', () => {}).unref()

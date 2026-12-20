@@ -3691,6 +3691,14 @@ await feedPlanApply()
   const br = batchReplies('multipart/mixed; boundary=B', reply)
   eq('gmail: a batch reply maps each answer to its request', [br.get(1)?.id, br.get(0)?.error?.code], ['two', 429])
   eq('gmail: the build ships a Google client for installed apps', /\.apps\.googleusercontent\.com$/.test(SHIPPED_CLIENT.id) && !!SHIPPED_CLIENT.secret, true)
+  {
+    const ol = await import('../dist/feeds/outlook.js')
+    const u = new URL(ol.authUrl('http://localhost:5000', 'chal', 'st', ol.READ_SCOPES))
+    eq('outlook: registered, and signs in to Microsoft with PKCE on localhost, asking to read only', [feedIds().includes('outlook'),
+      u.host, u.searchParams.get('client_id'), u.searchParams.get('redirect_uri'), u.searchParams.get('code_challenge_method'), u.searchParams.get('scope')],
+      [true, 'login.microsoftonline.com', ol.SHIPPED_CLIENT_ID, 'http://localhost:5000', 'S256', 'offline_access User.Read Mail.Read'])
+    eq('outlook: writing adds drafting and sending', ol.WRITE_SCOPES.filter((x) => !ol.READ_SCOPES.includes(x)), ['Mail.ReadWrite', 'Mail.Send'])
+  }
 }
 
 // --- feed:search: the words go to the feed where it is; the hits are the same shape for every feed ---
