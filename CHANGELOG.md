@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.13
+
+Feeds can write as well as read.
+
+- **`hwai feed:mode <feed> [read|drafts|full]`** sets what agents may do with a feed on this machine. read only reads it, and is the default. drafts writes drafts that you send. full sends for you, and is meant for an account of the agent's own. `hwai feed:connect --mode` sets it when connecting. `hwai feed:list` shows each feed's mode.
+- **`hwai feed:send <feed>`** writes a message, to someone (`--to`) or into a conversation (`--thread`). In drafts mode it becomes a draft and you get a pointer to it. A Gmail draft goes to your Gmail drafts. A Mail or Messages draft is kept on this machine, in `~/.headwaters/outbox`. The text is never sent to Headwaters.
+- **`hwai feed:outbox`** lists the drafts kept on this machine, or shows one. **`hwai feed:release`** sends one.
+- Gmail asks for permission to write drafts only when its mode is drafts or full.
+
 ## 0.3.12
 
 - **`hwai state:inbox`**: what is waiting on you, across the states of all your faces, in one call. It lists every premise blocked on you and every proposed goal, each with its face, goal and state. `--json` returns the full answer.
