@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {readable, sql, speakerLabel} from './apple.js'
+import {contactName, readable, sql, speakerLabel} from './apple.js'
 import {assemble, shortId, parseMessage, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
@@ -202,7 +202,7 @@ export const mail: FeedType = {
       items.push({id: `mail:${shortId(uid)}`, thread: String(m.conv), ms: m.ms, self, sender: p.from?.name || m.name || m.addr || '', address: m.addr ?? '',
         subject: p.subject || m.subj || '', text: p.text})
     }
-    const r = assemble('mail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(it.sender.includes('@') ? null : it.sender, 'Someone', opts.self))
+    const r = assemble('mail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
     return {...r, counts: {...r.counts, bulk}}
   },
 }
