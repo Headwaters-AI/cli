@@ -15,7 +15,8 @@ export default class FaceEdit extends BaseCommand {
       description:
         'Replace the short line saying what this face is for. Pass an empty string to remove it.',
     }),
-    tag: Flags.string({description: 'Replace all tags (repeatable, lowercase)', multiple: true}),
+    tag: Flags.string({description: 'Replace all tags (repeatable, lowercase)', multiple: true, exclusive: ['clear-tags']}),
+    'clear-tags': Flags.boolean({description: 'Remove every tag.', default: false}),
     formula: Flags.string({
       description:
         'New formula, making the face a composite. Pass an empty string to turn a composite back into an ordinary ' +
@@ -87,7 +88,7 @@ export default class FaceEdit extends BaseCommand {
       if (addendum !== undefined) payload.profile_addendum = addendum
     }
 
-    const hasTags = flags.tag && flags.tag.length > 0
+    const hasTags = (flags.tag && flags.tag.length > 0) || flags['clear-tags']
 
     if (Object.keys(payload).length === 0 && !hasTags) this.error('Provide at least one field to update.')
 
@@ -120,7 +121,7 @@ export default class FaceEdit extends BaseCommand {
     // Replace tags if provided
     if (hasTags) {
       try {
-        await client.put(`/v1/faces/${seg(args.face_id)}/tags`, {body: {tags: flags.tag}})
+        await client.put(`/v1/faces/${seg(args.face_id)}/tags`, {body: {tags: flags['clear-tags'] ? [] : flags.tag}})
       } catch (err) {
         // The rest saved, but a request that half failed must not exit 0.
         if (err instanceof HwAPIError) {
