@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.15
+
+Changing what agents may do with Gmail no longer risks your sign-in.
+
+- **`hwai feed:mode gmail`**: when a mode needs a new Google sign-in, the one you have stays, and keeps working, until Google gives the new one. A sign-in left unfinished in the browser, or timed out, changes nothing, and Gmail stays in its old mode.
+- **`hwai feed:disconnect gmail`** now tells Google to end the sign-in before removing it from this computer.
+- A sign-in Google no longer accepts now says so plainly, and asks you to run `hwai feed:connect gmail` again.
+
 ## 0.3.14
 
 - **`hwai face:edit --clear-tags`** removes every tag from a face. `--tag` replaces the tags, but could not leave a face with none.
