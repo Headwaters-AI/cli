@@ -10,6 +10,8 @@ import path from 'node:path'
 import {readable, sql, speakerLabel} from './apple.js'
 import {assemble, shortId, parseMessage, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
+import {MAIL_SEND, osascript} from './osa.js'
+import type {Outgoing} from './outbox.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
 const MAIL_DIR = process.env.HWAI_MAIL_DIR || path.join(os.homedir(), 'Library/Mail')
@@ -138,6 +140,22 @@ export const mail: FeedType = {
   medium: 'email',
   problem: () => readable(envelope()),
   search: searchMail,
+  async send(o: Outgoing) {
+    let to = o.to
+    let subject = o.subject
+    if (o.thread) {
+      const metas = metasOf().filter((m) => String(m.conv) === o.thread).sort((a, b) => b.ms - a.ms)
+      if (!metas.length) throw new Error(`No conversation ${o.thread} in Mail.`)
+      const mine = new Set(metasOf().filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
+      to ||= metas.find((m) => m.addr && !mine.has(m.addr))?.addr ?? undefined
+      const s = metas[0].subj ?? ''
+      subject ||= /^re:/i.test(s) ? s : `Re: ${s}`
+    }
+    if (!to) throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
+    if (!to.includes('@')) throw new Error(`Mail needs an email address, not "${to}".`)
+    osascript(MAIL_SEND, [to, subject ?? '', o.body])
+    return to
+  },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const root = mailRoot()
     const metas = metasOf()

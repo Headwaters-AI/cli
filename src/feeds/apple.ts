@@ -9,6 +9,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
+import {MESSAGES_SEND, osascript} from './osa.js'
+import type {Outgoing} from './outbox.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
 
@@ -195,6 +197,29 @@ export const imessage: FeedType = {
   medium: 'text message',
   problem: () => readable(CHAT_DB),
   search: searchMessages,
+  async send(o: Outgoing) {
+    const q = (v: string) => `'${v.replace(/'/g, "''")}'`
+    let chat = ''
+    let handle = ''
+    if (o.thread) {
+      chat = String(sql(CHAT_DB, `select guid from chat where chat_identifier = ${q(o.thread)} order by ROWID desc limit 1`)[0]?.guid ?? '')
+      if (!chat) throw new Error(`No conversation ${o.thread} in Messages.`)
+    } else if (o.to) {
+      handle = o.to.trim()
+      // a name: the number or address Contacts has for it, as Messages knows it
+      if (!/^[+\d][\d\s().-]{5,}$|@/.test(handle)) {
+        const want = handle.toLowerCase()
+        const keys = [...readContacts().byHandle].filter(([, n]) => n.toLowerCase() === want).map(([k]) => k)
+        if (!keys.length) throw new Error(`No one called ${o.to} in Contacts: give their number or address.`)
+        const ids = sql(CHAT_DB, 'select id from handle').map((r) => String(r.id))
+        handle = ids.find((h) => keys.includes(h.includes('@') ? h.toLowerCase() : (phoneKey(h) ?? ''))) ?? keys[0]
+      }
+    } else {
+      throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
+    }
+    osascript(MESSAGES_SEND, [o.body, chat, handle])
+    return chat || handle
+  },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const contacts = readContacts()
     const after = opts.cursor.position ?? 0

@@ -1,6 +1,7 @@
 /**
  * The Gmail feed: the mail in the threads the person has written in, read over Google's API with a sign-in
- * that can only read (scope gmail.messages.readonly). The refresh token is kept in ~/.headwaters/gmail.json (mode
+ * that can only read (scope gmail.messages.readonly), unless its mode lets agents write: then it may also
+ * compose (gmail.compose), which keeps drafts and sends. The refresh token is kept in ~/.headwaters/gmail.json (mode
  * 0600) and dropped by hwai feed:disconnect. Nothing read is written to disk.
  */
 import {createHash, randomBytes} from 'node:crypto'
@@ -12,6 +13,7 @@ import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
 import {speakerLabel} from './apple.js'
 import {assemble, parseMessage, subjectOf, type MailItem} from './email.js'
+import type {Outgoing} from './outbox.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
 
@@ -23,6 +25,8 @@ import type {FeedType, ReadOptions, ReadResult} from './types.js'
 export const SHIPPED_CLIENT = {id: '943581892503-jv8mkq3f4q33r3k8fm907dcdr15po9ld.apps.googleusercontent.com', secret: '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'}
 
 export const SCOPE = 'https://www.googleapis.com/auth/gmail.messages.readonly'
+export const COMPOSE = 'https://www.googleapis.com/auth/gmail.compose'
+const canWrite = (s: Stored) => (s.scope ?? '').split(' ').includes(COMPOSE)
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth'
 const TOKEN = 'https://oauth2.googleapis.com/token'
 const API = 'https://gmail.googleapis.com'
@@ -59,8 +63,8 @@ export const pkce = () => {
   return {verifier, challenge: b64url(createHash('sha256').update(verifier).digest())}
 }
 
-export function authUrl(clientId: string, redirect: string, challenge: string, state: string): string {
-  const q = new URLSearchParams({client_id: clientId, redirect_uri: redirect, response_type: 'code', scope: SCOPE, access_type: 'offline',
+export function authUrl(clientId: string, redirect: string, challenge: string, state: string, scope = SCOPE): string {
+  const q = new URLSearchParams({client_id: clientId, redirect_uri: redirect, response_type: 'code', scope, access_type: 'offline',
     prompt: 'consent', code_challenge: challenge, code_challenge_method: 'S256', state})
   return `${AUTH}?${q}`
 }
@@ -86,8 +90,9 @@ async function tokenCall(body: Record<string, string>): Promise<Record<string, u
   return j
 }
 
-/** Browser sign-in. Resolves once the refresh token is stored. */
-async function signInWithBrowser(say: (l: string) => void): Promise<void> {
+/** Browser sign-in, read only or able to write too. Resolves once the refresh token is stored. */
+async function signInWithBrowser(say: (l: string) => void, write = false): Promise<void> {
+  const want = write ? `${SCOPE} ${COMPOSE}` : SCOPE
   const {verifier, challenge} = pkce()
   const state = b64url(randomBytes(16))
   const code = await new Promise<{code: string; redirect: string}>((resolve, reject) => {
@@ -111,17 +116,24 @@ async function signInWithBrowser(say: (l: string) => void): Promise<void> {
     }, 300_000)
     srv.listen(0, '127.0.0.1', () => {
       redirect = `http://127.0.0.1:${(srv.address() as {port: number}).port}`
-      const url = authUrl(clientOf().id, redirect, challenge, state)
-      say(`Opening your browser to sign in to Google (read-only access to Gmail). If it does not open, go to:\n${url}`)
+      const url = authUrl(clientOf().id, redirect, challenge, state, want)
+      say(`Opening your browser to sign in to Google (${write ? 'read Gmail and write drafts and mail' : 'read-only access to Gmail'}). If it does not open, go to:\n${url}`)
       openBrowser(url)
     })
   })
   const t = await tokenCall({grant_type: 'authorization_code', code: code.code, redirect_uri: code.redirect, code_verifier: verifier})
   if (typeof t.refresh_token !== 'string') throw new Error('Google sent no refresh token. Remove hwai under myaccount.google.com/permissions and connect again.')
-  if (typeof t.scope === 'string' && t.scope.split(' ').some((s) => s !== SCOPE && !/^(openid|email|profile)$|userinfo/.test(s))) {
-    throw new Error('Google granted more than read-only access to Gmail, so nothing was stored.')
+  const granted = typeof t.scope === 'string' ? t.scope.split(' ') : want.split(' ')
+  if (granted.some((s) => !want.split(' ').includes(s) && !/^(openid|email|profile)$|userinfo/.test(s))) {
+    throw new Error('Google granted more access to Gmail than was asked for, so nothing was stored.')
   }
-  store({refresh_token: t.refresh_token, scope: String(t.scope ?? SCOPE)})
+  if (write && !granted.includes(COMPOSE)) throw new Error('Google did not allow hwai to write drafts: tick that box when you sign in.')
+  store({refresh_token: t.refresh_token, scope: granted.join(' ')})
+}
+
+/** Ask Google to end a sign-in (best effort: the token is dropped here either way). */
+async function revoke(token: string): Promise<void> {
+  await fetch(`https://oauth2.googleapis.com/revoke?${new URLSearchParams({token})}`, {method: 'POST'}).catch(() => undefined)
 }
 
 async function accessToken(): Promise<string> {
@@ -134,6 +146,21 @@ async function accessToken(): Promise<string> {
 // ---------- the API, with the backoff Gmail asks for ----------
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const RETRY = new Set([429, 500, 502, 503])
+
+async function post(token: string, url: string, body: unknown): Promise<Record<string, unknown>> {
+  for (let a = 0; ; a++) {
+    const res = await fetch(API + url, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'}, body: JSON.stringify(body)})
+    if (res.ok) return res.json() as Promise<Record<string, unknown>>
+    if (RETRY.has(res.status) && a < 3) {
+      await sleep(Math.min(2 ** (a + 1), 16) * 1000)
+      continue
+    }
+    if (res.status === 401) throw new Error(AGAIN)
+    if (res.status === 403) throw new Error('Gmail refused: this sign-in may only read. Run hwai feed:mode gmail drafts to sign in again with drafting.')
+    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
+    throw new Error(`Gmail answered ${res.status}${why ? `: ${why}` : '.'}`)
+  }
+}
 
 async function get(token: string, url: string): Promise<unknown> {
   for (let a = 0; ; a++) {
@@ -197,6 +224,40 @@ async function batchGet(token: string, paths: string[], okKey: string): Promise<
   return got
 }
 
+// ---------- writing ----------
+const b64 = (t: string) => Buffer.from(t, 'utf8').toString('base64')
+const encWord = (t: string) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${b64(t)}?=`)
+
+/** An RFC 5322 message, base64url, as Gmail takes it. */
+export function mime(o: {to: string; subject: string; body: string; inReplyTo?: string}): string {
+  const head = [`To: ${o.to}`, `Subject: ${encWord(o.subject)}`, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64']
+  if (o.inReplyTo) head.push(`In-Reply-To: ${o.inReplyTo}`, `References: ${o.inReplyTo}`)
+  const body = b64(o.body).replace(/.{76}/g, '$&\r\n')
+  return Buffer.from(`${head.join('\r\n')}\r\n\r\n${body}`, 'utf8').toString('base64url')
+}
+
+/** The message a write sends: To and Subject from the thread when it is a reply and they are not given. */
+async function composed(token: string, o: Outgoing): Promise<{raw: string; threadId?: string}> {
+  let to = o.to
+  let subject = o.subject
+  let inReplyTo: string | undefined
+  if (o.thread) {
+    const t = await get(token, `/gmail/v1/users/me/threads/${encodeURIComponent(o.thread)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID`) as
+      {messages?: Array<{labelIds?: string[]; payload?: {headers?: Array<{name: string; value: string}>}}>}
+    const msgs = t.messages ?? []
+    const h = (m: typeof msgs[number] | undefined, n: string) => m?.payload?.headers?.find((x) => x.name.toLowerCase() === n.toLowerCase())?.value
+    const last = msgs.at(-1)
+    const theirs = [...msgs].reverse().find((m) => !(m.labelIds ?? []).includes('SENT'))
+    inReplyTo = h(last, 'Message-ID')
+    to ||= h(theirs, 'Reply-To') || h(theirs, 'From')
+    const s = h(last, 'Subject') ?? ''
+    subject ||= /^re:/i.test(s) ? s : `Re: ${s}`
+  }
+  if (!to) throw new Error('Say who it goes to (--to), or the thread it answers (--thread).')
+  if (!to.includes('@')) throw new Error(`Gmail needs an email address, not "${to}".`)
+  return {raw: mime({to, subject: subject ?? '', body: o.body, inReplyTo}), ...(o.thread ? {threadId: o.thread} : {})}
+}
+
 // ---------- the feed ----------
 interface Mini {id: string; threadId: string; ms: number; sent: boolean}
 
@@ -243,10 +304,36 @@ export const gmail: FeedType = {
     return undefined
   },
   search: searchGmail,
-  async signIn() {
+  async signIn(write?: boolean) {
     if (!clientOf().id) throw new Error('Gmail is not available in this build yet.')
-    if (stored()) return
-    await signInWithBrowser((l) => process.stderr.write(`${l}\n`))
+    const s = stored()
+    if (s && (write === undefined || write === canWrite(s))) return
+    // a mode that writes needs drafting; going back to read ends the sign-in that could write
+    if (s && !write) await revoke(s.refresh_token)
+    await signInWithBrowser((l) => process.stderr.write(`${l}\n`), write === true)
+  },
+  async send(o: Outgoing) {
+    const token = await accessToken()
+    const r = await post(token, '/gmail/v1/users/me/messages/send', await composed(token, o))
+    return String(r.id)
+  },
+  async draft(o: Outgoing) {
+    const token = await accessToken()
+    const r = await post(token, '/gmail/v1/users/me/drafts', {message: await composed(token, o)})
+    return `gmail-draft:${String(r.id)}`
+  },
+  async readDraft(id: string) {
+    const token = await accessToken()
+    const d = await get(token, `/gmail/v1/users/me/drafts/${encodeURIComponent(id)}?format=raw`) as {message?: {raw?: string; threadId?: string}}
+    if (!d.message?.raw) throw new Error('No such draft in Gmail: it was sent or deleted.')
+    const p = parseMessage(Buffer.from(d.message.raw, 'base64url'))
+    const to = /^To:\s*(.+)$/im.exec(Buffer.from(d.message.raw, 'base64url').toString('utf8'))?.[1]?.trim()
+    return {to, subject: p.subject, body: p.text, thread: d.message.threadId}
+  },
+  async sendDraft(id: string) {
+    const token = await accessToken()
+    const r = await post(token, '/gmail/v1/users/me/drafts/send', {id})
+    return String(r.id)
   },
   signOut() {
     try {
