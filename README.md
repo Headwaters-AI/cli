@@ -319,7 +319,7 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 
 ### What agents may do with a feed
 
-Two settings for each feed, and for each folder of `files`, kept on this machine so nothing an agent writes can raise them:
+Two settings for each feed, and for each folder of `files`, kept on this machine, not in a state, so nothing written to a state can raise them. They guide agents; what agents can actually do is set by the permissions you grant each sign-in:
 
 - `hwai feed:goals <feed> ask|settle|edit` is what agents may do to your goals with what the feed shows: `ask` proposes every change for you to accept, `settle` settles a step your own act shows (a payment you sent, a reply you wrote) and proposes the rest, `edit` writes what it finds. Files default to `ask`, other feeds to `settle`. `--path <folder>` sets one folder's.
 - `hwai feed:mode` is what agents may do in the world with it: `read` only, write `drafts` for you to send, or `full` (send for you). For a folder (`--path`), a draft is a copy beside a file and full means editing the file.

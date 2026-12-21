@@ -188,12 +188,11 @@ export async function disconnect(client: HwClient, stateId: string, t: FeedType)
  * enabling it needs no new sign-in. Returns the settings written.
  */
 export async function setDisabled(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, disabled: boolean,
-  ttlSeconds?: number): Promise<FeedSettings> {
+): Promise<FeedSettings> {
   const {disabled: _was, ...rest} = s
-  const value: FeedSettings = disabled ? {...rest, disabled: true} : rest
-  const n = ttlSeconds ?? everyOf(s) ?? await syncDefault(client)
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: disabled ? value : {...value, every: n},
-    ttl_seconds: disabled ? null : staleness(n)})
+  const n = everyOf(s) ?? await syncDefault(client)
+  const value: FeedSettings = disabled ? {...rest, disabled: true} : {...rest, every: n}
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value, ttl_seconds: disabled ? null : staleness(n)})
   return value
 }
 

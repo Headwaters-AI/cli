@@ -231,8 +231,9 @@ export default class FeedPull extends BaseCommand {
         return {feed: t.id, ok: false, error: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
       }
     }
-    // nothing new (#2581): no conversation, no changed file, the cursor where it was. Nothing is written to the
-    // state; the check is kept on this machine, so the feed counts as up to date until its next sync
+    // nothing new (#2581): no conversation, no changed file, the cursor where it was. The read is written to the
+    // state only once the feed's last one is half gone (half-life renewal): a feed read every 5 minutes adds a
+    // few log lines a day, not one per read, and stays up to date between them
     const moved = (['imported_through', 'position'] as const).some((k) => read.next[k] !== undefined && read.next[k] !== settings[k])
     if (!chunks.length && !(read.versions ?? []).length && !moved) {
       const had = await premise(client, face.stateId, feedKey(t))

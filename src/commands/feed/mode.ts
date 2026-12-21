@@ -10,7 +10,7 @@ export default class FeedMode extends BaseCommand {
   static description =
     'Show or set what agents may do with a feed on this machine: read (only read it, the default), drafts (write ' +
     'drafts that you send) or full (send for you: meant for an account of the agent\'s own). The mode is kept on this ' +
-    'machine, never in a state, so nothing an agent writes can raise it; the feed\'s ledger shows it. Gmail signs in ' +
+    'machine, not in a state, so nothing written to a state can raise it; the feed\'s ledger shows it. It guides agents; what they can actually do is set by the permissions you grant each sign-in. Gmail signs in ' +
     'again when the mode needs more or less of your account. Free.'
 
   static examples = [

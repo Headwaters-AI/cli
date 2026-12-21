@@ -45,7 +45,8 @@ export function connectorType(id: string): FeedType | undefined {
   if (!m) return undefined
   const name = m[1]!.replace(/^claude_ai_/, '').replace(/^plugin_[^_]+_/, '').replace(/_/g, ' ')
   return {
-    id, title: `${name} connector`, from: `the ${name} connector`, medium: 'text message',
+    // its writing is mail when the connector is a mail service's, else messages
+    id, title: `${name} connector`, from: `the ${name} connector`, medium: /mail|outlook/i.test(name) ? 'email' : 'text message',
     problem: () => undefined,
     async read() {
       throw new Error(`${name} is read by your agent through its connector, not by hwai: it records what it read with hwai feed:mark ${id}.`)

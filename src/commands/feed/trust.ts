@@ -23,8 +23,8 @@ export default class FeedTrust extends BaseCommand {
     'Show or set how far you trust agents with a feed: none (they only read, and every change to your goals waits ' +
     'for you), some (drafts for you to send; they settle what your own acts prove and propose the rest) or full ' +
     '(they send, change your goals and start ready tasks, asking only when they need more). It sets `feed:mode` and ' +
-    '`feed:goals` together, and reads back as the lower of the two. Kept on this machine, never in a state, so ' +
-    'nothing an agent writes can raise it. A folder of the Files feed has its own (--path). Free.'
+    '`feed:goals` together, and reads back as the lower of the two. Kept on this machine, not in a state, so ' +
+    'nothing written to a state can raise it. It guides agents; what they can actually do is set by the permissions you grant each sign-in. A folder of the Files feed has its own (--path). Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> gmail',

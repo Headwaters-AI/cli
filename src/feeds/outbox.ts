@@ -58,8 +58,8 @@ export function setMode(feed: string, mode: Mode): void {
 export const modesFor = (t: FeedType): Mode[] => t.send || t.takesPaths ? [...MODES] : ['read']
 
 /**
- * What an agent may do to the goals with what a feed shows, kept beside the modes so nothing an agent writes can
- * raise it: ask (propose every change), settle (settle a step the person's own act shows, propose the rest) or
+ * What an agent may do to the goals with what a feed shows, kept beside the modes so nothing written to a state can
+ * raise it (it guides agents; a sign-in's permissions are what bind them): ask (propose every change), settle (settle a step the person's own act shows, propose the rest) or
  * edit (write what it finds). A folder of the Files feed has its own; files default to ask, other feeds to settle.
  */
 export const GOALS = ['ask', 'settle', 'edit'] as const
