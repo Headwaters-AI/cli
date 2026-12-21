@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.22
+
+Signal can be set to drafts or send, like Gmail and Outlook.
+
+- **Signal drafts and send:** choosing drafts or send links `signal-cli` to your phone once, as one more linked device. A code is shown as a picture on this Mac for you to scan in Signal (Settings > Linked devices); the code never leaves the Mac. Drafts stay in the outbox until you send them; with send, agents send from your account.
+
 ## 0.3.21
 
 One trust level per feed, a sync interval of your choosing, and connectors as feeds.
