@@ -53,8 +53,47 @@ export function setMode(feed: string, mode: Mode): void {
   fs.writeFileSync(MODES_PATH, JSON.stringify({...readModes(), [feed]: mode}, null, 2), {mode: 0o600})
 }
 
-/** The modes a feed can take: read only, unless it can write. */
-export const modesFor = (t: FeedType): Mode[] => t.send ? [...MODES] : ['read']
+/** The modes a feed can take: read only, unless it can write. Files can: agents write beside a file (drafts) or
+ * in it (full), on this machine. */
+export const modesFor = (t: FeedType): Mode[] => t.send || t.takesPaths ? [...MODES] : ['read']
+
+/**
+ * What an agent may do to the goals with what a feed shows, kept beside the modes so nothing an agent writes can
+ * raise it: ask (propose every change), settle (settle a step the person's own act shows, propose the rest) or
+ * edit (write what it finds). A folder of the Files feed has its own; files default to ask, other feeds to settle.
+ */
+export const GOALS = ['ask', 'settle', 'edit'] as const
+export type Goals = typeof GOALS[number]
+
+const settingsKey = (kind: 'goals' | 'mode', feed: string, folder?: string) =>
+  kind === 'goals' ? `goals:${feed}${folder ? `:${folder}` : ''}` : `${feed}:${folder}`
+
+function readRaw(): Record<string, string> {
+  return readModes() as unknown as Record<string, string>
+}
+
+function writeRaw(key: string, value: string): void {
+  fs.mkdirSync(HOME, {recursive: true, mode: 0o700})
+  fs.writeFileSync(MODES_PATH, JSON.stringify({...readRaw(), [key]: value}, null, 2), {mode: 0o600})
+}
+
+export const goalsOf = (feed: string, folder?: string): Goals => goalsFrom(readRaw(), feed, folder)
+
+/** the setting in a modes record: the folder's own, else the feed's, else the default */
+export function goalsFrom(raw: Record<string, string>, feed: string, folder?: string): Goals {
+  const g = (folder && raw[settingsKey('goals', feed, folder)]) || raw[settingsKey('goals', feed)]
+  return (GOALS as readonly string[]).includes(g ?? '') ? g as Goals : feed === 'files' ? 'ask' : 'settle'
+}
+
+export const setGoals = (feed: string, goals: Goals, folder?: string) => writeRaw(settingsKey('goals', feed, folder), goals)
+
+/** a folder's own mode: read unless set */
+export function folderModeOf(feed: string, folder: string): Mode {
+  const m = readRaw()[settingsKey('mode', feed, folder)]
+  return (MODES as readonly string[]).includes(m ?? '') ? m as Mode : 'read'
+}
+
+export const setFolderMode = (feed: string, folder: string, mode: Mode) => writeRaw(settingsKey('mode', feed, folder), mode)
 
 const OUT_RE = /^outbox:\/\/([^/]+)\/([a-f0-9]+)$/
 

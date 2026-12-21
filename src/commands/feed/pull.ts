@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
+import {folderOf} from '../../feeds/files.js'
+import {goalsOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
@@ -299,7 +301,9 @@ export default class FeedPull extends BaseCommand {
       const versionOf = new Map((read.versions ?? []).map((v) => [v.uri, v.version]))
       const lines = s.evidence.map((e) => {
         const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
-        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {})})
+        // what the goal step may do with it: the folder's setting for a file, else the feed's (hwai feed:goals)
+        const folder = refs.length && t.takesPaths ? folderOf(refs[0].uri, settings.paths ?? []) : undefined
+        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder)})
       })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 

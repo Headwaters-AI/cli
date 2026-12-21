@@ -4128,6 +4128,14 @@ await feedPlanApply()
     process.env.HOME = home
     fs.rmSync(tmp, {recursive: true, force: true})
   }
+  const O = await import('../dist/feeds/outbox.js')
+  const {feedType: ft2} = await import('../dist/feeds/registry.js')
+  const F2 = await import('../dist/feeds/files.js')
+  eq('goals: files ask and other feeds settle by default', [O.goalsFrom({}, 'files'), O.goalsFrom({}, 'gmail'), O.goalsFrom({}, 'files', '/a')], ['ask', 'settle', 'ask'])
+  eq('goals: a folder\'s own, then the feed\'s', [O.goalsFrom({'goals:files:/a': 'edit', 'goals:files': 'settle'}, 'files', '/a'), O.goalsFrom({'goals:files': 'settle'}, 'files', '/b'), O.goalsFrom({'goals:gmail': 'nope'}, 'gmail')], ['edit', 'settle', 'settle'])
+  eq('goals: files may be written, as drafts or in place', O.modesFor(ft2('files')), ['read', 'drafts', 'full'])
+  eq('files: the folder a file sits in, the longest that holds it', [F2.folderOf(F2.fileUri('/x/a/b/c.md'), ['/x/a', '/x/a/b']), F2.folderOf(F2.fileUri('/x/z.md'), ['/x/a']), F2.folderOf(F2.fileUri('/x/a.md'), ['/x/a.md'])], ['/x/a/b', undefined, '/x/a.md'])
+
 }
 
 console.log(`${ran - failed}/${ran} checks passed`)

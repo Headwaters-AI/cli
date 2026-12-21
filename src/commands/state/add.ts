@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {refsOf} from '../../feeds/files.js'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
+import {ReplyCommand, asFlag, authorOf, proposeFlag, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
@@ -22,6 +22,7 @@ export default class PremiseAdd extends ReplyCommand {
     '<%= config.bin %> <%= command.id %> "each guest can eat each dish" "Pass if ..." --kind test --and "the dinner is planned" --reads "the menu,the guests"',
     '<%= config.bin %> <%= command.id %> "the door is locked" "Checked by hand" --kind test --status verified --ttl 3600',
     '<%= config.bin %> <%= command.id %> "the beta is launched" "Launch the beta by March" --kind goal --status proposed',
+    '<%= config.bin %> <%= command.id %> "the van is booked" "Book it for Saturday" --and "the move is done" --propose "the mail from the movers says so"',
     '<%= config.bin %> <%= command.id %> --jsonl premises.jsonl',
   ]
 
@@ -30,6 +31,7 @@ export default class PremiseAdd extends ReplyCommand {
     ...stateIdFlag,
     ...asFlag,
     ...ttlFlag,
+    ...proposeFlag,
     key: Flags.string({description: 'The premise key (instead of the first argument).'}),
     value: Flags.string({description: 'Its value (instead of the second argument): JSON when it is JSON, text otherwise.'}),
     and: Flags.string({description: 'The parent it is a sub-goal of (AND).', exclusive: ['or']}),
@@ -113,6 +115,11 @@ export default class PremiseAdd extends ReplyCommand {
       ttl_seconds: this.ttl(flags.ttl),
       author: authorOf(flags),
     })
+    if (flags.propose !== undefined) {
+      const {author, ...item} = body as Record<string, unknown>
+      return this.reply(client, 'POST', this.statePath(this.stateId(flags), '/proposals'),
+        {body: compact({ops: [{op: 'add', item}], note: flags.propose, author})})
+    }
     return this.reply(client, 'POST', p, {body})
   }
 

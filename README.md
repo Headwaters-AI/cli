@@ -317,6 +317,15 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 
 `hwai feed:search <feed> "<words>"` finds messages in `imessage`, `mail`, `gmail`, `outlook`, `signal` or a helper that can search, themselves, not only what a pull sent to a face. Messages and Mail are read on this computer, Gmail is searched through Google with your stored sign-in, and nothing is sent to Headwaters. Every word must appear, in any case; the newest come first, each with its conversation, sender, time and text. `--limit` (default 20), `--since` and `--until` (YYYY-MM-DD) and `--from <name or number>` narrow it (`--from me` for your own).
 
+### What agents may do with a feed
+
+Two settings for each feed, and for each folder of `files`, kept on this machine so nothing an agent writes can raise them:
+
+- `hwai feed:goals <feed> ask|settle|edit` is what agents may do to your goals with what the feed shows: `ask` proposes every change for you to accept, `settle` settles a step your own act shows (a payment you sent, a reply you wrote) and proposes the rest, `edit` writes what it finds. Files default to `ask`, other feeds to `settle`. `--path <folder>` sets one folder's.
+- `hwai feed:mode` is what agents may do in the world with it: `read` only, write `drafts` for you to send, or `full` (send for you). For a folder (`--path`), a draft is a copy beside a file and full means editing the file.
+
+A proposed change waits, read by nothing, until you accept or dismiss it: `hwai state:proposals` lists them, `--accept <id>` writes one and `--dismiss <id>` closes it. `state:add`, `state:edit` and `state:delete` take `--propose "<why>"` to propose instead of write, and `hwai state:propose --ops <file>` proposes several changes as one.
+
 ### Feed helpers
 
 WhatsApp, Telegram and Calendar are helpers the CLI carries itself. Any program named `hwai-feed-<id>`, in `~/.headwaters/feeds` or on your PATH, is the feed `<id>`: `hwai feed:list` shows it, and `feed:connect`, `feed:pull`, `feed:search` and `feed:send` use it like any other feed. A built-in feed of the same id wins. The id is lower case letters, digits and hyphens.
