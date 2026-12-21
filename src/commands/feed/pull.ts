@@ -4,11 +4,11 @@ import os from 'node:os'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {folderOf} from '../../feeds/files.js'
-import {goalsOf} from '../../feeds/outbox.js'
+import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
-import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
-import {feedType} from '../../feeds/registry.js'
+import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
@@ -95,7 +95,7 @@ export default class FeedPull extends BaseCommand {
     stage: Flags.boolean({description: 'Upload the writing worth learning from (the set --compile would compile) as the face\'s documents and threads, without compiling it: compile or delete each one later.', default: false}),
     'max-compile-tokens': Flags.integer({description: 'The most this pull compiles, in tokens (default 200000). The richest conversations go first; the rest still shape the style, and are not compiled by a later pull.', default: 200_000}),
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
-    ttl: Flags.integer({description: `Seconds a pull keeps the feed "up to date" (default ${DEFAULT_TTL}, six and a half hours).`, default: DEFAULT_TTL}),
+    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date". Left out: twice the feed\'s interval (hwai feed:every), and at least a day.', min: 1}),
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
     plan: Flags.boolean({description: 'Print the sorting work as JSON for your own agent to answer: no model, nothing sent, the cursor stays.', default: false}),
     apply: Flags.string({description: 'Finish a pull with your agent\'s answers to --plan (a file, or - for stdin).'}),
@@ -139,7 +139,8 @@ export default class FeedPull extends BaseCommand {
     const types: FeedType[] = []
     if (flags.all) {
       for (const f of await connected(client, face.stateId)) {
-        const t = feedType(f.settings.feed)
+        // a connector feed is read by the agent, through its connector (hwai feed:mark)
+        const t = CONNECTOR_RE.test(f.settings.feed) ? undefined : feedType(f.settings.feed)
         if (t) types.push(t)
       }
       if (!types.length) this.error(`No feeds are connected to ${face.alias}: hwai feed:connect <feed> --face ${face.alias}`)
@@ -169,7 +170,7 @@ export default class FeedPull extends BaseCommand {
   }
 
   private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
-    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl: number; limit?: number; unattended: boolean},
+    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl?: number; limit?: number; unattended: boolean},
     say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
     if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
@@ -229,6 +230,24 @@ export default class FeedPull extends BaseCommand {
       if (mode.answers.length !== want) {
         return {feed: t.id, ok: false, error: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
       }
+    }
+    // nothing new (#2581): no conversation, no changed file, the cursor where it was. The read is written to the
+    // state only once the feed's last one is half gone (half-life renewal): a feed read every 5 minutes adds a
+    // few log lines a day, not one per read, and stays up to date between them
+    const moved = (['imported_through', 'position'] as const).some((k) => read.next[k] !== undefined && read.next[k] !== settings[k])
+    if (!chunks.length && !(read.versions ?? []).length && !moved) {
+      const had = await premise(client, face.stateId, feedKey(t))
+      const ttl = typeof had?.ttl_seconds === 'number' ? had.ttl_seconds : 0
+      const until = typeof had?.verified_until === 'string' && had.status === 'verified' ? had.verified_until : undefined
+      const renew = !ttl || needsRenewal(until, ttl)
+      if (renew) {
+        const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
+        await finish(client, face.stateId, t, {...settings, last_pull: new Date().toISOString()},
+          `Read ${read.counts.read ?? 0} items: nothing new since ${settings.imported_through ?? 'the last read'}.`, who, flags.ttl)
+      }
+      return {feed: t.id, ok: true, idle: true, renewed: renew, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
+        checked_at: new Date().toISOString(),
+        summary: `${t.title}: nothing new since ${settings.imported_through?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.`}
     }
     // a schedule never bills credits: with no ChatGPT link (or none it can see) the sorting waits for the person's agent
     if (flags.unattended && chunks.length && await linked() !== true) {
@@ -303,7 +322,7 @@ export default class FeedPull extends BaseCommand {
         const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
         // what the goal step may do with it: the folder's setting for a file, else the feed's (hwai feed:goals)
         const folder = refs.length && t.takesPaths ? folderOf(refs[0].uri, settings.paths ?? []) : undefined
-        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder)})
+        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder), trust: trustOf(t, folder)})
       })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 

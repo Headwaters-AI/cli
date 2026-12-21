@@ -9,31 +9,39 @@ export default class StatePropose extends ReplyCommand {
     'add ({"op":"add","item":{premise}}), an edit ({"op":"edit","key","fields":{...}}) or a delete ' +
     '({"op":"delete","key"}), as state:add, state:edit and state:delete send them. They are checked against the ' +
     'state now and held, read by nothing, until accepted (hwai state:proposals). For one change, state:add, ' +
-    'state:edit or state:delete with --propose. Free.'
+    'state:edit or state:delete with --propose. --task proposes work instead: one step that is open, waits on no one ' +
+    'and is held by no one, for the person to start (accepting it writes nothing; whoever accepts starts the work). ' +
+    'A proposal that only links a source is refused: write that with state:edit --context. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --ops ops.json --why "the plan moved the van under the packing"',
     'cat ops.json | <%= config.bin %> <%= command.id %> --ops - --why "..."',
+    '<%= config.bin %> <%= command.id %> --task "the summary is written" --prompt "summarise the three episodes" --why "the recordings arrived today"',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     ...stateIdFlag,
-    ops: Flags.string({description: 'A file (or - for stdin) holding a JSON list of ops.', required: true}),
+    ops: Flags.string({description: 'A file (or - for stdin) holding a JSON list of ops.', exactlyOne: ['ops', 'task']}),
+    task: Flags.string({description: 'Propose work on this step instead of changes: its key.', exactlyOne: ['ops', 'task']}),
+    prompt: Flags.string({description: 'With --task: what the agent that takes it is asked to do.', dependsOn: ['task']}),
     why: Flags.string({description: 'Why, in a line, for the person who decides.', required: true}),
     author: Flags.string({description: 'Who proposes it (default: this agent).'}),
   }
 
   async run(): Promise<unknown> {
     const {flags} = await this.parse(StatePropose)
-    const raw = flags.ops === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.ops, 'utf8')
     let ops: unknown
-    try {
-      ops = JSON.parse(raw)
-    } catch {
-      this.error('--ops is not JSON: a list of ops.')
+    if (flags.task) ops = [compact({op: 'task', key: flags.task, prompt: flags.prompt})]
+    else {
+      const raw = flags.ops === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.ops!, 'utf8')
+      try {
+        ops = JSON.parse(raw)
+      } catch {
+        this.error('--ops is not JSON: a list of ops.')
+      }
+      if (!Array.isArray(ops)) this.error('--ops is a JSON list of ops.')
     }
-    if (!Array.isArray(ops)) this.error('--ops is a JSON list of ops.')
     const client = this.makeClient(flags)
     return this.reply(client, 'POST', this.statePath(this.stateId(flags), '/proposals'),
       {body: compact({ops, note: flags.why, author: flags.author})})

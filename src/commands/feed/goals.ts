@@ -15,7 +15,7 @@ export default class FeedGoals extends BaseCommand {
   static description =
     'Show or set what agents may do to your goals with what a feed shows: ask (propose every change for you to ' +
     'accept), settle (settle a step your own act shows, propose the rest) or edit (write what they find). Kept on ' +
-    'this machine, never in a state, so nothing an agent writes can raise it. A folder of the Files feed has its own ' +
+    'this machine, not in a state, so nothing written to a state can raise it. It guides agents; what they can actually do is set by the permissions you grant each sign-in. A folder of the Files feed has its own ' +
     '(--path). Files default to ask, other feeds to settle. Free.'
 
   static examples = [

@@ -111,6 +111,8 @@ export interface FeedSettings extends FeedCursor {
   counts?: Record<string, number>
   /** true while the feed is disabled: it keeps its settings and cursor, and no pull reads it */
   disabled?: boolean
+  /** how often it is synced, seconds (#2578); its premise's TTL is how long a read holds (#2581) */
+  every?: number
   /** what agents may do with it, as set on the machine that holds its sign-in: read, drafts or full */
   mode?: string
   /** true after hwai feed:disconnect: nothing syncs, and the cursor stays so a later connect resumes from it */

@@ -34,9 +34,31 @@ export const COMING = [
   {id: 'social', title: 'X, Bluesky, Substack', why: 'coming soon'},
 ]
 
+/**
+ * A connector feed (#2578): an MCP connector the person already uses in their agent app (Gmail, Calendar, Slack),
+ * named connector:<server>. This CLI never reads it: the agent reads it through the connector on the feed's
+ * schedule and records what it read with hwai feed:mark. Its record is kept like any feed's, on the face's state.
+ */
+export const CONNECTOR_RE = /^connector:([A-Za-z0-9_.-]{1,80})$/
+export function connectorType(id: string): FeedType | undefined {
+  const m = CONNECTOR_RE.exec(id)
+  if (!m) return undefined
+  const name = m[1]!.replace(/^claude_ai_/, '').replace(/^plugin_[^_]+_/, '').replace(/_/g, ' ')
+  return {
+    // its writing is mail when the connector is a mail service's, else messages
+    id, title: `${name} connector`, from: `the ${name} connector`, medium: /mail|outlook/i.test(name) ? 'email' : 'text message',
+    problem: () => undefined,
+    async read() {
+      throw new Error(`${name} is read by your agent through its connector, not by hwai: it records what it read with hwai feed:mark ${id}.`)
+    },
+  }
+}
+
 export function feedType(id: string): FeedType | undefined {
   const b = BUILT_IN.find((f) => f.id === id)
   if (b) return b
+  const k = connectorType(id)
+  if (k) return k
   const file = helpers().get(id)
   return file ? helperType(id, file) : undefined
 }

@@ -3030,11 +3030,11 @@ async function feedDisable() {
     eq('feed:pull: nothing was taken, read or sent for it', posts, [])
     r = await run(['feed:pull', 'sessions'])
     eq('feed:pull: text says it is disabled', /disabled on me, so it was not pulled/.test(r.stdout), true)
-    r = await run(['feed:enable', 'sessions', '--ttl', '600', '--json'])
-    eq('feed:enable: clears disabled and restores the TTL', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z'}, ttl_seconds: 600})
-    eq('feed:enable: --json says so', [json(r)?.disabled, json(r)?.changed, json(r)?.ttl_seconds], [false, true, 600])
-    await run(['feed:enable', 'sessions'])
-    eq('feed:enable: the default TTL', patches.at(-1).ttl_seconds, 23400)
+    r = await run(['feed:enable', 'sessions', '--json'])
+    eq('feed:enable: clears disabled, the default interval, a TTL of a day at least (#2581)', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z', every: 14400}, ttl_seconds: 86400})
+    eq('feed:enable: --json says so', [json(r)?.disabled, json(r)?.changed, json(r)?.every_seconds], [false, true, 14400])
+    r = await run(['feed:enable', 'sessions', '--ttl', '600'])
+    eq('feed:enable: --ttl is gone (the interval is hwai feed:every)', r.code !== 0, true)
     r = await run(['feed:pull', 'sessions', '--stage', '--compile'])
     eq('feed:pull: --stage with --compile is refused', [r.code !== 0, /--stage and --compile cannot be used together/.test(r.stderr)], [true, true])
 
@@ -3280,7 +3280,7 @@ async function feedDisconnectKeeps() {
 
     r = await run(['feed:connect', 'sessions', '--json'])
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
-    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 23400])
+    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 172800])  // a premise from before #2581: its TTL of a day was its interval
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
   } finally {
     srv.close()
@@ -4134,6 +4134,28 @@ await feedPlanApply()
   eq('goals: files ask and other feeds settle by default', [O.goalsFrom({}, 'files'), O.goalsFrom({}, 'gmail'), O.goalsFrom({}, 'files', '/a')], ['ask', 'settle', 'ask'])
   eq('goals: a folder\'s own, then the feed\'s', [O.goalsFrom({'goals:files:/a': 'edit', 'goals:files': 'settle'}, 'files', '/a'), O.goalsFrom({'goals:files': 'settle'}, 'files', '/b'), O.goalsFrom({'goals:gmail': 'nope'}, 'gmail')], ['edit', 'settle', 'settle'])
   eq('goals: files may be written, as drafts or in place', O.modesFor(ft2('files')), ['read', 'drafts', 'full'])
+  eq('trust: each level stands for a mode and a goals setting', O.TRUST.map((x) => O.trustParts(x)),
+    [{mode: 'read', goals: 'ask'}, {mode: 'drafts', goals: 'settle'}, {mode: 'full', goals: 'edit'}])
+  const L2 = await import('../dist/feeds/ledger.js')
+  eq('every: 4h, 90m, 1d and seconds', ['4h', '90m', '1d', '900', ' 2 h ', 'soon', '1.5h'].map(L2.parseEvery),
+    [14400, 5400, 86400, 900, 7200, undefined, 5400])
+  eq('every: shown as a person reads it', [14400, 5400, 129600, 900].map(L2.showEvery), ['4h', '1h 30m', '1d 12h', '15m'])
+  {
+    // #2581: the interval is the feed's own; its TTL is how long a read holds; an idle sync renews past half of it
+    {
+      const R = await import('../dist/feeds/registry.js')
+      eq('connector feeds: mail is email, others messages', ['connector:claude_ai_Gmail', 'connector:outlook_mail', 'connector:claude_ai_Notion'].map(id => R.connectorType(id)?.medium),
+        ['email', 'email', 'text message'])
+    }
+    eq('staleness: twice the interval, at least a day', [300, 3600, 4 * 3600, 12 * 3600, 86400, 7 * 86400].map(L2.staleness),
+      [86400, 86400, 86400, 86400, 172800, 1209600])
+    eq('every: the feed\'s own, else the TTL it kept before #2581', [L2.everyOf({feed: 'x', every: 300}, 86400), L2.everyOf({feed: 'x'}, 14400), L2.everyOf(undefined, undefined)],
+      [300, 14400, undefined])
+    const now = Date.parse('2026-12-21T12:00:00Z')
+    eq('idle: renewed once less than half the TTL is left', [
+      L2.needsRenewal('2026-12-22T11:00:00Z', 86400, now), L2.needsRenewal('2026-12-21T23:00:00Z', 86400, now),
+      L2.needsRenewal(undefined, 86400, now)], [false, true, true])
+  }
   eq('files: the folder a file sits in, the longest that holds it', [F2.folderOf(F2.fileUri('/x/a/b/c.md'), ['/x/a', '/x/a/b']), F2.folderOf(F2.fileUri('/x/z.md'), ['/x/a']), F2.folderOf(F2.fileUri('/x/a.md'), ['/x/a.md'])], ['/x/a/b', undefined, '/x/a.md'])
 
 }
