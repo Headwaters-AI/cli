@@ -7,6 +7,7 @@ import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
+import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
 import {chatgptLinked} from '../../style.js'
@@ -181,7 +182,7 @@ export default class FeedPull extends BaseCommand {
     const since = mode.kind === 'apply' ? mode.token.since : new Date(Date.now() - days * 86_400_000).toISOString()
     const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
     const read: ReadResult | Error = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
-      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit}).catch((e: Error) => e)
+      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId}).catch((e: Error) => e)
     if (read instanceof Error) return {feed: t.id, ok: false, error: read.message, summary: `${t.title}: ${read.message}`}
     const chunks: FeedChunk[] = read.chunks
 
@@ -293,7 +294,13 @@ export default class FeedPull extends BaseCommand {
       }
 
       // evidence for the state
-      const lines = s.evidence.map((e) => JSON.stringify({feed: t.id, ...e}))
+      // a source with its own URI (a file) goes with the evidence at the version read, so a premise written from it can ref it
+      const refOf = new Map(chunks.filter((c) => c.uri).flatMap((c) => [[c.key, c.uri!] as const, ...c.messages.map((m) => [m.id, c.uri!] as const)]))
+      const versionOf = new Map((read.versions ?? []).map((v) => [v.uri, v.version]))
+      const lines = s.evidence.map((e) => {
+        const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
+        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {})})
+      })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 
       const next: FeedSettings = {...settings, ...read.next, feed: t.id, last_pull: new Date().toISOString(),
@@ -304,13 +311,16 @@ export default class FeedPull extends BaseCommand {
         (alreadySent ? `${alreadySent} already sent, ` : '') +
         `${evidence} evidence messages, ${s.flagged.length} flagged.`
       await finish(client, face.stateId, t, next, run, who, flags.ttl)
+      // each changed source at its new version: every premise that refs it at an older one is open again
+      const reopened = await reportVersions(client, read.versions ?? [])
       return {feed: t.id, ok: true, counts: next.counts, imported_through: next.imported_through,
         sorting: {calls: s.calls, tokens: s.tokens, model: mode.kind === 'apply' ? 'your agent' : flags.model},
         compile: {started: flags.compile, staged: flags.stage, worth: worth.length, already_sent: alreadySent, within_ceiling: take.length,
           deferred: left.length, tokens,
           items: compiled.map((c) => ({title: c.title, id: c.id, type: c.type, tokens: c.tokens, source_uri: c.source_uri,
             summary: summaries.has(c.key)}))},
-        flagged: s.flagged, summary: `${t.title}: ${run}`}
+        ...(read.versions?.length ? {reported: read.versions.length, reopened} : {}),
+        flagged: s.flagged, summary: `${t.title}: ${run}${reopened.length ? ` ${reopened.length} premises that ref a changed source are open again.` : ''}`}
     } catch (err) {
       const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message
       return {feed: t.id, ok: false, error: msg, summary: `${t.title}: the pull stopped: ${msg}`}

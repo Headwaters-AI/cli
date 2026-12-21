@@ -31,6 +31,8 @@ export interface FeedChunk {
   /** true when every message is the person's own (notes, a journal): it compiles as a document */
   solo: boolean
   messages: FeedMessage[]
+  /** the source's own URI, when it has one (a file's file://...): the conversation is filed under it */
+  uri?: string
 }
 
 /** Where a feed has read up to. Stored as the value of the feed's premise on the face's state. */
@@ -52,6 +54,10 @@ export interface ReadOptions {
   exclude: string[]
   /** at most this many items, oldest first: the cursor stops where they do */
   limit?: number
+  /** the folders and files the person chose, for a feed that reads paths (Files) */
+  paths?: string[]
+  /** a name for what this machine keeps of the feed between pulls: the state's id */
+  key?: string
 }
 
 export interface ReadResult {
@@ -60,6 +66,8 @@ export interface ReadResult {
   next: FeedCursor
   /** counts a person reads in status: messages read, theirs, conversations */
   counts: Record<string, number>
+  /** sources whose version changed, reported after the pull so premises that ref them open again */
+  versions?: Array<{uri: string; version: string}>
 }
 
 export interface FeedType {
@@ -69,6 +77,8 @@ export interface FeedType {
   from: string
   /** the medium its writing is in */
   medium: string
+  /** it reads the folders and files the person chose (hwai feed:paths) */
+  takesPaths?: boolean
   /** what the machine must allow first, or undefined when it can read now */
   problem(): string | undefined
   read(opts: ReadOptions): Promise<ReadResult>
@@ -93,6 +103,8 @@ export interface FeedType {
 export interface FeedSettings extends FeedCursor {
   feed: string
   exclude?: string[]
+  /** the folders and files a Files feed reads */
+  paths?: string[]
   /** the window of the first pull, e.g. "365d" */
   window?: string
   last_pull?: string

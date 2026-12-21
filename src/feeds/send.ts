@@ -67,7 +67,8 @@ export interface ThreadLine {
  * `imessage://<chat id>/<YYYY-MM>` for Messages, `sessions://<harness>/<session>` for agent sessions,
  * `notes://<YYYY-MM>` for Notes. Each sync of it is one segment below this URI (see `segmentUri`).
  */
-export function sourceUri(c: Pick<FeedChunk, 'feed' | 'key'>): string {
+export function sourceUri(c: Pick<FeedChunk, 'feed' | 'key' | 'uri'>): string {
+  if (c.uri) return c.uri
   const rest = c.key.startsWith(`${c.feed}:`) ? c.key.slice(c.feed.length + 1) : c.key
   const cut = rest.lastIndexOf(':')
   const [head, tail] = cut < 0 ? [rest, ''] : [rest.slice(0, cut), rest.slice(cut + 1)]

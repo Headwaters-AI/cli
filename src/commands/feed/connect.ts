@@ -3,6 +3,7 @@ import {BaseCommand} from '../../base.js'
 import {connect, faceWithState, feedKey, settingsOf} from '../../feeds/ledger.js'
 import {type Mode, MODES, modeOf, modesFor, setMode} from '../../feeds/outbox.js'
 import {feedIds, feedType} from '../../feeds/registry.js'
+import {grantPaths, normalPaths} from '../../feeds/files.js'
 import type {FeedSettings} from '../../feeds/types.js'
 
 export default class FeedConnect extends BaseCommand {
@@ -19,6 +20,7 @@ export default class FeedConnect extends BaseCommand {
     '<%= config.bin %> <%= command.id %> gmail --exclude "newsletter@example.com"',
     '<%= config.bin %> <%= command.id %> gmail --mode drafts',
     '<%= config.bin %> <%= command.id %> imessage --exclude "Dr. Lee" --exclude "+15550100"',
+    '<%= config.bin %> <%= command.id %> files --path ~/Documents/plans --path ~/notes.md',
   ]
 
   static flags = {
@@ -27,6 +29,7 @@ export default class FeedConnect extends BaseCommand {
     exclude: Flags.string({description: 'A contact, chat, note title or folder to leave out (repeatable).', multiple: true}),
     window: Flags.string({description: 'How far back the first pull reads, e.g. 365d (default) or 90d.', default: '365d'}),
     mode: Flags.string({description: 'What agents may do with it: read (default), drafts or full. Kept on this machine.', options: [...MODES]}),
+    path: Flags.string({description: 'Files only: a folder or file it reads (repeatable). hwai feed:paths changes the list later.', multiple: true}),
     force: Flags.boolean({description: 'Connect even though it cannot be read on this machine now.', default: false}),
   }
 
@@ -58,10 +61,20 @@ export default class FeedConnect extends BaseCommand {
       this.error((err as Error).message)
     }
     const was = await settingsOf(client, face.stateId, t, true)
+    let paths: string[] | undefined
+    if (t.takesPaths) {
+      try {
+        paths = [...new Set([...(was?.paths ?? []), ...normalPaths(flags.path ?? [])])]
+      } catch (err) {
+        this.error((err as Error).message)
+      }
+      if (!paths.length) this.error(`${t.title} reads the folders and files you choose: give at least one with --path.`)
+      await grantPaths(client, paths)
+    } else if (flags.path?.length) this.error(`${t.title} does not read paths: --path is for files.`)
     const {disconnected: _off, ...kept} = was ?? {} as FeedSettings
     setMode(t.id, mode)
     const settings: FeedSettings = {...kept, feed: t.id, window: flags.window, mode,
-      exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])]}
+      exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])], ...(paths ? {paths} : {})}
     await connect(client, face.stateId, t, settings)
     const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, readable: !problem}
     if (!this.jsonEnabled()) {
