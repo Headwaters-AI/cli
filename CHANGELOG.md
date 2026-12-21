@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.20
+
+A sync can now propose a change to your goals instead of making it, and you choose per feed or folder what agents may do.
+
+- **`hwai state:propose`, `hwai state:proposals`:** propose a change to a state without writing it, list the open proposals (each with its kind and whether it still applies), and accept or dismiss one. `state:add`, `state:edit` and `state:delete` take `--propose "<why>"` to propose instead of write.
+- **`hwai feed:goals`:** what agents may do to your goals with what a feed or folder shows. Ask proposes every change; settle closes only a step your own act shows is done and proposes the rest; edit writes. Feeds start on settle, folders on ask. `feed:status` shows each feed's and folder's setting.
+- **`hwai state:inbox`** counts the open proposals in each state and lists them.
+- **`--author`** on `state:add` and `state:edit` signs a write with where it came from, so you can see which feed or folder each proposal came from.
+
 ## 0.3.19
 
 Files: a face can read folders on this computer and keep up with what changes in them.
