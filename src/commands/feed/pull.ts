@@ -7,7 +7,7 @@ import {folderOf} from '../../feeds/files.js'
 import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
-import {connected, faceWithState, finish, lease, markChecked, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -95,7 +95,7 @@ export default class FeedPull extends BaseCommand {
     stage: Flags.boolean({description: 'Upload the writing worth learning from (the set --compile would compile) as the face\'s documents and threads, without compiling it: compile or delete each one later.', default: false}),
     'max-compile-tokens': Flags.integer({description: 'The most this pull compiles, in tokens (default 200000). The richest conversations go first; the rest still shape the style, and are not compiled by a later pull.', default: 200_000}),
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
-    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date". Left out: the feed\'s own interval (hwai feed:every).', min: 1}),
+    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date". Left out: twice the feed\'s interval (hwai feed:every), and at least a day.', min: 1}),
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
     plan: Flags.boolean({description: 'Print the sorting work as JSON for your own agent to answer: no model, nothing sent, the cursor stays.', default: false}),
     apply: Flags.string({description: 'Finish a pull with your agent\'s answers to --plan (a file, or - for stdin).'}),
@@ -235,8 +235,17 @@ export default class FeedPull extends BaseCommand {
     // state; the check is kept on this machine, so the feed counts as up to date until its next sync
     const moved = (['imported_through', 'position'] as const).some((k) => read.next[k] !== undefined && read.next[k] !== settings[k])
     if (!chunks.length && !(read.versions ?? []).length && !moved) {
-      markChecked(face.stateId, t.id)
-      return {feed: t.id, ok: true, idle: true, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
+      const had = await premise(client, face.stateId, feedKey(t))
+      const ttl = typeof had?.ttl_seconds === 'number' ? had.ttl_seconds : 0
+      const until = typeof had?.verified_until === 'string' && had.status === 'verified' ? had.verified_until : undefined
+      const renew = !ttl || needsRenewal(until, ttl)
+      if (renew) {
+        const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
+        await finish(client, face.stateId, t, {...settings, last_pull: new Date().toISOString()},
+          `Read ${read.counts.read ?? 0} items: nothing new since ${settings.imported_through ?? 'the last read'}.`, who, flags.ttl)
+      }
+      return {feed: t.id, ok: true, idle: true, renewed: renew, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
+        checked_at: new Date().toISOString(),
         summary: `${t.title}: nothing new since ${settings.imported_through?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.`}
     }
     // a schedule never bills credits: with no ChatGPT link (or none it can see) the sorting waits for the person's agent

@@ -3031,10 +3031,10 @@ async function feedDisable() {
     r = await run(['feed:pull', 'sessions'])
     eq('feed:pull: text says it is disabled', /disabled on me, so it was not pulled/.test(r.stdout), true)
     r = await run(['feed:enable', 'sessions', '--ttl', '600', '--json'])
-    eq('feed:enable: clears disabled and restores the TTL', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z'}, ttl_seconds: 600})
+    eq('feed:enable: clears disabled, keeps the interval, a TTL of a day at least (#2581)', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z', every: 600}, ttl_seconds: 86400})
     eq('feed:enable: --json says so', [json(r)?.disabled, json(r)?.changed, json(r)?.ttl_seconds], [false, true, 600])
     await run(['feed:enable', 'sessions'])
-    eq('feed:enable: the default TTL', patches.at(-1).ttl_seconds, 14400)
+    eq('feed:enable: the feed keeps its own interval, and its TTL', [patches.at(-1).value.every, patches.at(-1).ttl_seconds], [600, 86400])
     r = await run(['feed:pull', 'sessions', '--stage', '--compile'])
     eq('feed:pull: --stage with --compile is refused', [r.code !== 0, /--stage and --compile cannot be used together/.test(r.stderr)], [true, true])
 
@@ -3280,7 +3280,7 @@ async function feedDisconnectKeeps() {
 
     r = await run(['feed:connect', 'sessions', '--json'])
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
-    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 14400])
+    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 172800])  // a premise from before #2581: its TTL of a day was its interval
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
   } finally {
     srv.close()
@@ -4141,21 +4141,15 @@ await feedPlanApply()
     [14400, 5400, 86400, 900, 7200, undefined, 5400])
   eq('every: shown as a person reads it', [14400, 5400, 129600, 900].map(L2.showEvery), ['4h', '1h 30m', '1d 12h', '15m'])
   {
-    // #2581: a check that found nothing new is kept here, not in the state, and moves the feed's next sync on
-    const realHome = process.env.HOME
-    process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-checked-'))
-    try {
-    const was = {status: 'expired', until: '2026-12-21T10:00:00.000Z', every: 300}
-    eq('idle: no check here, the state as it is', L2.withCheck('fs_x', 'gmail', was), was)
-    L2.markChecked('fs_x', 'gmail', new Date('2026-12-21T11:00:00.000Z'))
-    eq('idle: a check here counts as a sync', L2.withCheck('fs_x', 'gmail', was), {status: 'verified', until: '2026-12-21T11:05:00.000Z', every: 300})
-    eq('idle: by state and feed', [L2.checkedAt('fs_x', 'imessage'), L2.checkedAt('fs_y', 'gmail')], [undefined, undefined])
-    const later = {status: 'verified', until: '2026-12-21T12:00:00.000Z', every: 300}
-    eq('idle: a later sync in the state wins', L2.withCheck('fs_x', 'gmail', later), later)
-    eq('idle: kept private to this account', (fs.statSync(path.join(os.homedir(), '.headwaters', 'checked.json')).mode & 0o777).toString(8), '600')
-    } finally {
-      process.env.HOME = realHome
-    }
+    // #2581: the interval is the feed's own; its TTL is how long a read holds; an idle sync renews past half of it
+    eq('staleness: twice the interval, at least a day', [300, 3600, 4 * 3600, 12 * 3600, 86400, 7 * 86400].map(L2.staleness),
+      [86400, 86400, 86400, 86400, 172800, 1209600])
+    eq('every: the feed\'s own, else the TTL it kept before #2581', [L2.everyOf({feed: 'x', every: 300}, 86400), L2.everyOf({feed: 'x'}, 14400), L2.everyOf(undefined, undefined)],
+      [300, 14400, undefined])
+    const now = Date.parse('2026-12-21T12:00:00Z')
+    eq('idle: renewed once less than half the TTL is left', [
+      L2.needsRenewal('2026-12-22T11:00:00Z', 86400, now), L2.needsRenewal('2026-12-21T23:00:00Z', 86400, now),
+      L2.needsRenewal(undefined, 86400, now)], [false, true, true])
   }
   eq('files: the folder a file sits in, the longest that holds it', [F2.folderOf(F2.fileUri('/x/a/b/c.md'), ['/x/a', '/x/a/b']), F2.folderOf(F2.fileUri('/x/z.md'), ['/x/a']), F2.folderOf(F2.fileUri('/x/a.md'), ['/x/a.md'])], ['/x/a/b', undefined, '/x/a.md'])
 

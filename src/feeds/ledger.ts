@@ -11,9 +11,6 @@
  * A pull tasks its feed's premise first: the task's lease keeps a second machine from importing the
  * same feed at once. The premise's TTL lets a feed go stale on its own.
  */
-import fs from 'node:fs'
-import os from 'node:os'
-import nodePath from 'node:path'
 import {HwAPIError, HwClient} from '../client.js'
 import {seg} from '../utils.js'
 import type {FeedSettings, FeedType} from './types.js'
@@ -24,11 +21,30 @@ export const feedKey = (t: FeedType) => `the ${t.title} feed is up to date`
 /** how long a pull keeps a feed "up to date" unless told otherwise: six and a half hours */
 export const DEFAULT_TTL = 23_400
 
-/** How often a feed is synced (#2578): its premise's TTL. A new feed takes the account's default, 4 hours unless
- * chosen (hwai account:preferences feed_sync_seconds); each feed then keeps its own (hwai feed:every). */
+/**
+ * How often a feed is synced (#2578), kept in its settings (value.every): a new feed takes the account's default,
+ * 4 hours unless chosen (hwai account:preferences feed_sync_seconds); each feed then keeps its own (hwai feed:every).
+ *
+ * Its premise's TTL is not that interval but how long a read stays true (#2581): twice the interval, and never
+ * under a day. A sync that finds nothing new writes nothing until half of that is gone, then renews it once. So
+ * a feed read every 5 minutes writes two to four rows a day to the state, not 288, and the state is never wrong:
+ * every reader sees it up to date while its last read holds, and stale once none has renewed it.
+ */
 export const SYNC_DEFAULT = 4 * 3600
 export const SYNC_MIN = 300
 export const SYNC_MAX = 7 * 24 * 3600
+/** how long a read keeps a feed "up to date": twice its interval, and at least a day */
+export const staleness = (every: number) => Math.max(2 * every, 86_400)
+/** a feed's interval: its own, else its premise's TTL from before #2581 (when that was the interval), else none */
+export function everyOf(s: FeedSettings | undefined, ttl?: unknown): number | undefined {
+  if (s && typeof s.every === 'number' && s.every > 0) return s.every
+  return typeof ttl === 'number' && ttl > 0 ? ttl : undefined
+}
+/** an idle sync renews the read only once less than half of its TTL is left */
+export function needsRenewal(until: string | undefined, ttl: number, now = Date.now()): boolean {
+  if (!until) return true
+  return Date.parse(until) - now < (ttl * 1000) / 2
+}
 
 /** "4h", "90m", "1d" or a number of seconds, as seconds; undefined when it is none of those */
 export function parseEvery(s: string): number | undefined {
@@ -54,9 +70,11 @@ export async function syncDefault(client: HwClient): Promise<number> {
   }
 }
 
-/** set how often a connected feed is synced: its premise's TTL */
+/** set how often a connected feed is synced: its settings' every, and the TTL that goes with it */
 export async function setEvery(client: HwClient, stateId: string, t: FeedType, seconds: number): Promise<void> {
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {ttl_seconds: seconds})
+  const s = await settingsOf(client, stateId, t)
+  if (!s) throw new Error(`${t.title} is not connected: hwai feed:connect ${t.id}`)
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: {...s, every: seconds}, ttl_seconds: staleness(seconds)})
 }
 
 export interface FaceInfo {
@@ -87,7 +105,7 @@ export async function faceWithState(client: HwClient, face: string): Promise<Fac
 const path = (id: string, route = '') => `/v1/states/${seg(id)}${route}`
 const item = (id: string, key: string) => path(id, `/items/${seg(key)}`)
 
-async function premise(client: HwClient, stateId: string, key: string): Promise<Record<string, unknown> | undefined> {
+export async function premise(client: HwClient, stateId: string, key: string): Promise<Record<string, unknown> | undefined> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {key, format: 'json'}})
   if (!r.ok) return undefined
   const data = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
@@ -125,49 +143,13 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType,
 }
 
 /** Every feed connected to this face, with its premise's status. */
-/**
- * A sync that found nothing new writes nothing to the state (#2581): the state's log is replayed on every read,
- * and a row per idle check (288 a day per feed at 5 minutes) would slow every read of it. The time of that check
- * is kept on this machine instead, in ~/.headwaters/checked.json, by state and feed.
- */
-const checkedFile = () => nodePath.join(os.homedir(), '.headwaters', 'checked.json')
-function readChecked(): Record<string, string> {
-  try {
-    const v = JSON.parse(fs.readFileSync(checkedFile(), 'utf8'))
-    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {}
-  } catch {
-    return {}
-  }
-}
-export function checkedAt(stateId: string, feed: string): string | undefined {
-  return readChecked()[`${stateId}:${feed}`]
-}
-export function markChecked(stateId: string, feed: string, at = new Date()): void {
-  const all = readChecked()
-  all[`${stateId}:${feed}`] = at.toISOString()
-  fs.mkdirSync(nodePath.dirname(checkedFile()), {recursive: true, mode: 0o700})
-  const tmp = `${checkedFile()}.${process.pid}`
-  fs.writeFileSync(tmp, JSON.stringify(all, null, 1), {mode: 0o600})
-  fs.renameSync(tmp, checkedFile())
-}
-/** A feed's premise as the state holds it, then moved on by an idle check made here since: verified until that check plus its interval. */
-export function withCheck<T extends {status: string; until?: string; every?: number}>(stateId: string, feed: string, f: T): T {
-  const at = checkedAt(stateId, feed)
-  const every = f.every
-  if (!at || !every) return f
-  const until = new Date(Date.parse(at) + every * 1000).toISOString()
-  if (f.until && Date.parse(f.until) >= Date.parse(until)) return f
-  return {...f, status: 'verified', until}
-}
-
 export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; every?: number; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
   const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
   return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed && !(p.value as FeedSettings).disconnected)
-    .map((p) => withCheck(stateId, (p.value as FeedSettings).feed, {key: String(p.key), status: String(p.status ?? 'open'),
-      settings: p.value as FeedSettings,
+    .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
       until: typeof p.verified_until === 'string' ? p.verified_until : undefined,
-      every: typeof p.ttl_seconds === 'number' ? p.ttl_seconds : undefined,
+      every: everyOf(p.value as FeedSettings, p.ttl_seconds),
       disabled: (p.value as FeedSettings).disabled === true}))
 }
 
@@ -179,12 +161,13 @@ export async function connect(client: HwClient, stateId: string, t: FeedType, s:
   if (had) {
     // a feed that was disconnected has no TTL: give it one again, so it asks for a sync like any connected feed
     const was = had.value as FeedSettings | undefined
-    const ttl = every ?? (was?.disconnected ? await syncDefault(client) : undefined)
-    await write(client, 'PATCH', item(stateId, key), {value: s, ...(ttl ? {ttl_seconds: ttl} : {})})
+    const n = every ?? everyOf(was, had.ttl_seconds) ?? await syncDefault(client)
+    await write(client, 'PATCH', item(stateId, key), {value: {...s, every: n}, ttl_seconds: staleness(n)})
     return
   }
-  await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'test', and: GOAL, value: s,
-    ttl_seconds: every ?? await syncDefault(client), description: `Pass when ${t.from} has been read up to now.`})
+  const n = every ?? await syncDefault(client)
+  await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'test', and: GOAL, value: {...s, every: n},
+    ttl_seconds: staleness(n), description: `Pass when ${t.from} has been read up to now.`})
 }
 
 /**
@@ -208,8 +191,9 @@ export async function setDisabled(client: HwClient, stateId: string, t: FeedType
   ttlSeconds?: number): Promise<FeedSettings> {
   const {disabled: _was, ...rest} = s
   const value: FeedSettings = disabled ? {...rest, disabled: true} : rest
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {value,
-    ttl_seconds: disabled ? null : ttlSeconds ?? await syncDefault(client)})
+  const n = ttlSeconds ?? everyOf(s) ?? await syncDefault(client)
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: disabled ? value : {...value, every: n},
+    ttl_seconds: disabled ? null : staleness(n)})
   return value
 }
 
@@ -227,10 +211,11 @@ export async function release(client: HwClient, stateId: string, t: FeedType, wh
 /** Record a finished pull: the new cursor, and the run as the test's evidence. */
 export async function finish(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, evidence: string,
   who: string, ttlSeconds?: number): Promise<void> {
-  // left out, the feed keeps its own interval; one that never had any (connected before #2578) takes the default
-  const ttl = ttlSeconds ?? ((await premise(client, stateId, feedKey(t)))?.ttl_seconds ? undefined : await syncDefault(client))
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: s, status: 'verified', evidence, author: who,
-    ...(ttl ? {ttl_seconds: ttl} : {})})
+  // the feed's own interval (one connected before #2581 kept it as its TTL), else the account's default
+  const had = await premise(client, stateId, feedKey(t))
+  const n = everyOf(s, had?.ttl_seconds) ?? await syncDefault(client)
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: {...s, every: n}, status: 'verified', evidence, author: who,
+    ttl_seconds: ttlSeconds ?? staleness(n)})
 }
 
 /** Write what a pull found for the state into its log, and reopen the evidence test for an agent. */
