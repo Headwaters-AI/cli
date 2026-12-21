@@ -4140,6 +4140,23 @@ await feedPlanApply()
   eq('every: 4h, 90m, 1d and seconds', ['4h', '90m', '1d', '900', ' 2 h ', 'soon', '1.5h'].map(L2.parseEvery),
     [14400, 5400, 86400, 900, 7200, undefined, 5400])
   eq('every: shown as a person reads it', [14400, 5400, 129600, 900].map(L2.showEvery), ['4h', '1h 30m', '1d 12h', '15m'])
+  {
+    // #2581: a check that found nothing new is kept here, not in the state, and moves the feed's next sync on
+    const realHome = process.env.HOME
+    process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-checked-'))
+    try {
+    const was = {status: 'expired', until: '2026-12-21T10:00:00.000Z', every: 300}
+    eq('idle: no check here, the state as it is', L2.withCheck('fs_x', 'gmail', was), was)
+    L2.markChecked('fs_x', 'gmail', new Date('2026-12-21T11:00:00.000Z'))
+    eq('idle: a check here counts as a sync', L2.withCheck('fs_x', 'gmail', was), {status: 'verified', until: '2026-12-21T11:05:00.000Z', every: 300})
+    eq('idle: by state and feed', [L2.checkedAt('fs_x', 'imessage'), L2.checkedAt('fs_y', 'gmail')], [undefined, undefined])
+    const later = {status: 'verified', until: '2026-12-21T12:00:00.000Z', every: 300}
+    eq('idle: a later sync in the state wins', L2.withCheck('fs_x', 'gmail', later), later)
+    eq('idle: kept private to this account', (fs.statSync(path.join(os.homedir(), '.headwaters', 'checked.json')).mode & 0o777).toString(8), '600')
+    } finally {
+      process.env.HOME = realHome
+    }
+  }
   eq('files: the folder a file sits in, the longest that holds it', [F2.folderOf(F2.fileUri('/x/a/b/c.md'), ['/x/a', '/x/a/b']), F2.folderOf(F2.fileUri('/x/z.md'), ['/x/a']), F2.folderOf(F2.fileUri('/x/a.md'), ['/x/a.md'])], ['/x/a/b', undefined, '/x/a.md'])
 
 }

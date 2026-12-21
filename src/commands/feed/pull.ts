@@ -7,7 +7,7 @@ import {folderOf} from '../../feeds/files.js'
 import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
-import {connected, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {connected, faceWithState, finish, lease, markChecked, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -230,6 +230,14 @@ export default class FeedPull extends BaseCommand {
       if (mode.answers.length !== want) {
         return {feed: t.id, ok: false, error: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
       }
+    }
+    // nothing new (#2581): no conversation, no changed file, the cursor where it was. Nothing is written to the
+    // state; the check is kept on this machine, so the feed counts as up to date until its next sync
+    const moved = (['imported_through', 'position'] as const).some((k) => read.next[k] !== undefined && read.next[k] !== settings[k])
+    if (!chunks.length && !(read.versions ?? []).length && !moved) {
+      markChecked(face.stateId, t.id)
+      return {feed: t.id, ok: true, idle: true, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
+        summary: `${t.title}: nothing new since ${settings.imported_through?.slice(0, 16).replace('T', ' ') ?? 'the last read'}.`}
     }
     // a schedule never bills credits: with no ChatGPT link (or none it can see) the sorting waits for the person's agent
     if (flags.unattended && chunks.length && await linked() !== true) {

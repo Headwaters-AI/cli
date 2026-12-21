@@ -11,6 +11,9 @@
  * A pull tasks its feed's premise first: the task's lease keeps a second machine from importing the
  * same feed at once. The premise's TTL lets a feed go stale on its own.
  */
+import fs from 'node:fs'
+import os from 'node:os'
+import nodePath from 'node:path'
 import {HwAPIError, HwClient} from '../client.js'
 import {seg} from '../utils.js'
 import type {FeedSettings, FeedType} from './types.js'
@@ -122,11 +125,47 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType,
 }
 
 /** Every feed connected to this face, with its premise's status. */
+/**
+ * A sync that found nothing new writes nothing to the state (#2581): the state's log is replayed on every read,
+ * and a row per idle check (288 a day per feed at 5 minutes) would slow every read of it. The time of that check
+ * is kept on this machine instead, in ~/.headwaters/checked.json, by state and feed.
+ */
+const checkedFile = () => nodePath.join(os.homedir(), '.headwaters', 'checked.json')
+function readChecked(): Record<string, string> {
+  try {
+    const v = JSON.parse(fs.readFileSync(checkedFile(), 'utf8'))
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, string> : {}
+  } catch {
+    return {}
+  }
+}
+export function checkedAt(stateId: string, feed: string): string | undefined {
+  return readChecked()[`${stateId}:${feed}`]
+}
+export function markChecked(stateId: string, feed: string, at = new Date()): void {
+  const all = readChecked()
+  all[`${stateId}:${feed}`] = at.toISOString()
+  fs.mkdirSync(nodePath.dirname(checkedFile()), {recursive: true, mode: 0o700})
+  const tmp = `${checkedFile()}.${process.pid}`
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 1), {mode: 0o600})
+  fs.renameSync(tmp, checkedFile())
+}
+/** A feed's premise as the state holds it, then moved on by an idle check made here since: verified until that check plus its interval. */
+export function withCheck<T extends {status: string; until?: string; every?: number}>(stateId: string, feed: string, f: T): T {
+  const at = checkedAt(stateId, feed)
+  const every = f.every
+  if (!at || !every) return f
+  const until = new Date(Date.parse(at) + every * 1000).toISOString()
+  if (f.until && Date.parse(f.until) >= Date.parse(until)) return f
+  return {...f, status: 'verified', until}
+}
+
 export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; every?: number; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
   const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
   return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed && !(p.value as FeedSettings).disconnected)
-    .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
+    .map((p) => withCheck(stateId, (p.value as FeedSettings).feed, {key: String(p.key), status: String(p.status ?? 'open'),
+      settings: p.value as FeedSettings,
       until: typeof p.verified_until === 'string' ? p.verified_until : undefined,
       every: typeof p.ttl_seconds === 'number' ? p.ttl_seconds : undefined,
       disabled: (p.value as FeedSettings).disabled === true}))
