@@ -63,6 +63,8 @@ export interface Conversation {
   created_at?: string
   last_used_at?: string
   expires_at?: string
+  /** The team that owns it, when one does (its id). */
+  team?: string | null
 }
 
 /** A premise as a request sends it. */
@@ -118,6 +120,7 @@ export function conversationLines(c: Conversation): string[] {
     ['state', c.id],
     ['name', c.name],
     ['description', c.description],
+    ['team', c.team],
     ['status', c.status],
     ['created', c.created_at],
     ['last used', c.last_used_at],

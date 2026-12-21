@@ -12,6 +12,7 @@ export default class GroupEdit extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     name: Flags.string({description: 'New group name'}),
+    manager: Flags.string({description: "Teams only: hand the team to another of its members (a username). The team's states go with it."}),
     description: Flags.string({description: 'New description (max 1500 chars)'}),
     protocol: Flags.string({description: 'New protocol content'}),
     'protocol-file': Flags.string({description: 'Read protocol from file'}),
@@ -34,6 +35,7 @@ export default class GroupEdit extends BaseCommand {
 
     const payload: Record<string, unknown> = {}
     if (flags.name) payload.name = flags.name
+    if (flags.manager) payload.manager = flags.manager.replace(/^@/, '')
     if (flags.description !== undefined) payload.description = flags.description
     if (protocol !== undefined) payload.protocol = protocol
 

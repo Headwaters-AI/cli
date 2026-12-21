@@ -2314,7 +2314,7 @@ async function conversationsOverHttp() {
     r = await runIn(dir2, ['state:rename', '--state-id', 'fs_1', '--name', 'Lease', '--description', ''])
     eq('state:rename: PATCH with the name, and "" as a clear', [last('/v1/states/fs_1'), /name:\s+Lease/.test(r.out)], [{name: 'Lease', description: null}, true])
     r = await runIn(dir2, ['state:rename', '--state-id', 'fs_1'])
-    eq('state:rename: nothing to change is refused', [r.code !== 0, /Give --name and\/or --description/.test(r.out)], [true, true])
+    eq('state:rename: nothing to change is refused', [r.code !== 0, /Give --name, --description and\/or --team/.test(r.out)], [true, true])
     seen.length = 0
     r = await runIn(dir2, ['state:list', '--limit', '2', '--search', 'n  fs'])
     eq('state:list: q folded, limit sent, the way on shown', [seen.at(-1).url, /More: hwai state:list --after fs_b/.test(r.out), /fs_a\s+n fs_a/.test(r.out)], ['/v1/states?q=n+fs&limit=2', true, true])

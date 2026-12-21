@@ -32,7 +32,8 @@ export default class StateCreate extends BaseCommand {
     description: Flags.string({description: 'What it is for, up to 1024 characters: state:list --search finds it by this.'}),
     use: Flags.boolean({description: 'Use it in this directory: write .headwaters/state, which every hwai call here or below reads.', default: false}),
     local: Flags.boolean({description: 'With --use: write .headwaters/state.local instead (overrides .headwaters/state, for you alone).', default: false, dependsOn: ['use']}),
-    face: Flags.string({description: "One of your faces (its alias) to point at the new state: the face's state from now on."}),
+    face: Flags.string({description: "One of your faces (its alias) to point at the new state: the face's state from now on.", exclusive: ['team']}),
+    team: Flags.string({description: "A team's id (group:list shows yours): the state belongs to the team, whose members write it.", exclusive: ['face']}),
   }
 
   async run(): Promise<unknown> {
@@ -43,6 +44,7 @@ export default class StateCreate extends BaseCommand {
     } catch (err) {
       return this.error((err as Error).message)
     }
+    if (flags.team) body.team = flags.team
     const client = this.makeClient(flags)
     let data: Conversation
     try {
