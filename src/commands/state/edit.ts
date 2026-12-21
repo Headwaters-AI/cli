@@ -1,7 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {refsOf} from '../../feeds/files.js'
 import {BaseCommand} from '../../base.js'
-import {ReplyCommand, asFlag, authorOf, compact, contextOf, keyList, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
+import {ReplyCommand, proposeFlag, asFlag, authorOf, compact, contextOf, keyList, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
 
 export default class PremiseEdit extends ReplyCommand {
   static description =
@@ -33,6 +33,7 @@ export default class PremiseEdit extends ReplyCommand {
     ...stateIdFlag,
     ...asFlag,
     ...ttlFlag,
+    ...proposeFlag,
     value: Flags.string({description: 'Its new value: JSON when it is JSON, text otherwise.'}),
     key: Flags.string({description: 'Rename it to this key; its edges, tasks and messages follow.'}),
     kind: Flags.string({description: 'What it is: goal, condition, fact (stated by an authority) or test.', options: ['goal', 'condition', 'fact', 'test']}),
@@ -86,6 +87,11 @@ export default class PremiseEdit extends ReplyCommand {
       author: authorOf(flags),
     })
     if (!Object.keys(body).some((k) => k !== 'author')) this.error('Nothing to change: give a field to change, or --note.')
+    if (flags.propose !== undefined) {
+      const {author, ...fields} = body as Record<string, unknown>
+      return this.reply(client, 'POST', this.statePath(id, '/proposals'),
+        {body: compact({ops: [{op: 'edit', key: args.key, fields}], note: flags.propose, author})})
+    }
     return this.reply(client, 'PATCH', this.itemPath(id, args.key), {body})
   }
 

@@ -3,7 +3,8 @@ import {HwAPIError} from '../../client.js'
 
 interface Entry {face?: string; state_id?: string; number?: string; key?: string; value?: string; goal?: {number?: string | null; key?: string}}
 interface Inbox {
-  counts?: {blocked?: number; proposed?: number}
+  counts?: {blocked?: number; proposed?: number; changes?: number}
+  changes?: Array<{face?: string; state_id?: string; id?: string; kind?: string; note?: string | null; goal?: {key?: string} | null}>
   blocked?: Entry[]
   proposed?: Entry[]
   truncated?: boolean
@@ -38,7 +39,7 @@ export default class StateInbox extends BaseCommand {
     if (!this.jsonEnabled()) {
       const b = box.blocked ?? []
       const p = box.proposed ?? []
-      if (b.length === 0 && p.length === 0) this.log('Nothing is waiting on you.')
+      if (b.length === 0 && p.length === 0 && !(box.changes ?? []).length) this.log('Nothing is waiting on you.')
       const line = (x: Entry) =>
         `  ~${x.face ?? '?'}  ${x.number ? `${x.number} ` : ''}${x.key ?? ''}${x.goal?.key && x.goal.key !== x.key ? `  (goal: ${x.goal.key})` : ''}  [${x.state_id ?? ''}]`
       if (b.length) {
@@ -49,6 +50,12 @@ export default class StateInbox extends BaseCommand {
         if (b.length) this.log('')
         this.log(`Proposed goals (${box.counts?.proposed ?? p.length}):`)
         for (const x of p) this.log(line(x))
+      }
+      const c = box.changes ?? []
+      if (c.length) {
+        if (b.length || p.length) this.log('')
+        this.log(`Proposed changes (${box.counts?.changes ?? c.length}):`)
+        for (const x of c) this.log(`  ~${x.face ?? '?'}  ${x.kind ?? ''}${x.goal?.key ? ` in "${x.goal.key}"` : ''}: ${x.note ?? ''}  [${x.state_id ?? ''} ${x.id ?? ''}]`)
       }
       if (box.truncated) this.log(`\n${box.omitted ?? 'Some'} more not shown.`)
     }

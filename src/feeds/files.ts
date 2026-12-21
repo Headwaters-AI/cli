@@ -30,6 +30,11 @@ export function fileUri(p: string): string {
 /** The URI a folder grant covers: the folder's URI with a closing slash. */
 export const folderUri = (p: string) => `${fileUri(p).replace(/\/$/, '')}/`
 
+/** The chosen path a file:// URI sits under (the longest that holds it), or undefined. */
+export function folderOf(uri: string, paths: string[]): string | undefined {
+  return paths.filter((p) => uri === fileUri(p) || uri.startsWith(folderUri(p))).sort((a, b) => b.length - a.length)[0]
+}
+
 /** Paths as kept: absolute, with ~ expanded; each must exist and be a folder or a readable file. */
 export function normalPaths(ps: string[]): string[] {
   return ps.map((p) => {

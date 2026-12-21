@@ -80,6 +80,11 @@ export const stateIdFlag = {
   }),
 }
 
+/** --propose: hold the write as a proposal (POST /states/{id}/proposals) until someone accepts it */
+export const proposeFlag = {
+  propose: Flags.string({description: 'Propose it instead of writing it, saying why in a line. It waits, read by nothing, until someone accepts it (hwai state:proposals --accept).'}),
+}
+
 export const asFlag = {
   author: Flags.string({description: 'Who writes: your name, as a task names it. A write into a branch another holds as a task is refused (409) unless it is theirs.'}),
   as: Flags.string({description: 'Deprecated: the older name of --author.', hidden: true, deprecated: {to: 'author'}, exclusive: ['author']}),
