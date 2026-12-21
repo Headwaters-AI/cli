@@ -24,7 +24,7 @@ export const DEFAULT_TTL = 23_400
 /** How often a feed is synced (#2578): its premise's TTL. A new feed takes the account's default, 4 hours unless
  * chosen (hwai account:preferences feed_sync_seconds); each feed then keeps its own (hwai feed:every). */
 export const SYNC_DEFAULT = 4 * 3600
-export const SYNC_MIN = 900
+export const SYNC_MIN = 300
 export const SYNC_MAX = 7 * 24 * 3600
 
 /** "4h", "90m", "1d" or a number of seconds, as seconds; undefined when it is none of those */

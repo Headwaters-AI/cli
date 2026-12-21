@@ -53,7 +53,7 @@ export default class FeedConnect extends BaseCommand {
     let every: number | undefined
     if (flags.every) {
       every = parseEvery(flags.every)
-      if (every === undefined || every < SYNC_MIN || every > SYNC_MAX) this.error('--every is from 15m to 7d, like 4h.')
+      if (every === undefined || every < SYNC_MIN || every > SYNC_MAX) this.error('--every is from 5m to 7d, like 4h.')
     }
     if (t.signIn) {
       try {
