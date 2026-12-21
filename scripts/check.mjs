@@ -3034,7 +3034,7 @@ async function feedDisable() {
     eq('feed:enable: clears disabled and restores the TTL', patches.at(-1), {value: {feed: 'sessions', window: '365d', imported_through: '2026-12-01T00:00:00Z'}, ttl_seconds: 600})
     eq('feed:enable: --json says so', [json(r)?.disabled, json(r)?.changed, json(r)?.ttl_seconds], [false, true, 600])
     await run(['feed:enable', 'sessions'])
-    eq('feed:enable: the default TTL', patches.at(-1).ttl_seconds, 23400)
+    eq('feed:enable: the default TTL', patches.at(-1).ttl_seconds, 14400)
     r = await run(['feed:pull', 'sessions', '--stage', '--compile'])
     eq('feed:pull: --stage with --compile is refused', [r.code !== 0, /--stage and --compile cannot be used together/.test(r.stderr)], [true, true])
 
@@ -3280,7 +3280,7 @@ async function feedDisconnectKeeps() {
 
     r = await run(['feed:connect', 'sessions', '--json'])
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
-    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 23400])
+    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 14400])
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
   } finally {
     srv.close()
@@ -4134,6 +4134,12 @@ await feedPlanApply()
   eq('goals: files ask and other feeds settle by default', [O.goalsFrom({}, 'files'), O.goalsFrom({}, 'gmail'), O.goalsFrom({}, 'files', '/a')], ['ask', 'settle', 'ask'])
   eq('goals: a folder\'s own, then the feed\'s', [O.goalsFrom({'goals:files:/a': 'edit', 'goals:files': 'settle'}, 'files', '/a'), O.goalsFrom({'goals:files': 'settle'}, 'files', '/b'), O.goalsFrom({'goals:gmail': 'nope'}, 'gmail')], ['edit', 'settle', 'settle'])
   eq('goals: files may be written, as drafts or in place', O.modesFor(ft2('files')), ['read', 'drafts', 'full'])
+  eq('trust: each level stands for a mode and a goals setting', O.TRUST.map((x) => O.trustParts(x)),
+    [{mode: 'read', goals: 'ask'}, {mode: 'drafts', goals: 'settle'}, {mode: 'full', goals: 'edit'}])
+  const L2 = await import('../dist/feeds/ledger.js')
+  eq('every: 4h, 90m, 1d and seconds', ['4h', '90m', '1d', '900', ' 2 h ', 'soon', '1.5h'].map(L2.parseEvery),
+    [14400, 5400, 86400, 900, 7200, undefined, 5400])
+  eq('every: shown as a person reads it', [14400, 5400, 129600, 900].map(L2.showEvery), ['4h', '1h 30m', '1d 12h', '15m'])
   eq('files: the folder a file sits in, the longest that holds it', [F2.folderOf(F2.fileUri('/x/a/b/c.md'), ['/x/a', '/x/a/b']), F2.folderOf(F2.fileUri('/x/z.md'), ['/x/a']), F2.folderOf(F2.fileUri('/x/a.md'), ['/x/a.md'])], ['/x/a/b', undefined, '/x/a.md'])
 
 }

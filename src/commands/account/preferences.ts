@@ -1,14 +1,15 @@
+import {parseEvery} from '../../feeds/ledger.js'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError} from '../../client.js'
 import {chatgptLinked} from '../../style.js'
 
-const VALID_KEYS = ['api_fallback', 'auto_style', 'auto_style_thresholds']
+const VALID_KEYS = ['api_fallback', 'auto_style', 'auto_style_thresholds', 'feed_sync_seconds']
 const AUTO_STYLE_VALUES = ['on', 'off', 'default']
 
 export default class AccountPreferences extends BaseCommand {
   static description =
-    'View or update account preferences: api_fallback, auto_style and ' +
+    'View or update account preferences: api_fallback, feed_sync_seconds (how often a new feed syncs, 4h unless set), auto_style and ' +
     'auto_style_thresholds. auto_style builds each face\'s style on its own once it has enough of its ' +
     'own writing in a medium. It is on by default on Connect and Pro, and off on Free. A build runs at no ' +
     'charge on Connect or Pro with ChatGPT linked, and is otherwise charged to credits, so turning it on ' +
@@ -42,6 +43,7 @@ export default class AccountPreferences extends BaseCommand {
     'hwai account:preferences auto_style default',
     'hwai account:preferences auto_style on --allow-paid',
     'hwai account:preferences auto_style_thresholds "email=25000,text message=default"',
+    'hwai account:preferences feed_sync_seconds 2h',
   ]
 
   async run(): Promise<unknown> {
@@ -85,6 +87,12 @@ export default class AccountPreferences extends BaseCommand {
     }
 
     if (args.key === 'auto_style_thresholds') parsedValue = this.parseThresholds(args.value)
+    if (args.key === 'feed_sync_seconds') {
+      // how often a newly connected feed is synced: 4h, 90m, 1d, seconds, or default
+      const n = args.value === 'default' ? 0 : parseEvery(args.value)
+      if (n === undefined) this.error('feed_sync_seconds is a time like 4h, 90m or 1d, or default.')
+      parsedValue = n
+    }
 
     let data: unknown
     try {

@@ -95,6 +95,28 @@ export function folderModeOf(feed: string, folder: string): Mode {
 
 export const setFolderMode = (feed: string, folder: string, mode: Mode) => writeRaw(settingsKey('mode', feed, folder), mode)
 
+/**
+ * TRUST (#2578): one setting for what agents may do with a feed or folder, in the world and with the goals.
+ * none = read only and propose every change; some = drafts and settle what the person's own acts prove; full =
+ * send (files: edit in place), write changes and start ready tasks. It is not stored apart: setting it writes the
+ * mode and the goals setting together, and reading it gives the lower of the two, so `feed:mode` and `feed:goals`
+ * stay its parts and nobody ends up trusted more than they chose. A feed that can only be read takes its trust
+ * from the goals setting alone.
+ */
+export const TRUST = ['none', 'some', 'full'] as const
+export type Trust = typeof TRUST[number]
+
+export function trustOf(t: FeedType, folder?: string): Trust {
+  const g = GOALS.indexOf(goalsOf(t.id, folder))
+  if (t.takesPaths) return TRUST[Math.min(g, folder ? MODES.indexOf(folderModeOf(t.id, folder)) : g)]!
+  if (modesFor(t).length === 1) return TRUST[g]!
+  return TRUST[Math.min(g, MODES.indexOf(modeOf(t.id)))]!
+}
+
+/** the mode and goals setting a trust level stands for */
+export const trustParts = (trust: Trust): {mode: Mode; goals: Goals} =>
+  ({mode: MODES[TRUST.indexOf(trust)]!, goals: GOALS[TRUST.indexOf(trust)]!})
+
 const OUT_RE = /^outbox:\/\/([^/]+)\/([a-f0-9]+)$/
 
 function file(id: string): string {

@@ -7,7 +7,7 @@ import {folderOf} from '../../feeds/files.js'
 import {goalsOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
-import {connected, DEFAULT_TTL, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {connected, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -95,7 +95,7 @@ export default class FeedPull extends BaseCommand {
     stage: Flags.boolean({description: 'Upload the writing worth learning from (the set --compile would compile) as the face\'s documents and threads, without compiling it: compile or delete each one later.', default: false}),
     'max-compile-tokens': Flags.integer({description: 'The most this pull compiles, in tokens (default 200000). The richest conversations go first; the rest still shape the style, and are not compiled by a later pull.', default: 200_000}),
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
-    ttl: Flags.integer({description: `Seconds a pull keeps the feed "up to date" (default ${DEFAULT_TTL}, six and a half hours).`, default: DEFAULT_TTL}),
+    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date". Left out: the feed\'s own interval (hwai feed:every).', min: 1}),
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
     plan: Flags.boolean({description: 'Print the sorting work as JSON for your own agent to answer: no model, nothing sent, the cursor stays.', default: false}),
     apply: Flags.string({description: 'Finish a pull with your agent\'s answers to --plan (a file, or - for stdin).'}),
@@ -169,7 +169,7 @@ export default class FeedPull extends BaseCommand {
   }
 
   private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
-    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl: number; limit?: number; unattended: boolean},
+    flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl?: number; limit?: number; unattended: boolean},
     say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
     if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}

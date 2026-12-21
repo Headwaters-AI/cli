@@ -21,6 +21,41 @@ export const feedKey = (t: FeedType) => `the ${t.title} feed is up to date`
 /** how long a pull keeps a feed "up to date" unless told otherwise: six and a half hours */
 export const DEFAULT_TTL = 23_400
 
+/** How often a feed is synced (#2578): its premise's TTL. A new feed takes the account's default, 4 hours unless
+ * chosen (hwai account:preferences feed_sync_seconds); each feed then keeps its own (hwai feed:every). */
+export const SYNC_DEFAULT = 4 * 3600
+export const SYNC_MIN = 900
+export const SYNC_MAX = 7 * 24 * 3600
+
+/** "4h", "90m", "1d" or a number of seconds, as seconds; undefined when it is none of those */
+export function parseEvery(s: string): number | undefined {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|m|h|d)?\s*$/i.exec(s)
+  if (!m) return undefined
+  const n = Number(m[1]) * ({s: 1, m: 60, h: 3600, d: 86_400}[(m[2] ?? 's').toLowerCase() as 's'])
+  return Number.isFinite(n) ? Math.round(n) : undefined
+}
+
+/** seconds as a person reads them: 4h, 90m, 1d 12h */
+export function showEvery(n: number): string {
+  const d = Math.floor(n / 86_400), h = Math.floor(n % 86_400 / 3600), m = Math.round(n % 3600 / 60)
+  return [d && `${d}d`, h && `${h}h`, m && `${m}m`].filter(Boolean).join(' ') || `${n}s`
+}
+
+/** the account's default interval for a new feed, or 4 hours when the server does not say */
+export async function syncDefault(client: HwClient): Promise<number> {
+  try {
+    const p = await client.get('/v1/user/preferences') as {feed_sync_seconds?: unknown}
+    return typeof p.feed_sync_seconds === 'number' && p.feed_sync_seconds > 0 ? p.feed_sync_seconds : SYNC_DEFAULT
+  } catch {
+    return SYNC_DEFAULT
+  }
+}
+
+/** set how often a connected feed is synced: its premise's TTL */
+export async function setEvery(client: HwClient, stateId: string, t: FeedType, seconds: number): Promise<void> {
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {ttl_seconds: seconds})
+}
+
 export interface FaceInfo {
   alias: string
   name: string
@@ -87,27 +122,30 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType,
 }
 
 /** Every feed connected to this face, with its premise's status. */
-export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; disabled: boolean}>> {
+export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; every?: number; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})
   const all = (r.data.data as Array<Record<string, unknown>> | undefined) ?? []
   return all.filter((p) => p.type === 'premise' && p.value && typeof p.value === 'object' && (p.value as FeedSettings).feed && !(p.value as FeedSettings).disconnected)
     .map((p) => ({key: String(p.key), status: String(p.status ?? 'open'), settings: p.value as FeedSettings,
       until: typeof p.verified_until === 'string' ? p.verified_until : undefined,
+      every: typeof p.ttl_seconds === 'number' ? p.ttl_seconds : undefined,
       disabled: (p.value as FeedSettings).disabled === true}))
 }
 
-export async function connect(client: HwClient, stateId: string, t: FeedType, s: FeedSettings): Promise<void> {
+export async function connect(client: HwClient, stateId: string, t: FeedType, s: FeedSettings,
+  every?: number): Promise<void> {
   await ensureGoal(client, stateId)
   const key = feedKey(t)
   const had = await premise(client, stateId, key)
   if (had) {
     // a feed that was disconnected has no TTL: give it one again, so it asks for a sync like any connected feed
     const was = had.value as FeedSettings | undefined
-    await write(client, 'PATCH', item(stateId, key), {value: s, ...(was?.disconnected ? {ttl_seconds: DEFAULT_TTL} : {})})
+    const ttl = every ?? (was?.disconnected ? await syncDefault(client) : undefined)
+    await write(client, 'PATCH', item(stateId, key), {value: s, ...(ttl ? {ttl_seconds: ttl} : {})})
     return
   }
   await write(client, 'POST', path(stateId, '/items'), {type: 'premise', key, kind: 'test', and: GOAL, value: s,
-    description: `Pass when ${t.from} has been read up to now.`})
+    ttl_seconds: every ?? await syncDefault(client), description: `Pass when ${t.from} has been read up to now.`})
 }
 
 /**
@@ -128,10 +166,11 @@ export async function disconnect(client: HwClient, stateId: string, t: FeedType)
  * enabling it needs no new sign-in. Returns the settings written.
  */
 export async function setDisabled(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, disabled: boolean,
-  ttlSeconds = DEFAULT_TTL): Promise<FeedSettings> {
+  ttlSeconds?: number): Promise<FeedSettings> {
   const {disabled: _was, ...rest} = s
   const value: FeedSettings = disabled ? {...rest, disabled: true} : rest
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {value, ttl_seconds: disabled ? null : ttlSeconds})
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value,
+    ttl_seconds: disabled ? null : ttlSeconds ?? await syncDefault(client)})
   return value
 }
 
@@ -149,8 +188,10 @@ export async function release(client: HwClient, stateId: string, t: FeedType, wh
 /** Record a finished pull: the new cursor, and the run as the test's evidence. */
 export async function finish(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, evidence: string,
   who: string, ttlSeconds?: number): Promise<void> {
+  // left out, the feed keeps its own interval; one that never had any (connected before #2578) takes the default
+  const ttl = ttlSeconds ?? ((await premise(client, stateId, feedKey(t)))?.ttl_seconds ? undefined : await syncDefault(client))
   await write(client, 'PATCH', item(stateId, feedKey(t)), {value: s, status: 'verified', evidence, author: who,
-    ...(ttlSeconds ? {ttl_seconds: ttlSeconds} : {})})
+    ...(ttl ? {ttl_seconds: ttl} : {})})
 }
 
 /** Write what a pull found for the state into its log, and reopen the evidence test for an agent. */

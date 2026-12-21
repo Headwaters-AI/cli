@@ -1,7 +1,7 @@
 import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connected, faceWithState, GOAL, REFLECTS} from '../../feeds/ledger.js'
-import {folderModeOf, goalsOf, modeOf} from '../../feeds/outbox.js'
+import {folderModeOf, goalsOf, modeOf, trustOf} from '../../feeds/outbox.js'
 import {feedType} from '../../feeds/registry.js'
 
 export default class FeedStatus extends BaseCommand {
@@ -27,8 +27,9 @@ export default class FeedStatus extends BaseCommand {
       return {feed: f.settings.feed, title: t?.title ?? f.settings.feed, status: f.status, disabled: f.disabled, verified_until: f.until ?? null,
         imported_through: f.settings.imported_through ?? null, last_pull: f.settings.last_pull ?? null,
         counts: f.settings.counts ?? {}, readable_here: t ? !t.problem() : false,
-        mode: modeOf(f.settings.feed), goals: goalsOf(f.settings.feed),
-        ...(t?.takesPaths ? {folders: (f.settings.paths ?? []).map((p) => ({path: p, mode: folderModeOf(f.settings.feed, p), goals: goalsOf(f.settings.feed, p)}))} : {})}
+        mode: modeOf(f.settings.feed), goals: goalsOf(f.settings.feed), every_seconds: f.every ?? null,
+        trust: t ? trustOf(t) : null,
+        ...(t?.takesPaths ? {folders: (f.settings.paths ?? []).map((p) => ({path: p, mode: folderModeOf(f.settings.feed, p), goals: goalsOf(f.settings.feed, p), trust: trustOf(t, p)}))} : {})}
     })
     const r = await client.stateReply('GET', `/v1/states/${face.stateId}/items`, {params: {key: REFLECTS, format: 'json'}})
     const reflects = ((r.data.data as Array<Record<string, unknown>> | undefined) ?? [])[0]?.status ?? null

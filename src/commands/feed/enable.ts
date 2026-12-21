@@ -1,6 +1,6 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {DEFAULT_TTL, faceWithState, feedKey, setDisabled, settingsOf} from '../../feeds/ledger.js'
+import {faceWithState, feedKey, setDisabled, settingsOf} from '../../feeds/ledger.js'
 import {feedIds, feedType} from '../../feeds/registry.js'
 
 export default class FeedEnable extends BaseCommand {
@@ -13,8 +13,8 @@ export default class FeedEnable extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     face: Flags.string({description: 'The face (default: me).', default: 'me'}),
-    ttl: Flags.integer({description: `Seconds a pull keeps the feed "up to date" (default ${DEFAULT_TTL}, six and a half hours).`,
-      default: DEFAULT_TTL, min: 1}),
+    ttl: Flags.integer({description: 'Seconds a pull keeps the feed "up to date". Left out: the account\'s default (4 hours unless set).',
+      min: 1}),
   }
 
   static args = {
