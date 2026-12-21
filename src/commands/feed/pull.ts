@@ -8,7 +8,7 @@ import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, faceWithState, finish, lease, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
-import {feedType} from '../../feeds/registry.js'
+import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
@@ -139,7 +139,8 @@ export default class FeedPull extends BaseCommand {
     const types: FeedType[] = []
     if (flags.all) {
       for (const f of await connected(client, face.stateId)) {
-        const t = feedType(f.settings.feed)
+        // a connector feed is read by the agent, through its connector (hwai feed:mark)
+        const t = CONNECTOR_RE.test(f.settings.feed) ? undefined : feedType(f.settings.feed)
         if (t) types.push(t)
       }
       if (!types.length) this.error(`No feeds are connected to ${face.alias}: hwai feed:connect <feed> --face ${face.alias}`)
