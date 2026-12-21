@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.21
+
+One trust level per feed, a sync interval of your choosing, and connectors as feeds.
+
+- **Trust level.** `hwai feed:trust <feed> none|some|full` replaces choosing a mode and a goals setting separately. None: agents only read, and every change to your goals waits for you. Some: agents write drafts for you to send, settle the steps your own messages prove done, and propose everything else. Full: agents send for you, change your goals and start ready tasks, asking only when they need more. **Check your feeds' trust:** each one starts at the lower of its two old settings. Trust guides agents; what they can actually do is set by the permissions you grant each sign-in.
+- **Sync interval.** `hwai feed:every <feed> 5m|30m|1h|4h|12h|1d` sets how often a feed is read, and `hwai account:preferences feed_sync_seconds` sets the default for new feeds (4 hours unless you change it). A read that finds nothing new no longer adds a line to your state each time: it renews the feed's "up to date" only once that is half used up.
+- **`feed:enable` no longer takes `--ttl`.** Set the interval with `hwai feed:every`.
+- **Connectors as feeds.** `hwai feed:connect connector:<name>` adds a connector from your agent as a feed. Your agent reads it on schedule and records what it read with `hwai feed:mark`.
+- **Task proposals.** `hwai state:propose --task` proposes starting a step that is ready, for you to accept.
+
 ## 0.3.20
 
 A sync can now propose a change to your goals instead of making it, and you choose per feed or folder what agents may do.
