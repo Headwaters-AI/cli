@@ -3933,6 +3933,52 @@ await feedPlanApply()
   }
 }
 
+// ---------- Signal: writing through signal-cli, linked as one more device ----------
+{
+  const os = await import('node:os')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-sigcli-'))
+  try {
+    fs.mkdirSync(path.join(tmp, '.headwaters'), {recursive: true})
+    fs.writeFileSync(path.join(tmp, '.headwaters', 'signal.json'), JSON.stringify({key: 'a'.repeat(64)}))
+    // a signal-cli that links when asked, and logs what it is asked to send
+    const cli = path.join(tmp, 'signal-cli')
+    fs.writeFileSync(cli, `#!/bin/sh
+D="${tmp}"
+case "$1" in
+  listAccounts) [ -f "$D/linked" ] && echo "Number: +15550001111"; exit 0;;
+  link) echo "sgnl://linkdevice?uuid=abc&pub_key=xyz"; touch "$D/linked"; exit 0;;
+esac
+if [ "$3" = "send" ]; then { echo "$@"; cat; } > "$D/sent"; echo 1734000000000; fi
+exit 0
+`, {mode: 0o755})
+    const qr = path.join(tmp, 'qrencode')
+    fs.writeFileSync(qr, `#!/bin/sh\nfor a; do last="$a"; done\necho "$last" > "$2"\ncp "$2" "${tmp}/shown"\n`, {mode: 0o755})
+    const run = (code, extra = {}) => {
+      const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {encoding: 'utf8',
+        env: {...process.env, HOME: tmp, HWAI_SIGNAL_CLI: cli, HWAI_QRENCODE: qr, HWAI_OPEN: '/usr/bin/true', HWAI_SIGNAL_ACCOUNT: '', ...extra}})
+      return {out: r.stdout.trim(), err: r.stderr}
+    }
+    const mod = new URL('../dist/feeds/signal.js', import.meta.url).href
+    const {modesFor} = await import('../dist/feeds/outbox.js')
+    const {signal} = await import('../dist/feeds/signal.js')
+    eq('signal: read, drafts and send are offered', modesFor(signal), ['read', 'drafts', 'full'])
+    const notLinked = run(`const {signal} = await import(${JSON.stringify(mod)}); try { await signal.send({to: '+1 555 000 2222', body: 'hi'}) } catch (e) { console.log(e.message) }`)
+    eq('signal: sending before signal-cli is linked says how to link it', /set the Signal feed to drafts or send to link it/.test(notLinked.out), true)
+    const linked = run(`const {signal} = await import(${JSON.stringify(mod)}); await signal.signIn(true); console.log('ok')`)
+    eq('signal: choosing to write links signal-cli once, showing its code on this Mac, and leaves no picture behind',
+      [linked.out, fs.readFileSync(path.join(tmp, 'shown'), 'utf8').trim(), /Linked devices/.test(linked.err), fs.readdirSync(os.tmpdir()).some((f) => f.startsWith('hwai-signal-link-'))],
+      ['ok', 'sgnl://linkdevice?uuid=abc&pub_key=xyz', true, false])
+    const sent = run(`const {signal} = await import(${JSON.stringify(mod)}); console.log(await signal.send({to: '+1 (555) 000-2222', body: 'See you at 8'}))`)
+    eq('signal: a send goes through signal-cli from the linked account, the text on stdin, the number cleaned',
+      [sent.out, fs.readFileSync(path.join(tmp, 'sent'), 'utf8').trim().split('\n')],
+      ['1734000000000', ['-a +15550001111 send --message-from-stdin +15550002222', 'See you at 8']])
+    const noCli = run(`const {signal} = await import(${JSON.stringify(mod)}); try { await signal.signIn(true) } catch (e) { console.log(e.message) }`, {HWAI_SIGNAL_CLI: path.join(tmp, 'none'), PATH: '/usr/bin:/bin'})
+    eq('signal: without signal-cli, writing says to install it', fs.existsSync('/opt/homebrew/bin/signal-cli') || fs.existsSync('/usr/local/bin/signal-cli') ? true : /brew install signal-cli/.test(noCli.out), true)
+  } finally {
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
+}
+
 // ---------- the CLI's own feed helpers: WhatsApp, Telegram, Calendar ----------
 {
   const os = await import('node:os')

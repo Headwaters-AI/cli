@@ -4,8 +4,14 @@
  * open that seal; the database key is then kept in ~/.headwaters/signal.json (mode 0600) so later syncs ask
  * nothing, and hwai feed:disconnect drops it. Reading needs sqlcipher (brew install sqlcipher). Nothing read is
  * written to disk. Linking the Mac app to the phone with its history is what brings older messages here.
+ *
+ * Writing (a mode other than read) goes through signal-cli (brew install signal-cli), linked to the phone as one
+ * more device, as Signal for Mac is: Signal for Mac has no way for another program to send. Choosing drafts or
+ * send links it once: a code opens on screen (made with qrencode, on this Mac) and the person scans it in Signal
+ * on the phone (Settings > Linked devices > Link new device). Drafts are held in the outbox; only a send reaches
+ * Signal. Removing the device in the phone's Linked devices undoes the link.
  */
-import {execFileSync} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {createDecipheriv, pbkdf2Sync} from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,12 +19,68 @@ import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
 import {nameFor, readContacts, speakerLabel} from './apple.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
+import type {Outgoing} from './outbox.js'
 import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
 
 const DIR = process.env.HWAI_SIGNAL_DIR || path.join(os.homedir(), 'Library/Application Support/Signal')
 const DB = path.join(DIR, 'sql', 'db.sqlite')
 export const KEY_PATH = path.join(path.dirname(CONFIG_PATH), 'signal.json')
 const SQLCIPHER = ['/opt/homebrew/bin/sqlcipher', '/usr/local/bin/sqlcipher'].find((p) => fs.existsSync(p))
+const brew = (tool: string) => [process.env[`HWAI_${tool.toUpperCase().replace(/-/g, '_')}`], `/opt/homebrew/bin/${tool}`, `/usr/local/bin/${tool}`]
+  .find((p): p is string => !!p && fs.existsSync(p))
+
+/** The Signal account signal-cli is linked to on this Mac, or undefined. */
+function linkedAccount(cli: string): string | undefined {
+  if (process.env.HWAI_SIGNAL_ACCOUNT) return process.env.HWAI_SIGNAL_ACCOUNT
+  const out = execFileSync(cli, ['listAccounts'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+  return /Number:\s*(\+\d+)/.exec(out)?.[1]
+}
+function sender(): {cli: string; account: string} {
+  const cli = brew('signal-cli')
+  if (!cli) throw new Error('Writing to Signal needs signal-cli: brew install signal-cli.')
+  const account = linkedAccount(cli)
+  if (!account) throw new Error('signal-cli is not linked to your Signal yet: set the Signal feed to drafts or send to link it.')
+  return {cli, account}
+}
+
+/** Link signal-cli to the phone as one more device: the code opens on screen, the person scans it, and the link
+ * ends when the phone confirms (or after five minutes). The code and its picture never leave this Mac. */
+async function link(cli: string): Promise<void> {
+  const qr = brew('qrencode')
+  if (!qr) throw new Error('Linking Signal shows a code to scan, made on this Mac with qrencode: brew install qrencode.')
+  const png = path.join(os.tmpdir(), `hwai-signal-link-${process.pid}.png`)
+  await new Promise<void>((resolve, reject) => {
+    const p = spawn(cli, ['link', '-n', `hwai on ${os.hostname().replace(/\.local$/i, '')}`], {stdio: ['ignore', 'pipe', 'pipe']})
+    let out = ''
+    let err = ''
+    let shown = false
+    const stop = setTimeout(() => { p.kill(); reject(new Error('Signal was not linked within five minutes: try again.')) }, 300_000)
+    p.stdout.on('data', (d: Buffer) => {
+      out += d.toString()
+      const uri = /sgnl:\/\/linkdevice\S+/.exec(out)?.[0]
+      if (uri && !shown) {
+        shown = true
+        execFileSync(qr, ['-o', png, '-s', '8', uri])
+        fs.chmodSync(png, 0o600)
+        process.stderr.write('Scan the code that opened, in Signal on your phone: Settings > Linked devices > Link new device.\n')
+        execFileSync(process.env.HWAI_OPEN || '/usr/bin/open', [png])
+      }
+    })
+    p.stderr.on('data', (d: Buffer) => { err += d.toString() })
+    p.on('close', (code) => {
+      clearTimeout(stop)
+      fs.rmSync(png, {force: true})
+      if (code === 0) resolve()
+      else reject(new Error(`signal-cli could not link: ${err.trim().split('\n').pop() || `it stopped (${code})`}`))
+    })
+  })
+  // a linked device learns its groups and contacts from the phone; what arrives is not kept
+  try {
+    execFileSync(cli, ['-a', linkedAccount(cli) ?? '', 'receive', '-t', '10', '--ignore-attachments'], {stdio: 'ignore', timeout: 60_000})
+  } catch {
+    // a slow first receive only delays the group list: sending to a person works without it
+  }
+}
 
 /** The database key from Signal's config, opened with the Keychain's password (Electron's safeStorage on macOS). */
 export function openKey(encryptedKeyHex: string, keychainPassword: string): string {
@@ -49,6 +111,31 @@ function sql(query: string, key = storedKey()): Array<Record<string, unknown>> {
 }
 
 interface Conv {title: string; group: boolean; handle: string}
+
+/** Who a message goes to, as signal-cli takes it: ['-g', group] or [number or Signal id]. */
+function recipient(o: Outgoing): string[] {
+  const q = (v: string) => `'${v.replace(/'/g, "''")}'`
+  if (o.thread) {
+    const r = sql(`select type, e164, serviceId s, groupId g from conversations where id = ${q(o.thread)}`)[0]
+    if (!r) throw new Error(`No conversation ${o.thread} in Signal.`)
+    if (r.type === 'group') {
+      if (!r.g) throw new Error('That Signal group cannot be written to from here.')
+      return ['-g', String(r.g)]
+    }
+    const to = String(r.e164 || r.s || '')
+    if (!to) throw new Error('That Signal conversation has no number or Signal id to write to.')
+    return [to]
+  }
+  if (!o.to) throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
+  const to = o.to.trim()
+  if (/^\+?[\d\s().-]{6,}$/.test(to)) return [to.replace(/[^\d+]/g, '')]
+  // a name: the one Signal conversation with it, a person's before a group's
+  const want = to.toLowerCase()
+  const hits = [...people().convs].filter(([, c]) => c.title.toLowerCase() === want || c.title.toLowerCase() === `group chat: ${want}`)
+  if (hits.length > 1) throw new Error(`More than one Signal conversation is called ${o.to}: give the number, or answer the conversation (--thread).`)
+  if (!hits.length) throw new Error(`No one called ${o.to} in Signal: give their number.`)
+  return recipient({...o, to: undefined, thread: hits[0][0]})
+}
 /** Every conversation by id, and every person by their Signal id, named by Contacts first. */
 function people(): {convs: Map<string, Conv>; byService: Map<string, string>} {
   const contacts = readContacts()
@@ -86,6 +173,57 @@ async function searchSignal(q: SearchQuery, self: string): Promise<SearchHit[]> 
   return hits
 }
 
+/** Open Signal's database key once, with the Keychain (macOS asks), and keep it for later syncs. */
+async function openSignal(): Promise<void> {
+  const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8')) as {encryptedKey?: string; key?: string}
+  let key = cfg.key
+  if (!key) {
+    if (!cfg.encryptedKey) throw new Error('Signal\'s key was not found: open Signal for Mac once, then connect again.')
+    process.stderr.write('macOS will ask to let hwai read "Signal Safe Storage" from your Keychain: choose Allow.\n')
+    let pw: string
+    try {
+      pw = execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'Signal Safe Storage', '-w'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
+    } catch {
+      throw new Error('The Keychain did not give Signal\'s key: choose Allow when macOS asks.')
+    }
+    key = openKey(cfg.encryptedKey, pw)
+  }
+  sql('select 1', key)
+  fs.mkdirSync(path.dirname(KEY_PATH), {recursive: true, mode: 0o700})
+  fs.writeFileSync(KEY_PATH, JSON.stringify({key}), {mode: 0o600})
+  fs.chmodSync(KEY_PATH, 0o600)
+}
+
+async function readSignal(opts: ReadOptions): Promise<ReadResult> {
+  const {convs, byService} = people()
+  const after = opts.cursor.position ?? 0
+  const since = !after && opts.since ? Date.parse(opts.since) : 0
+  const rows = sql(`select rowid id, conversationId c, type, body, sent_at at, sourceServiceId src from messages
+    where ${KINDS} and rowid > ${Number(after)} and sent_at > ${since} order by rowid${opts.limit ? ` limit ${Number(opts.limit)}` : ''}`)
+  const chunks = new Map<string, FeedChunk>()
+  let maxId = after
+  let last = opts.cursor.imported_through
+  let mine = 0
+  let theirs = 0
+  for (const r of rows) {
+    maxId = Math.max(maxId, Number(r.id))
+    const at = new Date(Number(r.at)).toISOString()
+    if (!last || at > last) last = at
+    const c = convs.get(String(r.c)) ?? {title: 'someone', group: false, handle: ''}
+    if ([c.title, c.title.replace(/^group chat: /, ''), c.handle].some((n) => n && opts.exclude.includes(n.toLowerCase()))) continue
+    const key = `signal:${String(r.c)}:${at.slice(0, 7)}`
+    let ch = chunks.get(key)
+    if (!ch) chunks.set(key, ch = {feed: 'signal', key, title: c.title, medium: 'text message', solo: false, messages: []})
+    const me = r.type === 'outgoing'
+    if (me) mine++
+    else theirs++
+    const who = me ? opts.self : speakerLabel(c.group ? byService.get(String(r.src)) ?? null : c.title, c.group ? 'Someone' : 'Them', opts.self)
+    ch.messages.push({id: `signal:${String(r.id)}`, at, self: me, who, text: String(r.body).trim()} satisfies FeedMessage)
+  }
+  const kept = [...chunks.values()].filter((c) => c.messages.some((m) => m.self))
+  return {chunks: kept, next: {position: maxId, imported_through: last}, counts: {read: rows.length, mine, theirs, conversations: kept.length}}
+}
+
 export const signal: FeedType = {
   id: 'signal',
   title: 'Signal',
@@ -99,26 +237,14 @@ export const signal: FeedType = {
     return undefined
   },
   search: searchSignal,
-  // connecting opens Signal's key once, with the Keychain (macOS asks), and keeps it for later syncs
-  async signIn() {
-    if (storedKey()) return
-    const cfg = JSON.parse(fs.readFileSync(path.join(DIR, 'config.json'), 'utf8')) as {encryptedKey?: string; key?: string}
-    let key = cfg.key
-    if (!key) {
-      if (!cfg.encryptedKey) throw new Error('Signal\'s key was not found: open Signal for Mac once, then connect again.')
-      process.stderr.write('macOS will ask to let hwai read "Signal Safe Storage" from your Keychain: choose Allow.\n')
-      let pw: string
-      try {
-        pw = execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'Signal Safe Storage', '-w'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim()
-      } catch {
-        throw new Error('The Keychain did not give Signal\'s key: choose Allow when macOS asks.')
-      }
-      key = openKey(cfg.encryptedKey, pw)
-    }
-    sql('select 1', key)
-    fs.mkdirSync(path.dirname(KEY_PATH), {recursive: true, mode: 0o700})
-    fs.writeFileSync(KEY_PATH, JSON.stringify({key}), {mode: 0o600})
-    fs.chmodSync(KEY_PATH, 0o600)
+  // connecting opens Signal's key; a mode other than read also links signal-cli, once
+  async signIn(write?: boolean) {
+    if (!storedKey()) await openSignal()
+    if (!write) return
+    const cli = brew('signal-cli')
+    if (!cli) throw new Error('Writing to Signal needs signal-cli: brew install signal-cli.')
+    if (!linkedAccount(cli)) await link(cli)
+    if (!linkedAccount(cli)) throw new Error('signal-cli did not link: try again.')
   },
   signOut() {
     try {
@@ -127,33 +253,14 @@ export const signal: FeedType = {
       // already gone
     }
   },
+  // sending goes through signal-cli, run as hwai's own linked device
+  async send(o: Outgoing) {
+    const {cli, account} = sender()
+    const out = execFileSync(cli, ['-a', account, 'send', '--message-from-stdin', ...recipient(o)],
+      {input: o.body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000})
+    return out.trim().split('\n').pop() || 'sent'
+  },
   async read(opts: ReadOptions): Promise<ReadResult> {
-    const {convs, byService} = people()
-    const after = opts.cursor.position ?? 0
-    const since = !after && opts.since ? Date.parse(opts.since) : 0
-    const rows = sql(`select rowid id, conversationId c, type, body, sent_at at, sourceServiceId src from messages
-      where ${KINDS} and rowid > ${Number(after)} and sent_at > ${since} order by rowid${opts.limit ? ` limit ${Number(opts.limit)}` : ''}`)
-    const chunks = new Map<string, FeedChunk>()
-    let maxId = after
-    let last = opts.cursor.imported_through
-    let mine = 0
-    let theirs = 0
-    for (const r of rows) {
-      maxId = Math.max(maxId, Number(r.id))
-      const at = new Date(Number(r.at)).toISOString()
-      if (!last || at > last) last = at
-      const c = convs.get(String(r.c)) ?? {title: 'someone', group: false, handle: ''}
-      if ([c.title, c.title.replace(/^group chat: /, ''), c.handle].some((n) => n && opts.exclude.includes(n.toLowerCase()))) continue
-      const key = `signal:${String(r.c)}:${at.slice(0, 7)}`
-      let ch = chunks.get(key)
-      if (!ch) chunks.set(key, ch = {feed: 'signal', key, title: c.title, medium: 'text message', solo: false, messages: []})
-      const me = r.type === 'outgoing'
-      if (me) mine++
-      else theirs++
-      const who = me ? opts.self : speakerLabel(c.group ? byService.get(String(r.src)) ?? null : c.title, c.group ? 'Someone' : 'Them', opts.self)
-      ch.messages.push({id: `signal:${String(r.id)}`, at, self: me, who, text: String(r.body).trim()} satisfies FeedMessage)
-    }
-    const kept = [...chunks.values()].filter((c) => c.messages.some((m) => m.self))
-    return {chunks: kept, next: {position: maxId, imported_through: last}, counts: {read: rows.length, mine, theirs, conversations: kept.length}}
+    return readSignal(opts)
   },
 }
