@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.19
+
+Files: a face can read folders on this computer and keep up with what changes in them.
+
+- **`files` feed.** `hwai feed:connect files --path <folder> --face <alias>` reads text, Markdown, Word, RTF, HTML and PDF files under the folders you give. Each file is fingerprinted, so a file that has not changed is not read again, and a changed one sends only its new paragraphs.
+- **`hwai feed:paths files --add <folder> --remove <folder>`** changes the folders a face reads.
+- **Premises can point at a source.** `hwai state:add` and `state:edit` take `--ref <file, folder or URI>` (repeatable; `--ref none` clears). When a file a premise points at changes, the next pull opens that premise again to be checked.
+- What a pull finds in a file carries the file's address and version, so the goals it writes can point back at it.
+
 ## 0.3.18
 
 Three new feeds, and a way to add your own.
