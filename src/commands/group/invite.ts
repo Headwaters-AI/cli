@@ -5,17 +5,15 @@ import {seg} from '../../utils.js'
 
 export default class GroupInvite extends BaseCommand {
 
-  static description = `Invite someone to a team, by username or email
+  static description = `Invite someone to a team, by username
 
 The team's manager invites. A username invites that account: the team shows in its
-\`hwai group:list\`. An email is sent a code (once per team): with an account made with any email,
-they take the invite with \`hwai group:join <code>\`. An invited account joins by adding a face of
+\`hwai group:list\`. Invites by email open soon. An invited account joins by adding a face of
 its own (\`hwai group:add <team> --face @me~<alias>\`). An invite lapses after 30 days.
 \`--list\` shows the team's open invites; \`--cancel <id>\` withdraws one (or, invited, declines it).`
 
   static examples = [
     '<%= config.bin %> group:invite <team id> alice',
-    '<%= config.bin %> group:invite <team id> partner@example.com',
     '<%= config.bin %> group:invite <team id> --list',
     '<%= config.bin %> group:invite <team id> --cancel <invite id>',
   ]
