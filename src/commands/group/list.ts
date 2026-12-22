@@ -36,7 +36,8 @@ export default class GroupList extends BaseCommand {
       for (const t of groups) {
         const name = String(t.name ?? '').padEnd(nameWidth)
         const members = t.member_count != null ? `  [${t.member_count} members]` : ''
-        const kind = t.kind === 'team' ? '  team' : ''
+        const inv = t.invite as Record<string, unknown> | undefined
+        const kind = t.kind === 'team' ? (inv ? `  team, invited by @${inv.invited_by} (join: add a face of yours)` : '  team') : ''
         const desc = t.description ? `  ${String(t.description).slice(0, 50)}` : ''
         this.log(`${t.id}  ${name}${kind}${members}${desc}`)
       }
