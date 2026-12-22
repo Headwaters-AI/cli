@@ -5,15 +5,18 @@ import {seg} from '../../utils.js'
 
 export default class GroupInvite extends BaseCommand {
 
-  static description = `Invite someone to a team, by username
+  static description = `Invite someone to a team, by username or email
 
 The team's manager invites. A username invites that account: the team shows in its
-\`hwai group:list\`. Invites by email open soon. An invited account joins by adding a face of
+\`hwai group:list\`. An email is sent a code (if it does not arrive, check spam); with an
+account made with any email, they take the invite with \`hwai group:join <code>\`. An address
+is emailed at most once per team in 10 days. An invited account joins by adding a face of
 its own (\`hwai group:add <team> --face @me~<alias>\`). An invite lapses after 30 days.
 \`--list\` shows the team's open invites; \`--cancel <id>\` withdraws one (or, invited, declines it).`
 
   static examples = [
     '<%= config.bin %> group:invite <team id> alice',
+    '<%= config.bin %> group:invite <team id> partner@example.com',
     '<%= config.bin %> group:invite <team id> --list',
     '<%= config.bin %> group:invite <team id> --cancel <invite id>',
   ]
@@ -57,7 +60,7 @@ its own (\`hwai group:add <team> --face @me~<alias>\`). An invite lapses after 3
       this.log('Invite withdrawn or declined.')
     } else {
       const r = data as Record<string, unknown>
-      const how = String(r.to ?? '').includes('@') ? 'A code is emailed to them.' : 'They see it in hwai group:list.'
+      const how = String(r.to ?? '').includes('@') ? 'A code is emailed to them (if it does not arrive, it may be in spam).' : 'They see it in hwai group:list.'
       this.log(`Invited ${r.to} (until ${String(r.expires_at ?? '').slice(0, 10)}). ${how}`)
     }
     return data
