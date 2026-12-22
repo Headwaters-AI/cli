@@ -56,7 +56,7 @@ its own (\`hwai group:add <team> --face @me~<alias>\`). An invite lapses after 3
       if (rows.length === 0) this.log('(no open invites)')
       for (const r of rows) this.log(`${r.id}  ${r.to}  until ${String(r.expires_at ?? '').slice(0, 10)}`)
     } else if (flags.cancel) {
-      this.log('Invite withdrawn.')
+      this.log('Invite withdrawn or declined.')
     } else {
       const r = data as Record<string, unknown>
       const how = String(r.to ?? '').includes('@') ? 'A code is emailed to them.' : 'They see it in hwai group:list.'
