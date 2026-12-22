@@ -12,7 +12,7 @@ export default class GroupEdit extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     name: Flags.string({description: 'New group name'}),
-    manager: Flags.string({description: "Teams only: hand the team to another of its members (a username). The team's states go with it."}),
+    manager: Flags.string({description: "Teams only: hand your own admin role to another member (a username). You stop being an admin; other admins stay. The team's states go with it when they were yours."}),
     description: Flags.string({description: 'New description (max 1500 chars)'}),
     protocol: Flags.string({description: 'New protocol content'}),
     'protocol-file': Flags.string({description: 'Read protocol from file'}),
