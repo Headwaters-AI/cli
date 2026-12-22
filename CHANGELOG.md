@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.25
+
+- `hwai group:admin <team> <username>` makes a member of a team an admin; `--remove` makes an admin an ordinary member again. A team can have several admins, and the last one cannot be removed.
+- `group:edit --manager` hands over your own admin role; other admins stay.
+
 ## 0.3.24
 
 - `group:invite <team> <email>` invites by email: the address is sent a code, which `hwai group:join <code>` takes, with an account made with any email. An address is emailed at most once per team in 10 days. If the email does not arrive, check spam.
