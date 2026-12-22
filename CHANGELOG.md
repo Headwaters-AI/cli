@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.24
+
+- `group:invite <team> <email>` invites by email: the address is sent a code, which `hwai group:join <code>` takes, with an account made with any email. An address is emailed at most once per team in 10 days. If the email does not arrive, check spam.
+- `group:invite` help says invites go by username or email.
+
 ## 0.3.23
 
 Teams: groups of faces whose owners work together.
