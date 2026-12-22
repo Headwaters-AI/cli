@@ -43,7 +43,7 @@ of their own on the team who stops being an admin also stops being a member.`
       throw err
     }
     if (this.jsonEnabled()) return data
-    this.log(flags.remove ? `@${who} is a member again, no longer an admin.` : `@${who} is now an admin of the team.`)
+    this.log(flags.remove ? `@${who} is no longer an admin.` : `@${who} is now an admin of the team.`)
     return data
   }
 
