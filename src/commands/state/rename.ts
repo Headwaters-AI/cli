@@ -25,17 +25,19 @@ export default class StateRename extends ReplyCommand {
     ...stateIdFlag,
     name: Flags.string({description: 'Its name, up to 128 characters. "" clears it.'}),
     description: Flags.string({description: 'What it is for, up to 1024 characters. "" clears it.'}),
+    team: Flags.string({description: 'Give your state to a team (its id), whose members then write it. "" takes it back from its team (its manager only).'}),
   }
 
   async run(): Promise<unknown> {
     const {flags} = await this.parse(StateRename)
-    if (flags.name === undefined && flags.description === undefined) this.error('Give --name and/or --description. "" clears one.')
+    if (flags.name === undefined && flags.description === undefined && flags.team === undefined) this.error('Give --name, --description and/or --team. "" clears one.')
     let body: Record<string, string | null>
     try {
       body = stateTextBody(flags.name, flags.description)
     } catch (err) {
       return this.error((err as Error).message)
     }
+    if (flags.team !== undefined) body.team = flags.team.trim() === '' ? null : flags.team.trim()
     const stateId = this.stateId(flags)
     const client = this.makeClient(flags)
     let data: Conversation

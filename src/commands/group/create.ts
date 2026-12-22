@@ -12,6 +12,10 @@ export default class GroupCreate extends BaseCommand {
   static flags = {
     ...BaseCommand.baseFlags,
     name: Flags.string({description: 'Group name', required: true}),
+    kind: Flags.string({
+      description: 'collection (the default): a private set of faces. team: a face its owner puts in it is shared with every member, and the team can own states. Set now; it never changes.',
+      options: ['collection', 'team'],
+    }),
     description: Flags.string({description: 'Plain-text group description (max 1500 chars)'}),
     protocol: Flags.string({description: 'Protocol content (mermaid diagram or markdown, max 1000 words)'}),
     'protocol-file': Flags.string({description: 'Read protocol from file'}),
@@ -30,6 +34,7 @@ export default class GroupCreate extends BaseCommand {
     }
 
     const payload: Record<string, unknown> = {name: flags.name}
+    if (flags.kind) payload.kind = flags.kind
     if (flags.description) payload.description = flags.description
     if (protocol) payload.protocol = protocol
 
