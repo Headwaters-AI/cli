@@ -11,12 +11,15 @@ export default class StatePropose extends ReplyCommand {
     'state now and held, read by nothing, until accepted (hwai state:proposals). For one change, state:add, ' +
     'state:edit or state:delete with --propose. --task proposes work instead: one step that is open, waits on no one ' +
     'and is held by no one, for the person to start (accepting it writes nothing; whoever accepts starts the work). ' +
-    'A proposal that only links a source is refused: write that with state:edit --context. Free.'
+    'A proposal that only links a source is refused: write that with state:edit --context. --target holds it here ' +
+    'for another state you can write (a team\'s): it is checked against that state, and accepting it writes it there; ' +
+    'this state must be yours alone, and nothing else of it goes with it. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --ops ops.json --why "the plan moved the van under the packing"',
     'cat ops.json | <%= config.bin %> <%= command.id %> --ops - --why "..."',
     '<%= config.bin %> <%= command.id %> --task "the summary is written" --prompt "summarise the three episodes" --why "the recordings arrived today"',
+    '<%= config.bin %> <%= command.id %> --ops goal.json --target <team state id> --why "read in my mail, for the team"',
   ]
 
   static flags = {
@@ -27,6 +30,7 @@ export default class StatePropose extends ReplyCommand {
     prompt: Flags.string({description: 'With --task: what the agent that takes it is asked to do.', dependsOn: ['task']}),
     why: Flags.string({description: 'Why, in a line, for the person who decides.', required: true}),
     author: Flags.string({description: 'Who proposes it (default: this agent).'}),
+    target: Flags.string({description: "Hold it for another state you can write (a team's), by its id: accepting it writes it there."}),
   }
 
   async run(): Promise<unknown> {
@@ -44,6 +48,6 @@ export default class StatePropose extends ReplyCommand {
     }
     const client = this.makeClient(flags)
     return this.reply(client, 'POST', this.statePath(this.stateId(flags), '/proposals'),
-      {body: compact({ops, note: flags.why, author: flags.author})})
+      {body: compact({ops, note: flags.why, author: flags.author, target: flags.target})})
   }
 }
