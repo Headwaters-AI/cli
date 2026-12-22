@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.26
+
+- `hwai state:propose --target <state id>` holds a proposal in your own state for another state you can write, such as a team's. Accepting it (`state:proposals --accept`) writes it there in one step. A key that state already has is refused before anything is written.
+
 ## 0.3.25
 
 - `hwai group:admin <team> <username>` makes a member of a team an admin; `--remove` makes an admin an ordinary member again. A team can have several admins, and the last one cannot be removed.
