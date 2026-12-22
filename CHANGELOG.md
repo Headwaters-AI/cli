@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.23
+
+Teams: groups of faces whose owners work together.
+
+- `group:create --kind team` makes a team. A group's kind is `collection` (the default) or `team`, set when it is made.
+- A face its owner puts on a team is shared with everyone on it. `group:list` marks teams.
+- `state:create --team <id>` opens a state the team owns: its members write it, its manager owns it. `state:rename --team <id>` gives one of your states to a team (`--team ""` takes it back).
+- `group:edit --manager <username>` hands a team to another member; its states go with it.
+- `group:invite <team> <username>` invites someone: the team shows in their `group:list`, and they join by adding a face of their own. `--list` shows open invites, and `--cancel <id>` withdraws one, or declines yours. Invites by email, with a code that `group:join <code>` takes, open soon.
+
 ## 0.3.22
 
 Signal can be set to drafts or send, like Gmail and Outlook.
