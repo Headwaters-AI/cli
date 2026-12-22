@@ -7,7 +7,7 @@ export default class GroupInvite extends BaseCommand {
 
   static description = `Invite someone to a team, by username or email
 
-The team's manager invites. A username invites that account: the team shows in its
+An admin of the team invites. A username invites that account: the team shows in its
 \`hwai group:list\`. An email is sent a code (if it does not arrive, check spam); with an
 account made with any email, they take the invite with \`hwai group:join <code>\`. An address
 is emailed at most once per team in 10 days. An invited account joins by adding a face of
@@ -23,9 +23,9 @@ its own (\`hwai group:add <team> --face @me~<alias>\`). An invite lapses after 3
 
   static flags = {
     ...BaseCommand.baseFlags,
-    list: Flags.boolean({description: "List the team's open invites (manager)", default: false,
+    list: Flags.boolean({description: "List the team's open invites (admins)", default: false,
       exclusive: ['cancel']}),
-    cancel: Flags.string({description: 'Withdraw an invite (manager) or decline yours: its id'}),
+    cancel: Flags.string({description: 'Withdraw an invite (an admin) or decline yours: its id'}),
   }
 
   static args = {
