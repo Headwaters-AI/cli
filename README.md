@@ -342,7 +342,7 @@ hwai runs the helper with one verb as its argument and a JSON request on stdin, 
 | `send` | `{"to"?, "body", "subject"?, "thread"?}` | `{"id"}` |
 | `draft`, `read-draft`, `send-draft` | as `send`; `{"id"}` | `{"id"}`; the message; `{"id"}` |
 
-`describe` runs each time hwai lists the feeds, so keep it fast (under 10 seconds) and say in `problem` what is missing (an export, a sign-in). `read` returns messages after `cursor.imported_through`, oldest first, at most `limit`, one chunk per conversation and month, with keys starting `<id>:`; `counts` says how many messages were read and how many are the person's own. A helper that fails exits non-zero with `{"error": "<what went wrong>"}` on stdout. [`examples/feed-helper/hwai-feed-jsonl`](examples/feed-helper/hwai-feed-jsonl) is a complete helper that reads messages from a JSON Lines file. [`examples/feed-helper/hwai-feed-github`](examples/feed-helper/hwai-feed-github) reads the issues and pull requests of the GitHub repositories you add to it, through `gh`.
+`describe` runs each time hwai lists the feeds, so keep it fast (under 10 seconds) and say in `problem` what is missing (an export, a sign-in). `read` returns messages after `cursor.imported_through`, oldest first, at most `limit`, one chunk per conversation and month, with keys starting `<id>:`; `counts` says how many messages were read and how many are the person's own. A helper that fails exits non-zero with `{"error": "<what went wrong>"}` on stdout. [`examples/feed-helper/hwai-feed-jsonl`](examples/feed-helper/hwai-feed-jsonl) is a complete helper that reads messages from a JSON Lines file.
 
 ## Authentication
 

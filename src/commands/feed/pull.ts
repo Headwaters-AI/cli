@@ -209,11 +209,11 @@ export default class FeedPull extends BaseCommand {
     const hash = readHash(t, face.stateId, self, settings, chunks)
     if (mode.kind === 'plan') {
       const plan = encode({self, since, items: read.counts.read ?? 0, hash})
-      const work = planOf(chunks, self)
+      const work = planOf(chunks, self, undefined, undefined, t.goalsOnly)
       // a conversation with a part on the server already: its next part opens with a summary, which the agent writes too
       const toSummarize = []
       for (const c of chunks) {
-        if (c.solo) continue
+        if (c.solo || t.goalsOnly) continue
         const sg = await segmentOf(client, face.alias, c)
         if (sg.previous) toSummarize.push({key: c.key, text: summaryInput(c.key, c.title, sg.previous)})
       }
@@ -260,7 +260,7 @@ export default class FeedPull extends BaseCommand {
     }
     try {
       say(`${t.title}: ${chunks.length} conversations to sort`)
-      const opts: CircuitOptions = {client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended,
+      const opts: CircuitOptions = {client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended, goalsOnly: t.goalsOnly,
         answers: mode.kind === 'apply' ? recorded(mode.answers) : undefined}
       const s = await pullCircuit(opts).run('read', emptyState(chunks))
       const routes = new Map(s.routes.map((r) => [r.key, r]))
@@ -322,7 +322,7 @@ export default class FeedPull extends BaseCommand {
         const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
         // what the goal step may do with it: the folder's setting for a file, else the feed's (hwai feed:goals)
         const folder = refs.length && t.takesPaths ? folderOf(refs[0].uri, settings.paths ?? []) : undefined
-        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder), trust: trustOf(t, folder)})
+        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder), trust: trustOf(t, folder), ...(settings.goal ? {goal: settings.goal} : {})})
       })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 

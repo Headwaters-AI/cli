@@ -28,7 +28,7 @@ export default class FeedStatus extends BaseCommand {
         imported_through: f.settings.imported_through ?? null, last_pull: f.settings.last_pull ?? null,
         counts: f.settings.counts ?? {}, readable_here: t ? !t.problem() : false,
         mode: modeOf(f.settings.feed), goals: goalsOf(f.settings.feed), every_seconds: f.every ?? null,
-        trust: t ? trustOf(t) : null,
+        trust: t ? trustOf(t) : null, goal: f.settings.goal ?? null,
         ...(t?.takesPaths ? {folders: (f.settings.paths ?? []).map((p) => ({path: p, mode: folderModeOf(f.settings.feed, p), goals: goalsOf(f.settings.feed, p), trust: trustOf(t, p)}))} : {})}
     })
     const r = await client.stateReply('GET', `/v1/states/${face.stateId}/items`, {params: {key: REFLECTS, format: 'json'}})

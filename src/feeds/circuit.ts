@@ -82,6 +82,8 @@ export interface CircuitState {
 }
 
 export interface CircuitOptions {
+  /** the feed informs goals only: no conversation is routed to the face */
+  goalsOnly?: boolean
   client: HwClient
   model: string
   self: string
@@ -104,9 +106,11 @@ export type Step = 'route' | 'separate' | 'extract'
 export const BUDGET = 24_000
 
 const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n) + ' [...]' : t)
-const render = (c: FeedChunk, perMessage: number) =>
+// the route step answers by conversation: its messages carry no ids there, or a model answers for each message
+// (a mail's id looks just like its conversation's key)
+const render = (c: FeedChunk, perMessage: number, ids = true) =>
   `### ${c.key} | ${c.title} | ${c.medium}${c.solo ? ' | written alone' : ''}\n` +
-  c.messages.map((m) => `[${m.id}] ${m.at.slice(0, 10)} ${m.self ? 'SELF' : m.who}: ${clip(m.text.replace(/\s+/g, ' '), perMessage)}`).join('\n')
+  c.messages.map((m) => `${ids ? `[${m.id}] ` : ''}${m.at.slice(0, 10)} ${m.self ? 'SELF' : m.who}: ${clip(m.text.replace(/\s+/g, ' '), perMessage)}`).join('\n')
 
 /** Split chunks into batches of at most `budget` characters as rendered; a long chunk is its own batch. */
 export function batches(chunks: FeedChunk[], budget: number): FeedChunk[][] {
@@ -238,7 +242,7 @@ export function systemOf(step: Step, self: string, today: string): string {
 /** How much of each message a step reads. */
 const WIDTH: Record<Step, number> = {route: 400, separate: 1500, extract: 1200}
 /** One conversation as a step reads it. A step's input is its conversations' parts joined by a blank line. */
-export const partOf = (step: Step, c: FeedChunk) => render(c, WIDTH[step])
+export const partOf = (step: Step, c: FeedChunk) => render(c, WIDTH[step], step !== 'route')
 const inputOf = (step: Step, cs: FeedChunk[]) => cs.map((c) => partOf(step, c)).join('\n\n')
 
 /**
@@ -246,11 +250,11 @@ const inputOf = (step: Step, cs: FeedChunk[]) => cs.map((c) => partOf(step, c)).
  * the route input and every conversation's part for separate and extract. Which parts those two read
  * depends on route's answer: separate reads each conversation routed to style or compile, extract each routed to the state, both in batch order, joined by a blank line.
  */
-export function planOf(chunks: FeedChunk[], self: string, today = new Date().toISOString().slice(0, 10), budget = BUDGET) {
+export function planOf(chunks: FeedChunk[], self: string, today = new Date().toISOString().slice(0, 10), budget = BUDGET, goalsOnly = false) {
   const parts = (step: Step, b: FeedChunk[]) => b.map((c) => ({key: c.key, text: partOf(step, c)}))
   return {
     system: {route: systemOf('route', self, today), separate: systemOf('separate', self, today), extract: systemOf('extract', self, today)},
-    batches: batches(chunks, budget).map((b) => ({route: inputOf('route', b), separate: parts('separate', b), extract: parts('extract', b)})),
+    batches: batches(chunks, budget).map((b) => ({route: inputOf('route', b), separate: goalsOnly ? [] : parts('separate', b), extract: parts('extract', b)})),
   }
 }
 
@@ -294,7 +298,7 @@ function batchCircuit(o: CircuitOptions, say: (l: string) => void, today: string
       }
       const routes = b.map((c) => {
         const x = got.get(c.key)!
-        return {key: c.key, style: !!x.style, compile: !!x.compile, state: !!x.state, why: x.why}
+        return {key: c.key, style: !!x.style && !o.goalsOnly, compile: !!x.compile && !o.goalsOnly, state: !!x.state, why: x.why}
       })
       say(routedNote(routes))
       return {routes: [...s.routes, ...routes]}

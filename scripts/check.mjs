@@ -3928,37 +3928,51 @@ await feedPlanApply()
   }
 }
 
-// ---------- the GitHub feed helper, against a stand-in gh ----------
+// ---------- GitHub, one feed for each repository, against a stand-in gh ----------
 {
   const os = await import('node:os')
-  const {spawnSync} = await import('node:child_process')
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-ghfeed-'))
+  const was = process.env.HWAI_GH
   try {
-    const bin = path.join(tmp, 'hwai-feed-github'), gh = path.join(tmp, 'gh')
-    fs.copyFileSync(new URL('../examples/feed-helper/hwai-feed-github', import.meta.url), bin)
-    fs.chmodSync(bin, 0o755)
+    const gh = path.join(tmp, 'gh')
     const issue = {number: 7, title: 'It is silent', body: 'No error shown', created_at: '2026-12-02T10:00:00Z', user: {login: 'ana'}, assignees: [{login: 'me1'}], closed_at: '2026-12-04T10:00:00Z', closed_by: {login: 'me1'}, state_reason: 'completed'}
+    const pr = {number: 8, title: 'Say it', body: '', created_at: '2026-12-04T11:00:00Z', user: {login: 'me1'}, closed_at: '2026-12-04T12:00:00Z', closed_by: null, pull_request: {merged_at: '2026-12-04T12:00:00Z'}}
     const comments = [
-      {id: 1, issue_url: 'https://api.github.com/repos/o/r/issues/7', created_at: '2026-12-03T10:00:00Z', user: {login: 'me1'}, body: 'Looking now'},
-      {id: 2, issue_url: 'https://api.github.com/repos/o/r/issues/7', created_at: '2026-12-03T11:00:00Z', user: {login: 'x[bot]'}, body: 'noise'},
+      {id: 1, issue_url: 'https://api.github.com/repos/O/r/issues/7', created_at: '2026-12-03T10:00:00Z', user: {login: 'me1'}, body: 'Looking now'},
+      {id: 2, issue_url: 'https://api.github.com/repos/O/r/issues/7', created_at: '2026-12-03T11:00:00Z', user: {login: 'x[bot]'}, body: 'noise'},
     ]
-    fs.writeFileSync(path.join(tmp, 'i.json'), JSON.stringify([[issue]]))
+    fs.writeFileSync(path.join(tmp, 'i.json'), JSON.stringify([[issue], [pr]]))
     fs.writeFileSync(path.join(tmp, 'c.json'), JSON.stringify([comments]))
-    fs.writeFileSync(gh, `#!/bin/sh\ncase "$*" in *"api user"*) echo me1;; *issues/comments*) cat "${tmp}/c.json";; *issues*) cat "${tmp}/i.json";; *) echo ok;; esac\n`, {mode: 0o755})
-    const go = (args, req) => {
-      const r = spawnSync(process.execPath, [bin, ...args], {input: JSON.stringify(req ?? {}), encoding: 'utf8', env: {...process.env, HWAI_GH: gh, HWAI_FEED_GITHUB: path.join(tmp, 'g.json')}})
-      return {code: r.status, out: r.stdout.trim()}
-    }
-    eq('github helper: says what is missing before a repository is added', /No repository added/.test(JSON.parse(go(['describe']).out).problem), true)
-    eq('github helper: only owner/repo is taken', go(['add', 'x;ls']).code, 1)
-    eq('github helper: add', [go(['add', 'o/r']).out, JSON.parse(go(['describe']).out).problem], ['o/r', undefined])
-    const r = JSON.parse(go(['read'], {self: 'Me', cursor: {}, exclude: []}).out)
-    eq('github helper: opened, said and closed, oldest first, bots left out, the person named',
-      [r.chunks.map((c) => c.key), r.chunks[0].messages.map((m) => [m.who, m.self, m.text.split(':')[0]]), r.next],
-      [['github:o/r#7:2026-12'], [['ana', false, 'Opened issue #7'], ['Me', true, 'Looking now'], ['Me', true, 'Closed']], {imported_through: '2026-12-04T10:00:00Z'}])
-    eq('github helper: counts under the names a preview reads', r.counts, {read: 3, mine: 2, conversations: 1})
-    eq('github helper: nothing after the cursor', JSON.parse(go(['read'], {self: 'Me', cursor: r.next, exclude: []}).out).chunks.length, 0)
-  } finally { fs.rmSync(tmp, {recursive: true, force: true}) }
+    fs.writeFileSync(gh, `#!/bin/sh\ncase "$*" in *"api user --jq"*) echo me1;; *full_name*) echo O/r;; *issues/comments*) cat "${tmp}/c.json";; *issues*) cat "${tmp}/i.json";; *) echo ok;; esac\n`, {mode: 0o755})
+    process.env.HWAI_GH = gh
+    const R = await import('../dist/feeds/registry.js')
+    const G = await import('../dist/feeds/github.js')
+    const C = await import('../dist/feeds/circuit.js')
+    const O = await import('../dist/feeds/outbox.js')
+    eq('github: a repository is a feed; anything else is not', ['github:O/r', 'github:o-1/a.b_c', 'github:o', 'github:o/r/x', 'github:o/r;ls', 'github:-o/r'].map((x) => R.feedType(x)?.id),
+      ['github:O/r', 'github:o-1/a.b_c', undefined, undefined, undefined, undefined])
+    const t = R.feedType('github:O/r')
+    eq('github: read only, for goals only', [t.goalsOnly, O.modesFor(t), t.problem()], [true, ['read'], undefined])
+    const r = await t.read({self: 'Me', cursor: {}, exclude: []})
+    eq('github: opened, said, closed and merged, oldest first, bots left out, the person named',
+      r.chunks.map((c) => [c.key, c.title, c.messages.map((m) => [m.who, m.self, m.text.split(':')[0]])]),
+      [['github:O/r#7:2026-12', 'O/r#7 It is silent', [['ana', false, 'Opened issue #7'], ['Me', true, 'Looking now'], ['Me', true, 'Closed']]],
+        ['github:O/r#8:2026-12', 'O/r#8 Say it', [['Me', true, 'Opened pull request #8'], ['someone', false, 'Merged']]]])
+    eq('github: how far it read, and its counts', [r.next, r.counts], [{imported_through: '2026-12-04T12:00:00.000Z'}, {read: 5, mine: 3, conversations: 2}])
+    eq('github: nothing after the cursor', (await t.read({self: 'Me', cursor: r.next, exclude: []})).chunks.length, 0)
+    eq('github: an issue left out', (await t.read({self: 'Me', cursor: {}, exclude: ['o/r#7']})).chunks.map((c) => c.key), ['github:O/r#8:2026-12'])
+    const two = [{messages: [{at: '1'}, {at: '2'}, {at: '2'}]}, {messages: [{at: '3'}]}]
+    eq('github: a limit never stops between two of one moment', G.firstOf(two, 2).map((c) => c.messages.length), [3])
+    const plan = C.planOf(r.chunks, 'Me', '2026-12-05', undefined, true)
+    eq('github: its plan asks for no writing of the person\'s', plan.batches.map((b) => [b.separate.length, b.extract.length]), [[0, 2]])
+    eq('sorting: the route step shows no message ids, the extract step does', [plan.batches[0].route.includes('[O/r#7'), plan.batches[0].extract[0].text.includes('[O/r#7')], [false, true])
+    const routes = r.chunks.map((c) => ({key: c.key, style: true, compile: true, state: true}))
+    const done = await C.pullCircuit({self: 'Me', log: () => {}, goalsOnly: true, answers: C.recorded([{route: {routes}, extract: {evidence: []}}])}).run('read', C.emptyState(r.chunks))
+    eq('github: a model that sends it to the face is not followed', [done.face.length, done.routes.map((x) => [x.style, x.compile, x.state])], [0, [[false, false, true], [false, false, true]]])
+  } finally {
+    if (was === undefined) delete process.env.HWAI_GH; else process.env.HWAI_GH = was
+    fs.rmSync(tmp, {recursive: true, force: true})
+  }
 }
 
 // ---------- Signal: writing through signal-cli, linked as one more device ----------
