@@ -4,12 +4,13 @@ import {mail} from './mail.js'
 import {outlook} from './outlook.js'
 import {sessions} from './sessions.js'
 import {files} from './files.js'
+import {github, githubType} from './github.js'
 import {signal} from './signal.js'
 import {findHelpers, helperFeed, type Helper} from './helpers.js'
 import type {FeedType} from './types.js'
 
 /** The feeds this CLI carries in itself. WhatsApp, Telegram and Calendar are its own helpers (dist/helpers). */
-export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions, files]
+export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions, files, github]
 
 /** The helpers found on this machine (hwai-feed-<id>), but not one with a built-in feed's id: the built-in wins. */
 function helpers(): Map<string, Helper> {
@@ -57,7 +58,7 @@ export function connectorType(id: string): FeedType | undefined {
 export function feedType(id: string): FeedType | undefined {
   const b = BUILT_IN.find((f) => f.id === id)
   if (b) return b
-  const k = connectorType(id)
+  const k = connectorType(id) ?? githubType(id)
   if (k) return k
   const file = helpers().get(id)
   return file ? helperType(id, file) : undefined
@@ -65,5 +66,5 @@ export function feedType(id: string): FeedType | undefined {
 
 /** The ids of every feed, read from names alone: no helper is run. */
 export function feedIds(): string[] {
-  return [...BUILT_IN.map((f) => f.id), ...helpers().keys()]
+  return [...BUILT_IN.map((f) => (f.each ? `${f.id}:<owner>/<repo>` : f.id)), ...helpers().keys()]
 }

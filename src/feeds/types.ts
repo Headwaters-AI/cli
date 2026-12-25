@@ -79,6 +79,10 @@ export interface FeedType {
   medium: string
   /** it reads the folders and files the person chose (hwai feed:paths) */
   takesPaths?: boolean
+  /** it informs goals only: nothing of it is taken as the person's writing (no style, no compile) */
+  goalsOnly?: boolean
+  /** not a feed itself: one is connected for each of these (GitHub: each repository, github:<owner>/<repo>) */
+  each?: string
   /** what the machine must allow first, or undefined when it can read now */
   problem(): string | undefined
   read(opts: ReadOptions): Promise<ReadResult>
@@ -115,6 +119,8 @@ export interface FeedSettings extends FeedCursor {
   every?: number
   /** what agents may do with it, as set on the machine that holds its sign-in: read, drafts or full */
   mode?: string
+  /** the goal what it brings is about, and that goal's state; left out, the goal step finds where each piece belongs */
+  goal?: {key: string; state: string}
   /** true after hwai feed:disconnect: nothing syncs, and the cursor stays so a later connect resumes from it */
   disconnected?: boolean
 }

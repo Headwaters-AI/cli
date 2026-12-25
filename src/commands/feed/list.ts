@@ -26,6 +26,7 @@ export default class FeedList extends BaseCommand {
       on = new Map((await connected(client, face.stateId)).map((f) => [f.settings.feed, f.disabled]))
     }
     const feeds = feedTypes().map((t) => ({feed: t.id, title: t.title, from: t.from, medium: t.medium, problem: t.problem() ?? null, mode: modeOf(t.id), modes: modesFor(t),
+      ...(t.each ? {each: t.each} : {}),
       ...(on ? {connected: on.has(t.id), disabled: on.get(t.id) === true} : {})}))
     const coming = COMING.map((c) => ({feed: c.id, title: c.title, why: c.why}))
     if (!this.jsonEnabled()) {

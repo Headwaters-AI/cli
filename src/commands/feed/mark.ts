@@ -58,7 +58,7 @@ export default class FeedMark extends BaseCommand {
       pieces.push(o as Record<string, unknown>)
     }
     const who = `feed:${t.id}`
-    const lines = pieces.map((e) => JSON.stringify({...e, feed: t.id, goals: goalsOf(t.id), trust: trustOf(t)}))
+    const lines = pieces.map((e) => JSON.stringify({...e, feed: t.id, goals: goalsOf(t.id), trust: trustOf(t), ...(s.goal ? {goal: s.goal} : {})}))
     const evidence = await writeEvidence(client, face.stateId, t, lines, who)
     const next: FeedSettings = {...s, feed: t.id, imported_through: flags.through, last_pull: new Date().toISOString(),
       counts: {...(flags.read === undefined ? {} : {read: flags.read}), evidence}}
