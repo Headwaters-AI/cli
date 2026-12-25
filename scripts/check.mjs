@@ -3910,7 +3910,7 @@ await feedPlanApply()
     const r = await j.read({self: 'Me', cursor: {}, exclude: [], since: '2026-01-01T00:00:00Z'})
     eq('helpers: read gives chunks under the feed\'s id, the person named, a cursor and counts',
       [r.chunks.map((c) => [c.feed, c.key, c.messages.map((m) => m.who)]), r.next, r.counts],
-      [[['jsonl', 'jsonl:Sam:2026-12', ['Sam', 'Me']], ['jsonl', 'jsonl:Club:2026-12', ['Ana']]], {imported_through: '2026-12-02T18:00:00Z'}, {messages: 3, yours: 1, conversations: 2}])
+      [[['jsonl', 'jsonl:Sam:2026-12', ['Sam', 'Me']], ['jsonl', 'jsonl:Club:2026-12', ['Ana']]], {imported_through: '2026-12-02T18:00:00Z'}, {read: 3, mine: 1, conversations: 2}])
     eq('helpers: nothing after the cursor', (await j.read({self: 'Me', cursor: r.next, exclude: []})).chunks.length, 0)
     const hits = await j.search({words: ['hut'], limit: 5}, 'Me')
     eq('helpers: search', hits.map((h) => [h.feed, h.conversation.label, h.self]), [['jsonl', 'Sam', true]])
@@ -3956,6 +3956,7 @@ await feedPlanApply()
     eq('github helper: opened, said and closed, oldest first, bots left out, the person named',
       [r.chunks.map((c) => c.key), r.chunks[0].messages.map((m) => [m.who, m.self, m.text.split(':')[0]]), r.next],
       [['github:o/r#7:2026-12'], [['ana', false, 'Opened issue #7'], ['Me', true, 'Looking now'], ['Me', true, 'Closed']], {imported_through: '2026-12-04T10:00:00Z'}])
+    eq('github helper: counts under the names a preview reads', r.counts, {read: 3, mine: 2, conversations: 1})
     eq('github helper: nothing after the cursor', JSON.parse(go(['read'], {self: 'Me', cursor: r.next, exclude: []}).out).chunks.length, 0)
   } finally { fs.rmSync(tmp, {recursive: true, force: true}) }
 }
