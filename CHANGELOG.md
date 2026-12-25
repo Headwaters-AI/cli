@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.27
+
+- `hwai face:test` asks a face you own what its person chose: questions with four options each, one of them the person's. The face picks without being told which.
+- `hwai face:fidelity` shows how often it is right, 0 to 100, over its latest 100 tests. A face has no score until it has answered 100, and guessing scores 25.
+- `hwai face:trust` sets how far your agents may rely on a face: `none`, `some` or `full`. Every face starts at `none`. `face:get` shows a face's trust and fidelity.
+- The older `face:fidelity:*` commands, which scored a face out of 10, are gone.
+
 ## 0.3.26
 
 - `hwai state:propose --target <state id>` holds a proposal in your own state for another state you can write, such as a team's. Accepting it (`state:proposals --accept`) writes it there in one step. A key that state already has is refused before anything is written.
