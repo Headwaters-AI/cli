@@ -20,6 +20,7 @@ export interface ProofPremise {
   truth?: string | null
   p?: number | null
   await?: string | null
+  await_from?: string | null
   tasked_to?: string | null
   next_to_try?: string | null
   children?: string[] | null
@@ -207,7 +208,10 @@ export function waiting(premises: ProofPremise[], all: ProofPremise[] = premises
   const out: string[] = []
   for (const p of premises) {
     if (!p.await || p.await === 'none' || p.truth !== 'open') continue
-    if (p.await === 'human' || p.await === 'authority') {
+    // a day still to come: there is nothing to do about it yet
+    if (p.await_from && Date.parse(p.await_from) > Date.now()) {
+      out.push(`${p.await_from.slice(0, 10)} on ${named(p)}`)
+    } else if (p.await === 'human' || p.await === 'authority') {
       out.push(`an authority on ${named(p)}`)
     } else if (p.await === 'environment') {
       out.push(`environment on ${named(p)}`)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.28
+
+- `--await-from <date>` on `state:add` and `state:edit` says when there is something to do about what a premise waits on. Until then it is waiting, not blocked. `none` clears it, and so does a new `--await`.
+- `hwai state:inbox` lists those under "Waiting, nothing to do yet", each with its date, and moves it to "Blocked on you" when the date comes.
+
 ## 0.3.27
 
 - `hwai face:test` asks a face you own what its person chose: questions with four options each, one of them the person's. The face picks without being told which.
