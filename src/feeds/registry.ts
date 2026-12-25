@@ -6,6 +6,7 @@ import {sessions} from './sessions.js'
 import {files} from './files.js'
 import {github, githubType} from './github.js'
 import {signal} from './signal.js'
+import {asker, readerOf} from './connectors.js'
 import {findHelpers, helperFeed, type Helper} from './helpers.js'
 import type {FeedType} from './types.js'
 
@@ -37,19 +38,23 @@ export const COMING = [
 
 /**
  * A connector feed (#2578): an MCP connector the person already uses in their agent app (Gmail, Calendar, Slack),
- * named connector:<server>. This CLI never reads it: the agent reads it through the connector on the feed's
- * schedule and records what it read with hwai feed:mark. Its record is kept like any feed's, on the face's state.
+ * named connector:<server>. This CLI holds no sign-in to it. One it has a reader for (feeds/connectors.ts) is
+ * pulled like any feed, from the answers the harness hands in; any other is read by the person's agent, which
+ * records what it read with hwai feed:mark. Its record is kept like any feed's, on the face's state.
  */
 export const CONNECTOR_RE = /^connector:([A-Za-z0-9_.-]{1,80})$/
 export function connectorType(id: string): FeedType | undefined {
   const m = CONNECTOR_RE.exec(id)
   if (!m) return undefined
+  const r = readerOf(m[1]!)
   const name = m[1]!.replace(/^claude_ai_/, '').replace(/^plugin_[^_]+_/, '').replace(/_/g, ' ')
   return {
     // its writing is mail when the connector is a mail service's, else messages
     id, title: `${name} connector`, from: `the ${name} connector`, medium: /mail|outlook/i.test(name) ? 'email' : 'text message',
     problem: () => undefined,
-    async read() {
+    ...(r ? {medium: r.medium, ...(r.as ? {replaces: r.as} : {}), ...(r.goalsOnly ? {goalsOnly: true} : {})} : {}),
+    async read(opts) {
+      if (r) return r.read(asker(opts.given ?? []), opts)
       throw new Error(`${name} is read by your agent through its connector, not by hwai: it records what it read with hwai feed:mark ${id}.`)
     },
   }

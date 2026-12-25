@@ -4234,6 +4234,39 @@ exit 0
       const R = await import('../dist/feeds/registry.js')
       eq('connector feeds: mail is email, others messages', ['connector:claude_ai_Gmail', 'connector:outlook_mail', 'connector:claude_ai_Notion'].map(id => R.connectorType(id)?.medium),
         ['email', 'email', 'text message'])
+      // a connector read from the answers the harness hands in: it asks for calls until it has them all
+      const pullIt = async (id, opts, answer) => {
+        const given = [], rounds = []
+        for (let i = 0; i < 10; i++) {
+          try { return {r: await R.connectorType(id).read({self: 'Ada', cursor: {}, exclude: [], ...opts, given}), rounds} } catch (e) {
+            if (!e.calls) throw e
+            rounds.push(e.calls.map((c) => c.tool + (c.args.pageToken ? '+' : '')))
+            for (const c of e.calls) given.push({args: c.args, tool: c.tool, result: answer(c)})
+          }
+        }
+      }
+      const at = (d) => String(Date.parse(d))
+      const mails = {t1: [{id: 'a', internalDate: at('2026-12-10T10:00:00Z'), labelIds: ['INBOX'], sender: 'sam@x.com', addressDisplayNames: [{displayName: 'Sam', emailAddress: 'sam@x.com'}], subject: 'Re: Oven', plaintextBody: 'Shall we order it?\n\nLe lun. 7 déc. 2026 à 09:00, Ada <ada@x.com> a\nécrit :\n\n> old words'},
+        {id: 'b', internalDate: at('2026-12-11T10:00:00Z'), labelIds: ['SENT'], sender: 'ada@x.com', subject: 'Re: Oven', plaintextBody: 'Yes, order it.\n\nOn Thu, Dec 10, 2026 at 10:00 AM Sam <sam@x.com> wrote:\n> Shall we order it?'}],
+        t2: [{id: 'c', internalDate: at('2026-12-12T10:00:00Z'), labelIds: ['SENT'], sender: 'ada@x.com', subject: 'Shed', plaintextBody: 'The shed is dry.'},
+          {id: 'd', internalDate: at('2026-12-12T11:00:00Z'), labelIds: ['INBOX'], sender: 'no-reply@shop.com', subject: 'Shed', plaintextBody: 'Your order'}]}
+      const gm = (c) => c.tool === 'search_threads' ? (c.args.pageToken ? {threads: [{id: 't2'}]} : {threads: [{id: 't1'}], nextPageToken: 'p2'}) : {messages: mails[c.args.threadId]}
+      const g = await pullIt('connector:claude_ai_Gmail', {since: '2026-12-01T00:00:00Z'}, gm)
+      eq('connector gmail: asks page by page, then for every thread at once', g.rounds, [['search_threads'], ['search_threads+'], ['get_thread', 'get_thread']])
+      eq('connector gmail: each message in its own words, quoted history cut in English and French', g.r.chunks.map((c) => [c.key, c.title, c.messages.map((m) => [m.who, m.self, m.text])]),
+        [['gmail:t1', 'Oven', [['Sam', false, 'Shall we order it?'], ['Ada', true, 'Yes, order it.']]], ['gmail:t2', 'Shed', [['Ada', true, 'The shed is dry.']]]])
+      eq('connector gmail: the cursor is the newest sent message', g.r.next.imported_through, '2026-12-12T10:00:00.000Z')
+      eq('connector gmail: a cursor an agent marked (a time, no position) is gone on from', (await pullIt('connector:claude_ai_Gmail', {since: '2026-12-01T00:00:00Z', cursor: {imported_through: '2026-12-11T12:00:00Z'}}, gm)).r.chunks.map((c) => c.key), ['gmail:t2'])
+      eq('connector gmail: it takes the place of our own feed; calendar takes none and informs goals only', ['connector:claude_ai_Gmail', 'connector:claude_ai_Google_Calendar'].map((x) => [R.connectorType(x).replaces, !!R.connectorType(x).goalsOnly]), [['gmail', false], [undefined, true]])
+      const soon = (n, h = 9) => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + n, h)).toISOString()
+      const evs = [-7, 7, 14].map((n) => ({id: `s_${n}`, recurringEventId: 's', summary: 'Choir', updated: '2026-12-01T00:00:00Z', start: {dateTime: soon(n)}, end: {dateTime: soon(n, 10)}}))
+        .concat([{id: 'x', summary: 'Oven fitted', updated: '2026-12-05T00:00:00Z', location: 'Bakery', description: '<b>Bring</b> keys', start: {date: soon(3).slice(0, 10)}, end: {date: soon(4).slice(0, 10)}, attendees: [{self: true, responseStatus: 'needsAction'}, {email: 'sam@nowhere.example', displayName: 'Sam'}]}])
+      const cal = (c) => c.tool === 'list_calendars' ? {calendars: [{id: 'ada@x.com', summary: 'Ada'}, {id: 'en.uk#holiday@group.v.calendar.google.com', summary: 'Holidays'}]} : {events: evs}
+      const k = await pullIt('connector:claude_ai_Google_Calendar', {since: soon(-30)}, cal)
+      const said = k.r.chunks.flatMap((c) => c.messages)
+      eq('connector calendar: holidays left out, a series once and by its next occurrence', [k.rounds, said.length, k.r.counts.read, said.find((m) => /Choir/.test(m.text)).at.slice(0, 10)], [[['list_calendars'], ['list_events']], 2, 2, soon(7).slice(0, 10)])
+      eq('connector calendar: where, who and the notes', /^Oven fitted: .*\(you have not answered\)\. At Bakery\. With Sam\. Notes: \s*Bring\s+keys$/.test(said.find((m) => /Oven/.test(m.text)).text), true)
+      eq('connector calendar: only what changed since', (await pullIt('connector:claude_ai_Google_Calendar', {cursor: {imported_through: '2026-12-02T00:00:00.000Z'}}, cal)).r.chunks.flatMap((c) => c.messages).length, 1)
     }
     eq('staleness: twice the interval, at least a day', [300, 3600, 4 * 3600, 12 * 3600, 86400, 7 * 86400].map(L2.staleness),
       [86400, 86400, 86400, 86400, 172800, 1209600])

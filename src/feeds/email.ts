@@ -99,6 +99,7 @@ export function stripHtml(t: string): string {
 const DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
 const QUOTES: RegExp[] = [
   new RegExp(`^[ \\t]*On\\s+${DAY}\\w*\\b[\\s\\S]{0,400}?\\bwrote:`, 'im'),
+  /^[ \t]*Le\s[^\n]{0,200}(?:\n[^\n]{0,200}){0,2}\ba\s+écrit\s*:/im,
   /^\s*Begin forwarded message:\s*$/im,
   /^-{2,}\s*Forwarded message\s*-{2,}/im,
   /^-{2,}\s*Original Message\s*-{2,}/im,
@@ -141,7 +142,7 @@ export interface Parsed {
   bulk: boolean
 }
 
-const NOREPLY = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?|mailer-daemon|postmaster|bounces?|alerts?)\b/i
+export const NOREPLY = /^(?:no[-_.]?reply|do[-_.]?not[-_.]?reply|notifications?|mailer-daemon|postmaster|bounces?|alerts?)\b/i
 
 /** Mail a person did not write to this reader: a list, a notice, an automatic reply. */
 export function isBulk(h: Headers, from: Address | undefined): boolean {
