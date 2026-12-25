@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// A feed helper for GitHub: the issues and pull requests of the repositories you add, and what people say on them.
+// It reads through the GitHub CLI (`gh`) with your own sign-in, and never writes to GitHub.
+//   hwai-feed-github add <owner>/<repo>     hwai-feed-github remove <owner>/<repo>     hwai-feed-github list
+// Copy it to ~/.headwaters/feeds/, make it executable, and `hwai feed:list` shows the feed "github".
+// The protocol is in hwai's README (Feed helpers).
+const { spawnSync } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const FILE = process.env.HWAI_FEED_GITHUB || path.join(os.homedir(), '.headwaters', 'github-feed.json')
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/
+const answer = (o) => process.stdout.write(JSON.stringify(o))
+const fail = (error) => { answer({ error }); process.exit(1) }
+
+function repos() {
+  try { return (JSON.parse(fs.readFileSync(FILE, 'utf8')).repos ?? []).filter((r) => REPO.test(r)) } catch { return [] }
+}
+function save(list) {
+  fs.mkdirSync(path.dirname(FILE), { recursive: true })
+  fs.writeFileSync(FILE, JSON.stringify({ repos: list }, null, 2) + '\n', { mode: 0o600 })
+}
+// arguments go to gh as a list, never through a shell
+function gh(args, timeout = 60_000) {
+  const r = spawnSync(process.env.HWAI_GH || 'gh', args, { encoding: 'utf8', timeout, maxBuffer: 64 * 1024 * 1024 })
+  if (r.error && r.error.code === 'ENOENT') throw new Error('Install the GitHub CLI (gh), then sign in with: gh auth login')
+  if (r.error || r.status !== 0) throw new Error((r.stderr || String(r.error ?? 'gh failed')).trim().split('\n')[0].slice(0, 200))
+  return r.stdout
+}
+const pages = (url) => JSON.parse(gh(['api', '--paginate', '--slurp', url])).flat()
+
+/** Everything said on a repository's issues after `after`, as messages: opened, comments, closed. */
+function said(repo, after, me) {
+  const since = new Date(after || 0).toISOString()
+  const q = `since=${since}&per_page=100&sort=updated&direction=asc`
+  const issues = pages(`repos/${repo}/issues?state=all&${q}`)
+  const titles = new Map(issues.map((i) => [i.number, i]))
+  const out = []
+  const put = (n, id, at, who, text) => {
+    const i = titles.get(n)
+    const kind = i?.pull_request ? 'Pull request' : 'Issue'
+    if (text && at) out.push({ repo, n, title: `${repo}#${n}${i ? ` ${i.title}` : ''}`, kind, id, at, self: who === me, who: who ?? 'someone', text })
+  }
+  for (const i of issues) {
+    const kind = i.pull_request ? 'pull request' : 'issue'
+    const on = (i.assignees ?? []).map((a) => a.login)
+    put(i.number, `${repo}#${i.number}`, i.created_at, i.user?.login,
+      `Opened ${kind} #${i.number}: ${i.title}${on.length ? ` (assigned to ${on.join(', ')})` : ''}\n${(i.body ?? '').slice(0, 4000)}`.trim())
+    if (i.closed_at) {
+      const word = i.pull_request ? (i.pull_request.merged_at ? 'Merged' : 'Closed without merging') : i.state_reason === 'not_planned' ? 'Closed as not planned' : 'Closed'
+      put(i.number, `${repo}#${i.number}:closed:${i.closed_at}`, i.closed_at, i.closed_by?.login, `${word}: ${kind} #${i.number}, ${i.title}`)
+    }
+  }
+  for (const c of pages(`repos/${repo}/issues/comments?${q}`)) {
+    const n = Number(String(c.issue_url).split('/').pop())
+    put(n, `${repo}#${n}:${c.id}`, c.created_at, c.user?.login, (c.body ?? '').slice(0, 4000))
+  }
+  return out.filter((m) => Date.parse(m.at) > after && !/\[bot\]$/.test(m.who))
+}
+
+const [verb, arg] = process.argv.slice(2)
+if (['add', 'remove', 'list'].includes(verb)) {
+  if (verb !== 'list' && !REPO.test(arg ?? '')) { console.error(`${verb} takes <owner>/<repo>.`); process.exit(1) }
+  const had = repos()
+  if (verb === 'add') {
+    try { gh(['api', `repos/${arg}`, '--jq', '.full_name']) } catch (e) { console.error(`Cannot read ${arg}: ${e.message}`); process.exit(1) }
+    if (!had.some((r) => r.toLowerCase() === arg.toLowerCase())) save([...had, arg])
+  }
+  if (verb === 'remove') save(had.filter((r) => r.toLowerCase() !== arg.toLowerCase()))
+  console.log(repos().join('\n') || 'No repositories.')
+  process.exit(0)
+}
+let input = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (d) => { input += d })
+process.stdin.on('end', () => {
+  const req = input.trim() ? JSON.parse(input) : {}
+  const list = repos()
+  if (verb === 'describe') {
+    let problem = list.length ? null : 'No repository added yet: hwai-feed-github add <owner>/<repo>'
+    if (!problem) try { gh(['auth', 'token'], 5_000) } catch (e) { problem = /Install/.test(e.message) ? e.message : 'Sign in to GitHub first: gh auth login' }
+    return answer({ title: 'GitHub', from: list.length ? `issues and pull requests of ${list.join(', ')}` : 'issues and pull requests', medium: 'chat', can: ['read'], ...(problem ? { problem } : {}) })
+  }
+  if (verb !== 'read') return fail(`This helper cannot ${verb}.`)
+  if (!list.length) return fail('No repository added yet: hwai-feed-github add <owner>/<repo>')
+  try {
+    const me = gh(['api', 'user', '--jq', '.login']).trim()
+    // after the cursor, not before the first pull's window, oldest first, at most `limit`
+    const after = Math.max(Date.parse(req.cursor?.imported_through ?? '') || 0, (Date.parse(req.since ?? '') || 0) - 1)
+    const exclude = new Set((req.exclude ?? []).map((x) => String(x).toLowerCase()))
+    let picked = list.filter((r) => !exclude.has(r.toLowerCase())).flatMap((r) => said(r, after, me))
+      .filter((m) => !exclude.has(`${m.repo}#${m.n}`.toLowerCase()))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+    if (req.limit && picked.length > req.limit) {
+      // never stop between two of the same moment: the next read starts after it
+      const last = picked[req.limit - 1].at
+      picked = picked.filter((m, i) => i < req.limit || m.at === last)
+    }
+    const chunks = new Map()
+    for (const m of picked) {
+      const key = `github:${m.repo}#${m.n}:${m.at.slice(0, 7)}`
+      if (!chunks.has(key)) chunks.set(key, { key, title: m.title, medium: 'chat', solo: false, messages: [] })
+      chunks.get(key).messages.push({ id: m.id, at: m.at, self: m.self, who: m.self ? req.self : m.who, text: m.text })
+    }
+    const last = picked[picked.length - 1]
+    return answer({ chunks: [...chunks.values()], next: last ? { imported_through: last.at } : (req.cursor ?? {}),
+      counts: { messages: picked.length, yours: picked.filter((m) => m.self).length, conversations: chunks.size } })
+  } catch (e) { return fail(e.message) }
+})
