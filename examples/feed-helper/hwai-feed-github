@@ -105,6 +105,6 @@ process.stdin.on('end', () => {
     }
     const last = picked[picked.length - 1]
     return answer({ chunks: [...chunks.values()], next: last ? { imported_through: last.at } : (req.cursor ?? {}),
-      counts: { messages: picked.length, yours: picked.filter((m) => m.self).length, conversations: chunks.size } })
+      counts: { read: picked.length, mine: picked.filter((m) => m.self).length, conversations: chunks.size } })
   } catch (e) { return fail(e.message) }
 })
