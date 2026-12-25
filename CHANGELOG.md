@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.30
+
+- Gmail and Google Calendar connectors sync like any feed. hwai says which calls it needs (`hwai feed:pull connector:claude_ai_Gmail --plan --given -`), and the app that holds the connector makes them. Nothing handed in is written to disk.
+- Connecting the Gmail connector keeps the settings of an earlier `gmail` feed and goes on from where it had read to.
+- A calendar informs your goals only. A repeating event counts once.
+- Quoted history is now also cut from replies written in a French mail app.
+
 ## 0.3.29
 
 - GitHub is a feed for each repository: `hwai feed:connect github:<owner>/<repo>` reads its issues, pull requests and comments with your `gh` sign-in. `hwai feed:repos` lists the ones you can see. It informs your goals and never your face.
