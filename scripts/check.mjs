@@ -61,7 +61,7 @@ import {decisionModelError} from '../dist/routing.js'
 import {publicJob, autoTrigger, reportWarnings, jobFailureMessage, servedBy, styleCreditRefusal} from '../dist/style.js'
 import {pollCompileProgress, pollUntilPaused} from '../dist/poll.js'
 import {childPath} from '../dist/paths.js'
-import {score10} from '../dist/fidelity.js'
+import {fidelityWords} from '../dist/facetests.js'
 import {resultLines, benchmarkHint} from '../dist/benchmark.js'
 import {parseWeightedDependsOn, entryText, refText, messageWho} from '../dist/conversation.js'
 import {formatOf, stateRefProblem, FACE_STATE} from '../dist/foreman.js'
@@ -1499,78 +1499,66 @@ await duplicateTopup()
 eq('compile cost: small says nothing', compileCostNote(20_000, 25), undefined)
 eq('compile cost: large names the price', /about \$2\.50 on credits \(\$25 per million/.test(compileCostNote(100_000, 25) ?? ''), true)
 
-// --- fidelity: a whole run through the real commands ---------------------------
-async function fidelityFlow() {
+// --- a face's tests, fidelity and trust, through the real commands -------------
+async function faceTestsFlow() {
   const bodies = []
-  const turns = []
+  let trust = 'none'
+  let kept = 0
   const srv = http.createServer((req, res) => {
     let b = ''
     req.on('data', (c) => { b += c })
     req.on('end', () => {
       const send = (status, body) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
       const body = b ? JSON.parse(b) : {}
-      bodies.push(`${req.method} ${req.url} ${b}`)
-      const done = turns.filter((t) => t.pick).length >= 2
-      const run = () => ({object: 'fidelity_run', run_id: 'r1', alias: 'ana', status: done ? 'done' : 'active', competitor: 'gpt-x', competitor_texts: 3,
-        turns_total: 2, turns_done: turns.filter((t) => t.pick).length, score: done ? 1.7 : null, score_so_far: turns.reduce((a, t) => a + (t.score ?? 0), 0),
-        next: done ? null : turns.length && !turns[turns.length - 1].pick ? {turn: turns.length, awaiting: 'choice'} : {turn: turns.length + 1, awaiting: 'message'},
-        thread_id: null, turns: turns.map((t) => ({...t, ...(done ? {face: 'a'} : {})}))})
-      if (req.url === '/v1/faces/ana/fidelity') return send(201, {...run(), estimated_usd: 0.12})
-      if (req.url === '/v1/faces/bare/fidelity') return send(422, {detail: {error_code: 'fidelity_nothing_compiled', message: "'bare' has nothing compiled yet."}})
-      if (req.url === '/v1/fidelity/r1/turns') {
-        if (body.message === 'slow') return send(200, {detail: 'the face could not answer', error: {message: 'the face could not answer', type: 'api_error', code: '502', status: 502}})
-        turns.push({n: turns.length + 1, message: body.message, answers: {a: 'A-text', b: 'B-text'}})
-        return send(200, {object: 'fidelity_turn', run_id: 'r1', turn: turns.length, answers: {a: 'A-text', b: 'B-text'}})
+      bodies.push([req.method, req.url, body])
+      const row = (t, n) => ({id: `t${n}`, source: null, created_at: null, ...t, pick: n % 2 ? t.answer : (t.answer + 1) % 4, right: n % 2 === 1})
+      if (req.url === '/v1/faces/ana/tests' && req.method === 'POST') {
+        if (body.tests.some((t) => t.question === 'old')) return send(409, {detail: 'this face has already been asked: tests 0.'})
+        kept += body.tests.length
+        return send(200, {object: 'list', data: body.tests.map(row), fidelity: null, fidelity_tests: kept})
       }
-      const m = /^\/v1\/fidelity\/r1\/turns\/(\d+)\/choice$/.exec(req.url)
-      if (m) {
-        const t = turns[Number(m[1]) - 1]
-        Object.assign(t, {pick: body.pick, correction: body.correction ?? null, score: body.correction ? 0.7 : 1})
-        const fin = turns.filter((x) => x.pick).length >= 2
-        return send(200, {object: 'fidelity_choice', run_id: 'r1', turn: t.n, score: t.score, score_so_far: turns.reduce((a, x) => a + (x.score ?? 0), 0), done: fin, ...(fin ? {fidelity: 1.7} : {})})
-      }
-      if (req.url === '/v1/fidelity/r1') return send(200, run())
-      if (req.url === '/v1/fidelity/r1/save-thread') return send(200, {object: 'fidelity_thread', run_id: 'r1', thread_id: 't9', created: true})
-      send(404, {detail: {error_code: 'fidelity_run_not_found', message: 'No such fidelity run.'}})
+      if (req.url === '/v1/faces/ana/tests?limit=10') return send(200, {object: 'list', data: [row({question: 'Who leads?', options: ['a1', 'b1', 'c1', 'd1'], answer: 2}, 0)], fidelity: 72.6, fidelity_tests: 100})
+      if (req.url === '/v1/faces/ana' && req.method === 'PATCH') { trust = body.trust; return send(200, {alias: 'ana'}) }
+      if (req.url.split('?')[0] === '/v1/faces/ana') return send(200, {alias: 'ana', uid: 'u1', name: 'Ana', owned_by: 'me', trust, fidelity: null, fidelity_tests: 43})
+      send(404, {detail: 'Not Found'})
     })
   })
   await new Promise((r) => srv.listen(0, r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err?.code ?? 0, out: stdout + stderr})))
+  const file = (name, v) => { const f = path.join(home, name); fs.writeFileSync(f, typeof v === 'string' ? v : JSON.stringify(v)); return f }
+  const t = (q) => ({question: q, options: ['w', 'x', 'y', 'z'], answer: 1})
   try {
     const g = await run(['causes', 'ana'])
     eq('causes is removed', [g.code !== 0, /not found/i.test(g.out)], [true, true])
-    let r = await run(['face:fidelity:start', 'ana'])
-    eq('face:fidelity:start names the next step', /run:\s+r1[\s\S]*face:fidelity:turn r1 -m/.test(r.out), true)
-    r = await run(['face:fidelity:start', 'bare'])
-    eq('fidelity:start: nothing compiled gets a hint', /Add a source with: hwai face:compile bare --file/.test(r.out), true)
-    r = await run(['face:fidelity:turn', 'r1', '-m', 'slow'])
-    eq('fidelity:turn: a held refusal is an error', [r.code, /HTTP 502: the face could not answer/.test(r.out)], [2, true])
-    r = await run(['face:fidelity:turn', 'r1', '-m', 'hello'])
-    eq('face:fidelity:turn prints both answers', /a:\nA-text\n\nb:\nB-text/.test(r.out), true)
-    r = await run(['face:fidelity:pick', 'r1', 'a'])
-    eq('face:fidelity:pick finds the open turn', bodies.some((x) => x.startsWith('POST /v1/fidelity/r1/turns/1/choice {"pick":"a"}')), true)
-    r = await run(['face:fidelity:pick', 'r1', 'b'])
-    eq('face:fidelity:pick before a message says so', /Turn 2 has no answers to pick from yet/.test(r.out), true)
-    await run(['face:fidelity:turn', 'r1', '-m', 'again'])
-    r = await run(['face:fidelity:pick', 'r1', 'b', '--correction', 'what I would say'])
-    eq('face:fidelity:pick sends the correction', bodies.some((x) => x.includes('/turns/2/choice {"pick":"b","correction":"what I would say"}')), true)
-    eq('fidelity:pick: the final score', /Finished\. Fidelity: 1\.7 out of 10/.test(r.out), true)
-    r = await run(['face:fidelity:get', 'r1'])
-    eq('face:fidelity:get reveals the face once done', /turn 1: picked a, the face, accepted, scored 1\n\s+turn 2: picked b, the competitor, corrected, scored 0\.7/.test(r.out), true)
-    r = await run(['face:fidelity:save-thread', 'r1'])
-    eq('face:fidelity:save-thread names the compile', /Saved as thread t9\nCompile it into the face: hwai face:thread:make t9/.test(r.out), true)
-    r = await run(['face:fidelity:run', 'ana'])
-    eq('face:fidelity:run needs a terminal', /needs a person at a terminal/.test(r.out), true)
+    let r = await run(['face:test', 'ana', '--file', file('a.json', Array.from({length: 23}, (_, n) => t(`q${n}`)))])
+    eq('face:test sends ten at a time', bodies.map((x) => x[2].tests.length), [10, 10, 3])
+    eq('face:test counts and says what is still needed', /11 of 23 right\.\nfidelity: not known yet: 23 of 100 tests answered/.test(r.out), true)
+    r = await run(['face:test', 'ana', '--file', file('b.json', [...Array.from({length: 10}, (_, n) => t(`r${n}`)), t('old')])])
+    eq('face:test: a refused batch keeps the one before', [r.code, /on tests 10 to 10.*already been asked.*first 10 were/.test(r.out.replace(/[\s›]+/g, ' '))], [2, true])
+    r = await run(['face:test', 'ana', '--file', file('c.json', 'not json')])
+    eq('face:test: an unreadable file', [r.code, /Could not read the tests/.test(r.out)], [2, true])
+    r = await run(['face:test', 'ana', '--file', file('d.json', [])])
+    eq('face:test: an empty list', r.code, 2)
+    r = await run(['face:fidelity', 'ana'])
+    eq('face:fidelity shows the share and what it missed', /fidelity: 73% \([\s\S]*✕ Who leads\?\n\s+chose:\s+c1\n\s+picked: d1/.test(r.out), true)
+    r = await run(['face:trust', 'ana'])
+    eq('face:trust reads', /ana: none: agents leave this face alone/.test(r.out), true)
+    r = await run(['face:trust', 'ana', 'some'])
+    eq('face:trust sets', [trust, /ana: some: it learns every night/.test(r.out)], ['some', true])
+    r = await run(['face:trust', 'ana', 'lots'])
+    eq('face:trust refuses another word', [r.code, trust], [2, 'some'])
+    r = await run(['face:get', 'ana'])
+    eq('face:get shows trust and progress', /trust:\s+some\nfidelity:\s+not known yet: 43 of 100/.test(r.out), true)
   } finally {
     srv.close()
     fs.rmSync(home, {recursive: true, force: true})
   }
 }
-await fidelityFlow()
+await faceTestsFlow()
 
-eq('fidelity score: one place', [score10(7), score10(7.25), score10(null)], ['7', '7.3', '-'])
+eq('fidelity in words: one place', [fidelityWords(72.6, 100).slice(0, 3), fidelityWords(0, 100).slice(0, 2), fidelityWords(null, null)], ['73%', '0%', 'not known yet: 0 of 100 tests answered'])
 
 // --- benchmark: the result, in plain lines -------------------------------------
 eq(

@@ -68,7 +68,7 @@ hwai face:upload                    # store a document or a thread on a face wit
 hwai face:doc:create / list / get / edit / make / pause / reset / delete
 hwai face:thread:create / list / get / edit / message / replace / make / pause / reset / delete
 hwai face:style:upload / make / status / versions / revert / delete
-hwai face:fidelity:start / turn / pick / get / run / save-thread
+hwai face:test / fidelity / trust    # ask a face what its person chose, how often it is right, and how far agents may rely on it
 hwai face:benchmark:start / get / list
 hwai face:avatar:list / get / make / upload / delete
 hwai face:tag:add / list / remove / set / all

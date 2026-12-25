@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {resolveBaseUrl} from '../../config.js'
 import {HwAPIError} from '../../client.js'
-import {score10} from '../../fidelity.js'
+import {fidelityWords} from '../../facetests.js'
 import {faceStyles, renameFaceFields, resolveFace, isMeAlias, ME_MISSING, seg, shownFace} from '../../utils.js'
 
 interface FaceObject {
@@ -24,10 +24,11 @@ interface FaceObject {
   specialty?: string | null
   /** Last change to the face itself, not to its compiled material. */
   updated_at?: string | null
-  /** The latest fidelity score out of 10, its owner only. A new run replaces it. */
+  /** How often it picks what its person chose, 0 to 100, over its latest 100 tests; its owner only. */
   fidelity?: number | null
-  fidelity_at?: string | null
-  fidelity_competitor?: string | null
+  fidelity_tests?: number | null
+  /** How far its owner lets agents rely on it; its owner only. */
+  trust?: 'none' | 'some' | 'full' | null
   /** Counters, present only when asked for with --include usage. */
   usage?: Record<string, number> | null
 }
@@ -128,11 +129,8 @@ export default class FaceGet extends BaseCommand {
       // The media it has a built style for, which chat can be asked for.
       const media = faceStyles(f)
       if (media.length > 0) this.log(`styles:    ${media.join(', ')}  (chat uses one when a request asks for that medium)`)
-      if (typeof f.fidelity === 'number') {
-        const against = f.fidelity_competitor ? ` against ${f.fidelity_competitor}` : ''
-        const when = f.fidelity_at ? `, ${f.fidelity_at.slice(0, 10)}` : ''
-        this.log(`fidelity:  ${score10(f.fidelity)} out of 10${against}${when}`)
-      }
+      if (f.trust) this.log(`trust:     ${f.trust}`)
+      if (typeof f.fidelity_tests === 'number') this.log(`fidelity:  ${fidelityWords(f.fidelity, f.fidelity_tests)}`)
       // Counters only arrive when asked for, so their absence says nothing.
       if (f.usage && Object.keys(f.usage).length > 0) {
         const u = f.usage
