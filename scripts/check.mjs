@@ -3921,6 +3921,38 @@ await feedPlanApply()
   }
 }
 
+// ---------- the GitHub feed helper, against a stand-in gh ----------
+{
+  const os = await import('node:os')
+  const {spawnSync} = await import('node:child_process')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-ghfeed-'))
+  try {
+    const bin = path.join(tmp, 'hwai-feed-github'), gh = path.join(tmp, 'gh')
+    fs.copyFileSync(new URL('../examples/feed-helper/hwai-feed-github', import.meta.url), bin)
+    fs.chmodSync(bin, 0o755)
+    const issue = {number: 7, title: 'It is silent', body: 'No error shown', created_at: '2026-12-02T10:00:00Z', user: {login: 'ana'}, assignees: [{login: 'me1'}], closed_at: '2026-12-04T10:00:00Z', closed_by: {login: 'me1'}, state_reason: 'completed'}
+    const comments = [
+      {id: 1, issue_url: 'https://api.github.com/repos/o/r/issues/7', created_at: '2026-12-03T10:00:00Z', user: {login: 'me1'}, body: 'Looking now'},
+      {id: 2, issue_url: 'https://api.github.com/repos/o/r/issues/7', created_at: '2026-12-03T11:00:00Z', user: {login: 'x[bot]'}, body: 'noise'},
+    ]
+    fs.writeFileSync(path.join(tmp, 'i.json'), JSON.stringify([[issue]]))
+    fs.writeFileSync(path.join(tmp, 'c.json'), JSON.stringify([comments]))
+    fs.writeFileSync(gh, `#!/bin/sh\ncase "$*" in *"api user"*) echo me1;; *issues/comments*) cat "${tmp}/c.json";; *issues*) cat "${tmp}/i.json";; *) echo ok;; esac\n`, {mode: 0o755})
+    const go = (args, req) => {
+      const r = spawnSync(process.execPath, [bin, ...args], {input: JSON.stringify(req ?? {}), encoding: 'utf8', env: {...process.env, HWAI_GH: gh, HWAI_FEED_GITHUB: path.join(tmp, 'g.json')}})
+      return {code: r.status, out: r.stdout.trim()}
+    }
+    eq('github helper: says what is missing before a repository is added', /No repository added/.test(JSON.parse(go(['describe']).out).problem), true)
+    eq('github helper: only owner/repo is taken', go(['add', 'x;ls']).code, 1)
+    eq('github helper: add', [go(['add', 'o/r']).out, JSON.parse(go(['describe']).out).problem], ['o/r', undefined])
+    const r = JSON.parse(go(['read'], {self: 'Me', cursor: {}, exclude: []}).out)
+    eq('github helper: opened, said and closed, oldest first, bots left out, the person named',
+      [r.chunks.map((c) => c.key), r.chunks[0].messages.map((m) => [m.who, m.self, m.text.split(':')[0]]), r.next],
+      [['github:o/r#7:2026-12'], [['ana', false, 'Opened issue #7'], ['Me', true, 'Looking now'], ['Me', true, 'Closed']], {imported_through: '2026-12-04T10:00:00Z'}])
+    eq('github helper: nothing after the cursor', JSON.parse(go(['read'], {self: 'Me', cursor: r.next, exclude: []}).out).chunks.length, 0)
+  } finally { fs.rmSync(tmp, {recursive: true, force: true}) }
+}
+
 // ---------- Signal: writing through signal-cli, linked as one more device ----------
 {
   const os = await import('node:os')
