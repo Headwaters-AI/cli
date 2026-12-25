@@ -7,6 +7,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import {readable, sql} from '../feeds/apple.js'
+import {eventText} from '../feeds/event.js'
 import type {SearchQuery} from '../feeds/search.js'
 import type {ReadOptions} from '../feeds/types.js'
 import {leftOut, matches, serve} from './_serve.js'
@@ -72,32 +73,14 @@ function guests(ids: number[]): Map<number, string[]> {
   return out
 }
 
-const day = (ms: number, allDay: boolean) => new Date(ms).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', ...(allDay ? {timeZone: 'UTC'} : {})})
-const time = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'})
-
 /** An event in a line or two, as the person would say it. */
 function said(e: Row, with_: string[]): string {
-  const all = e.allDay === 1
-  const s = fromApple(e.start)
-  const end = e.end ? fromApple(e.end) : s
-  let when = day(s, all)
-  if (all) {
-    // an all-day event ends at the start of the day after its last
-    const last = end - 86_400_000
-    if (last > s) when += ` to ${day(last, true)}`
-  } else {
-    when += `, ${time(s)}`
-    if (end > s) when += new Date(end).toDateString() === new Date(s).toDateString() ? ` to ${time(end)}` : ` to ${day(end, false)}, ${time(end)}`
-  }
-  const where = [e.place, e.address && e.address !== e.place ? e.address : ''].filter(Boolean).join(', ')
+  const start = fromApple(e.start)
   const unit = ({1: 'day', 2: 'week', 3: 'month', 4: 'year'} as Record<number, string>)[e.freq ?? 0]
-  const repeat = !e.repeats ? '' : unit ? ` (repeats every ${(e.every ?? 1) > 1 ? `${e.every} ${unit}s` : unit})` : ' (repeats)'
-  const parts = [`${e.summary!.trim()}: ${when}${repeat}${e.status === 3 ? ' (cancelled)' : ''}.`]
-  if (where) parts.push(`At ${where.replace(/\s+/g, ' ').trim()}.`)
-  if (with_.length) parts.push(`With ${with_.join(', ')}.`)
-  const notes = (e.notes ?? '').trim()
-  if (notes) parts.push(`Notes: ${notes.slice(0, 1500)}`)
-  return parts.join(' ')
+  return eventText({title: e.summary!, start, end: e.end ? fromApple(e.end) : start, allDay: e.allDay === 1,
+    repeats: !e.repeats ? undefined : unit ? `repeats every ${(e.every ?? 1) > 1 ? `${e.every} ${unit}s` : unit}` : 'repeats',
+    cancelled: e.status === 3, where: [e.place, e.address && e.address !== e.place ? e.address : ''].filter(Boolean).join(', '),
+    with: with_, notes: e.notes ?? ''})
 }
 
 const iso = (s: number) => new Date(fromApple(s)).toISOString()

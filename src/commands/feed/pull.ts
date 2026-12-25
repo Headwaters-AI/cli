@@ -8,6 +8,7 @@ import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
+import {type Given, NeedCalls} from '../../feeds/connectors.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -38,7 +39,7 @@ function readHash(t: FeedType, stateId: string, self: string, settings: FeedSett
 
 export const WAITING = 'Waiting for your agent to sort. Link ChatGPT to sort overnight for free.'
 
-type Mode = {kind: 'pull'} | {kind: 'plan'} | {kind: 'apply'; token: PlanToken; answers: unknown[]; summaries: Record<string, unknown>}
+type Mode = {kind: 'pull'} | {kind: 'plan'} | {kind: 'apply'; token: PlanToken; answers: unknown[]; summaries: Record<string, unknown>; given?: unknown}
 
 export default class FeedPull extends BaseCommand {
   static description =
@@ -71,6 +72,9 @@ export default class FeedPull extends BaseCommand {
     'and a summary for each summarize entry the pull uploads (one routed nowhere may be left out), each answer the JSON ' +
     'its step asks for (or the model\'s raw text). --apply checks the answers as a model\'s are checked and finishes ' +
     'the pull; it refuses a plan the feed has moved past. Keep neither file: both hold your messages.\n\n' +
+    'A connector feed (connector:claude_ai_Gmail) is read through the app that holds the connector: --plan answers ' +
+    '{"calls":[{"tool","args"}]} until it has what it needs. Make each call on the connector, then run --plan ' +
+    'again with --given and every answer so far, as [{"tool","args","result"}]. Hand the same list to --apply as "given".\n\n' +
     '--unattended is for a schedule: it never bills credits. With ChatGPT linked it sorts there (oauth_only); ' +
     'without a link it calls no model, leaves the feed due and its cursor where it was, and says it is waiting for ' +
     'your agent.'
@@ -99,6 +103,7 @@ export default class FeedPull extends BaseCommand {
     limit: Flags.integer({description: 'At most this many items per feed, oldest first (for a first try); the next pull goes on from there.'}),
     plan: Flags.boolean({description: 'Print the sorting work as JSON for your own agent to answer: no model, nothing sent, the cursor stays.', default: false}),
     apply: Flags.string({description: 'Finish a pull with your agent\'s answers to --plan (a file, or - for stdin).'}),
+    given: Flags.string({description: 'With --plan, for a connector feed: the connector\'s answers so far, as JSON [{"tool","args","result"}] (a file, or - for stdin). With --apply they go in the answers, as "given".', dependsOn: ['plan']}),
     unattended: Flags.boolean({description: 'For a scheduled run: never bill credits. Sorts on a linked ChatGPT plan, or waits for your agent.', default: false}),
   }
 
@@ -126,7 +131,18 @@ export default class FeedPull extends BaseCommand {
       if (!Array.isArray(answers.batches)) this.error('--apply: the answers have no "batches" list.')
       const summaries = answers.summaries ?? {}
       if (typeof summaries !== 'object' || Array.isArray(summaries)) this.error('--apply: "summaries" must be an object, by conversation key.')
-      mode = {kind: 'apply', token, answers: answers.batches, summaries: summaries as Record<string, unknown>}
+      mode = {kind: 'apply', token, answers: answers.batches, summaries: summaries as Record<string, unknown>, given: answers.given}
+    }
+    let given: unknown = []
+    if (flags.given !== undefined) {
+      try {
+        given = JSON.parse(flags.given === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.given, 'utf8'))
+      } catch (err) {
+        this.error(`--given: could not read the connector's answers: ${(err as Error).message}`)
+      }
+    } else if (mode.kind === 'apply') given = mode.given ?? []
+    if (!Array.isArray(given) || given.some((g) => typeof g?.tool !== 'string' || !g.args || typeof g.args !== 'object')) {
+      this.error('The connector\'s answers are a list of {"tool", "args", "result"}.')
     }
     const client = this.makeClient(flags)
     let face
@@ -156,13 +172,13 @@ export default class FeedPull extends BaseCommand {
     // asked once, and only when an unattended pull has something to sort
     const linked = () => (link ??= chatgptLinked(client))
     if (mode.kind === 'plan') {
-      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked)
+      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked, given as Given[])
       if (!this.jsonEnabled()) this.log(JSON.stringify(r, null, 2))
       if (!r.ok) process.exitCode = 1
       return r
     }
     const results = []
-    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked))
+    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked, given as Given[]))
     if (!this.jsonEnabled()) for (const r of results) this.log(r.summary)
     // a feed that stopped fails the command, so a caller never builds on a pull that did not happen
     if (results.some((r) => !r.ok)) process.exitCode = 1
@@ -171,7 +187,7 @@ export default class FeedPull extends BaseCommand {
 
   private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
     flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl?: number; limit?: number; unattended: boolean},
-    say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
+    say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>, given: Given[] = []): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
     if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
     if (settings.disabled) {
@@ -185,7 +201,11 @@ export default class FeedPull extends BaseCommand {
     const since = mode.kind === 'apply' ? mode.token.since : new Date(Date.now() - days * 86_400_000).toISOString()
     const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
     const read: ReadResult | Error = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
-      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId}).catch((e: Error) => e)
+      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId, given}).catch((e: Error) => e)
+    // a connector's read that needs more of it: the calls, for the harness that holds the connector to make
+    if (read instanceof NeedCalls && mode.kind === 'plan') {
+      return {feed: t.id, face: face.alias, ok: true, calls: read.calls, summary: `${t.title}: ${read.calls.length} calls to make`}
+    }
     if (read instanceof Error) return {feed: t.id, ok: false, error: read.message, summary: `${t.title}: ${read.message}`}
     const chunks: FeedChunk[] = read.chunks
 

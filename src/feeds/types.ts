@@ -56,6 +56,8 @@ export interface ReadOptions {
   limit?: number
   /** the folders and files the person chose, for a feed that reads paths (Files) */
   paths?: string[]
+  /** a connector's answers, handed in by the harness that holds it (feeds/connectors.ts) */
+  given?: Array<{tool: string; args: Record<string, unknown>; result: unknown}>
   /** a name for what this machine keeps of the feed between pulls: the state's id */
   key?: string
 }
@@ -83,6 +85,8 @@ export interface FeedType {
   goalsOnly?: boolean
   /** not a feed itself: one is connected for each of these (GitHub: each repository, github:<owner>/<repo>) */
   each?: string
+  /** the feed whose place this one takes: connecting it carries that feed's record over (a connector for our own) */
+  replaces?: string
   /** what the machine must allow first, or undefined when it can read now */
   problem(): string | undefined
   read(opts: ReadOptions): Promise<ReadResult>

@@ -85,7 +85,10 @@ export default class FeedConnect extends BaseCommand {
     } catch (err) {
       this.error((err as Error).message)
     }
-    const was = await settingsOf(client, face.stateId, t, true)
+    // a connector that takes the place of one of our feeds goes on from where that feed had read to
+    const own = await settingsOf(client, face.stateId, t, true)
+    const old = !own && t.replaces ? await settingsOf(client, face.stateId, feedType(t.replaces)!, true) : undefined
+    const was = own ?? old
     let paths: string[] | undefined
     if (t.takesPaths) {
       try {
@@ -113,8 +116,8 @@ export default class FeedConnect extends BaseCommand {
     }
     const settings: FeedSettings = {...kept, feed: t.id, window: flags.window, mode,
       exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])], ...(paths ? {paths} : {}), ...(goal ? {goal} : {})}
-    await connect(client, face.stateId, t, settings, every)
-    const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, readable: !problem}
+    await connect(client, face.stateId, t, settings, every ?? old?.every)
+    const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, ...(t.replaces ? {replaces: t.replaces} : {}), readable: !problem}
     if (!this.jsonEnabled()) {
       this.log(`${was ? 'Updated' : 'Connected'} ${t.title} to ${face.alias}. Its ledger is "${feedKey(t)}" on ${face.stateId}.`)
       this.log(`Next: hwai feed:pull ${t.id} --face ${face.alias} --stock (counts only), then without --stock.`)
