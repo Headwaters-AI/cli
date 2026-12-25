@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.29
+
+- GitHub is a feed for each repository: `hwai feed:connect github:<owner>/<repo>` reads its issues, pull requests and comments with your `gh` sign-in. `hwai feed:repos` lists the ones you can see. It informs your goals and never your face.
+- `hwai feed:connect <feed> --goal "<goal>"` says which goal a feed is about; `--goal-state` names a team's.
+- Fixed: a mail thread could stop a sync with "the model could not sort this batch".
+
 ## 0.3.28
 
 - `--await-from <date>` on `state:add` and `state:edit` says when there is something to do about what a premise waits on. Until then it is waiting, not blocked. `none` clears it, and so does a new `--await`.
