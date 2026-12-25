@@ -48,8 +48,9 @@ export default class PremiseAdd extends ReplyCommand {
     description: Flags.string({description: 'What the premise is, in a line.'}),
     said: Flags.string({description: 'An authority\'s words it comes from, as they said them (stored once, linked), or the id (msg_...) of a message of theirs already in the log.'}),
     await: Flags.string({description: 'What it waits on: authority, environment, a test\'s key, or none.'}),
+    'await-from': Flags.string({description: 'With a wait: the date (2027-03-10) or ISO time before which there is nothing to do about it. Until then it is waiting, not blocked.', dependsOn: ['await']}),
     ref: Flags.string({description: 'A source it was read from: a path on this machine (kept as its file:// URI and the hash of it now) or a URI (repeatable). When a sync reports that source at a new version, the premise is open again. none clears them.', multiple: true}),
-    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, note, and, or, status, description, said, await, ttl_seconds, author). A line with a type (message, decision, choices) is that item instead.'}),
+    jsonl: Flags.string({description: 'Add many: a file (or - for stdin) with one JSON object per line, each with the fields above (key, value, kind, needs, reads, context, note, and, or, status, description, said, await, await_from, ttl_seconds, author). A line with a type (message, decision, choices) is that item instead.'}),
   }
 
   static args = {
@@ -112,6 +113,7 @@ export default class PremiseAdd extends ReplyCommand {
       said: flags.said,
       refs: refsArg(flags.ref, (m) => this.error(m)),
       await: flags.await === 'human' ? 'authority' : flags.await,
+      await_from: flags['await-from'],
       ttl_seconds: this.ttl(flags.ttl),
       author: authorOf(flags),
     })

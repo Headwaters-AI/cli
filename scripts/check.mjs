@@ -2379,6 +2379,11 @@ async function conversationsOverHttp() {
     seen.length = 0
     r = await runIn(dir, ['state:edit', 'lock', '--ttl', '1h'])
     eq('state:edit --ttl: not a number of seconds is refused before sending', [r.code !== 0, /--ttl is a number of seconds/.test(r.out), seen.length], [true, true, 0])
+    // --await-from: the day before which a wait has nothing to do; none (null) clears it
+    await runIn(dir, ['state:add', 'renewal', 'The lease is renewed', '--await', 'authority', '--await-from', '2099-03-10'])
+    eq('state:add --await-from', last('/v1/states/fs_1/items'), {type: 'premise', key: 'renewal', value: 'The lease is renewed', await: 'authority', await_from: '2099-03-10'})
+    await runIn(dir, ['state:edit', 'renewal', '--await-from', 'none'])
+    eq('state:edit --await-from none: sent as null', last('/v1/states/fs_1/items/renewal'), {await_from: null})
     // #2409, #2411: a key of only dots, or with [[ or ]], is refused before any request, in every command that names one
     for (const [name, args] of [
       ['state:add', ['state:add', '..', 'v']], ['state:add --key', ['state:add', '--key', 'a[[b', '--value', 'v']],
@@ -2712,6 +2717,8 @@ await cleanStart()
   eq('hud: everything waits', hudLines(waits, id)[1], 'next: none, everything waits · waiting: an authority on "t"')
   eq('hud: an older summary (Proved, the human) still reads', hudLines({...waits, summary: ['Open. Proved when 1.1 is answered by the human.']}, id)[1],
     'next: none, everything waits · waiting: an authority on "t"')
+  eq('hud: a wait with a day still to come names the day', hudLines({...waits, premises: waits.premises.map((p) => p.await ? {...p, await_from: '2099-03-10T00:00:00+00:00'} : p)}, id)[1],
+    'next: none, everything waits · waiting: 2099-03-10 on "t"')
   eq('hud: waiting on a test names the test', hudLines({premises: [{number: '1', key: 'g', role: 'goal', truth: 'open', await: 't', children: ['t']}, {number: '1.1', key: 't', role: 'test', truth: 'open'}],
     summary: ['Open. Verified when 1 waits on 1.1 and 1.1 passes.']}, id)[1], 'next: run test "t" · waiting: test "t" on "g"')
   eq('hud: steps', [stepOf('7.2 is refined'), stepOf('1.4 passes on 1.2.1'), stepOf('1.1.3 is stated'), stepOf('1.3 is answered by an authority'), stepOf('"a, b" is refined or tested')],
