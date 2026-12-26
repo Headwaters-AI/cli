@@ -43,7 +43,7 @@ export default class FaceGet extends BaseCommand {
     include: Flags.string({
       description:
         'Extra fields, comma-separated: tags, groups, profile, sharing, avatar, usage. `usage` adds the ' +
-        '30-day counters; `avatar` says whether the picture is current or stale.',
+        '30-day counters; `avatar` gives the version of the face\'s picture.',
     }),
     full: Flags.boolean({description: 'Print the full profile_addendum instead of a truncated preview'}),
   }

@@ -26,11 +26,7 @@ interface FaceObject {
   updated_at?: string | null
   /** Counters, only with --include usage. */
   usage?: Record<string, number> | null
-  /**
-   * The generated avatar: 'none', 'current' or 'stale'. Only with
-   * --include avatar, and it says nothing about an uploaded picture, which
-   * `avatar_uploaded` reports separately.
-   */
+  /** With --include avatar: always 'current'; the picture is drawn from the face. */
   avatar_status?: string | null
   avatar_uploaded?: boolean | null
   avatar_version?: number | null
@@ -61,7 +57,7 @@ export default class FaceList extends BaseCommand {
     include: Flags.string({
       description:
         'Extra fields, comma-separated: tags, groups, profile, sharing, avatar, usage, owner_follow. ' +
-        '`avatar` says whether each generated avatar is current or stale; `owner_follow` says whether ' +
+        '`avatar` gives the version of each face\'s picture; `owner_follow` says whether ' +
         'you follow the account that published a face.',
     }),
     public: Flags.boolean({description: 'Include published faces from other accounts (open to everybody)'}),
@@ -224,15 +220,8 @@ export default class FaceList extends BaseCommand {
           // media are shown with it because they are what --style may ask for.
           const media = faceStyles(f)
           if (media.length > 0) suffix += `  [style: ${media.join(', ')}]`
-          // Avatar state only arrives with --include avatar, so its absence
-          // means nothing was asked rather than nothing is there. The generated
-          // avatar and an uploaded picture are separate things and both are
-          // worth naming.
-          if (f.avatar_status) {
-            const v = f.avatar_version ? ` v${f.avatar_version}` : ''
-            suffix += f.avatar_status === 'none' ? '' : `  [avatar: ${f.avatar_status}${v}]`
-          }
-          if (f.avatar_uploaded) suffix += '  [uploaded picture]'
+          // The picture's version only arrives with --include avatar.
+          if (f.avatar_version) suffix += `  [picture v${f.avatar_version}]`
           if (f.owner_followed) suffix += '  [you follow the owner]'
 
           if (f.via?.length) {
