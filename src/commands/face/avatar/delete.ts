@@ -5,8 +5,8 @@ import {seg, shownFace} from '../../../utils.js'
 
 export default class FaceAvatarDelete extends BaseCommand {
   static description =
-    "Remove the picture you uploaded for a face. The generated avatar versions are not touched, and the " +
-    'face goes back to being served one of those.'
+    "Remove a picture you uploaded for a face before pictures were drawn from the face. It is no longer " +
+    "shown; this deletes it."
 
   static flags = {
     ...BaseCommand.baseFlags,
@@ -21,14 +21,10 @@ export default class FaceAvatarDelete extends BaseCommand {
     const {args, flags} = await this.parse(FaceAvatarDelete)
     const client = this.makeClient(flags)
 
-    // Say what goes and what stays before asking. This removes an upload, not
-    // the generated history, and the two are easy to confuse.
     if (!flags.yes) {
-      // Refusing is not succeeding: a script reading exit 0 would take the
-      // picture for gone.
+      // Refusing is not succeeding: a script reading exit 0 would take the picture for gone.
       this.error(
-        `This removes the picture uploaded for ${shownFace(args.face_id)}. The generated avatar versions stay, ` +
-          'and one of them will be served instead.\nRe-run with --yes to go ahead.',
+        `This deletes the picture once uploaded for ${shownFace(args.face_id)}.\nRe-run with --yes to go ahead.`,
       )
     }
 
@@ -43,10 +39,9 @@ export default class FaceAvatarDelete extends BaseCommand {
 
     const result = {alias: args.face_id, deleted: true}
     if (!this.jsonEnabled()) {
-      // The route answers the same whether there was a picture or not, so this
-      // says what is true afterwards rather than claiming something was removed.
+      // The route answers the same whether there was a picture or not, so this says what is
+      // true afterwards rather than claiming something was removed.
       this.log(`${shownFace(args.face_id)} has no uploaded picture now.`)
-      this.log(`It is served a generated avatar: hwai face:avatar:get ${shownFace(args.face_id)}`)
     }
 
     return result

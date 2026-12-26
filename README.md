@@ -70,7 +70,7 @@ hwai face:thread:create / list / get / edit / message / replace / make / pause /
 hwai face:style:upload / make / status / versions / revert / delete
 hwai face:test / fidelity / trust    # ask a face what its person chose, how often it is right, and how far agents may rely on it
 hwai face:benchmark:start / get / list
-hwai face:avatar:list / get / make / upload / delete
+hwai face:avatar:get / delete          # a face's picture, drawn from the face; delete removes an old upload
 hwai face:tag:add / list / remove / set / all
 hwai face:identity:add / list / remove # the names, emails, phones and handles that mean a face of yours
 hwai face:whois                     # which of your faces a name, email, phone or handle means

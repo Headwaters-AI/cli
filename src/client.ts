@@ -700,10 +700,8 @@ export class HwClient {
   /**
    * A route that answers with bytes rather than JSON.
    *
-   * The avatar image route serves png or svg and puts what you actually got
-   * into response headers: which version, whether it is stale, organic or the
-   * owner's uploaded picture. A caller that only kept the body could not tell
-   * a current avatar from a stale one, so the headers come back too.
+   * The avatar route serves png, svg or json and puts which version you got
+   * into a response header, so the headers come back too.
    */
   async getBinary(
     path: string,
