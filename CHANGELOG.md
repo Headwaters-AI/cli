@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.32
+
+- A face's picture is now drawn from the face itself, free, and grows busier as the face holds more. `hwai face:avatar:get` saves it as png, svg, or json (the pattern itself) with `--format`; `--version` is 1 to 21.
+- `hwai face:avatar:make`, `face:avatar:upload` and `face:avatar:list` are gone: a picture can no longer be made or uploaded. `hwai face:avatar:delete` still deletes a picture uploaded before.
+
 ## 0.3.31
 
 - `hwai state:leverage` ranks the steps of a state that are blocked on you by what each one sets free: the steps an agent could then do, and the goals it brings closer. `--limit` sets how many to list, `--json` gives every figure.
