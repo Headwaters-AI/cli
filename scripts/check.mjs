@@ -4281,5 +4281,37 @@ exit 0
 
 }
 
+// ---- state:leverage: what a step blocked on the person would set free (backend#2825)
+{
+  const {leverage} = await import('../dist/leverage.js')
+  const P = (key, o = {}) => ({type: 'premise', key, truth: 'open', status: 'stated', op: null, children: [], on: [], await: null, parent: null, role: null, ...o})
+  const top = (children) => P('the bakery is loved', {number: '1', role: 'goal', purpose: true, op: 'and', children})
+  const goal = (key, op, children, o = {}) => P(key, {role: 'goal', parent: 'the bakery is loved', op, children, ...o})
+  const you = {await: 'authority'}
+  const items = [
+    top(['the oven works', 'the bread sells', 'the sign is up', 'all feeds up to date']),
+    goal('the oven works', 'and', ['the oven is chosen', 'it is ordered', 'it is fitted']),
+    P('the oven is chosen', you), P('it is ordered', {on: ['the oven is chosen']}), P('it is fitted'),
+    goal('the bread sells', 'and', ['the price is set', 'the stall is booked', 'a flyer is written']),
+    P('the price is set', you), P('the stall is booked', you), P('a flyer is written'),
+    goal('the sign is up', 'or', ['Sam paints it', 'a sign is bought']),
+    P('Sam paints it', you), P('a sign is bought'),
+    goal('all feeds up to date', 'and', ['the mail is read'], {number: '1.4'}), P('the mail is read', {number: '1.4.1', ...you}),
+    P('a proposed step', {status: 'proposed', ...you}), P('the harvest', {...you, await_from: '2099-01-01T00:00:00Z'}),
+    P('the lease', {await: '@Ada'}), P('the permit', {await: '@bo'}),
+  ]
+  const r = leverage(items, 'ada'), at = (k) => r.asks.find((x) => x.key === k)
+  eq('leverage: what frees agents comes first', r.asks[0].key, 'the oven is chosen')
+  eq('leverage: only what waits on you, now, and is in the proof', r.asks.map((x) => x.key).sort(), ['Sam paints it', 'the lease', 'the oven is chosen', 'the price is set', 'the stall is booked'])
+  eq('leverage: the last thing a goal needs from you hands its other steps to agents', [at('the oven is chosen').hands_over, at('the oven is chosen').frees], [{key: 'the oven works', steps: 2}, ['it is ordered']])
+  eq('leverage: one of two asks hands over nothing yet', at('the price is set').hands_over, null)
+  eq('leverage: a goal reached without you says so, and counts nothing', [at('Sam paints it').goals[0].other_way, at('Sam paints it').score], [true, 0])
+  eq('leverage: the goals are the purpose\'s, the feeds\' own left out', r.goals, [{key: 'the oven works', steps_left: 3, asks_left: 1}, {key: 'the bread sells', steps_left: 3, asks_left: 2}, {key: 'the sign is up', steps_left: 1, asks_left: 0}])
+  const one = leverage([P('g', {role: 'goal', op: 'and', children: ['a', 'b']}), P('a', you), P('b', {truth: 'proved'})])
+  eq('leverage: the last open step makes its goal true', [one.purpose, one.asks[0].closes], [null, ['g']])
+  eq('leverage: "(x and y) or z" takes the way that asks least of you', leverage([P('g', {role: 'goal', op: 'or', needs: {or: [{and: ['x', 'y']}, 'z']}, children: ['x', 'y', 'z']}), P('x', you), P('y'), P('z')]).goals, [{key: 'g', steps_left: 1, asks_left: 0}])
+  eq('leverage: a loop ends', leverage([P('g', {role: 'goal', op: 'and', children: ['h']}), P('h', {op: 'and', children: ['g', 'a']}), P('a', you)]).asks.length, 1)
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)
