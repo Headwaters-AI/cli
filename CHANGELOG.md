@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.31
+
+- `hwai state:leverage` ranks the steps of a state that are blocked on you by what each one sets free: the steps an agent could then do, and the goals it brings closer. `--limit` sets how many to list, `--json` gives every figure.
+
 ## 0.3.30
 
 - Gmail and Google Calendar connectors sync like any feed. hwai says which calls it needs (`hwai feed:pull connector:claude_ai_Gmail --plan --given -`), and the app that holds the connector makes them. Nothing handed in is written to disk.
