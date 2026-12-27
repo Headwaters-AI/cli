@@ -8,7 +8,7 @@
  * A connector with no reader here is read by the person's agent instead (hwai feed:mark).
  */
 import {contactName, speakerLabel} from './apple.js'
-import {assemble, isolate, type MailItem, MAX_BODY, NOREPLY} from './email.js'
+import {assemble, isolate, type MailItem, NOREPLY} from './email.js'
 import {eventText} from './event.js'
 import {stripHtml} from './email.js'
 import type {FeedChunk, ReadOptions, ReadResult} from './types.js'
@@ -98,7 +98,7 @@ const gmailReader: Reader = {
         const name = m.addressDisplayNames?.find((a) => a.emailAddress?.toLowerCase() === address)?.displayName
         const body = untable(m.plaintextBody ?? '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n')
         items.push({id: `gmail:${m.id}`, thread: threads[i]!, ms: Number(m.internalDate ?? Date.parse(m.date ?? '')) || 0, self, sender: name || address, address,
-          subject: m.subject ?? '', text: isolate(body).slice(0, MAX_BODY).trim()})
+          subject: m.subject ?? '', text: isolate(body)})
       }
     })
     const res = assemble('gmail', 'email', items, {...opts, cursor: {...opts.cursor, position}},

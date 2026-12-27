@@ -9,6 +9,9 @@ import type {FeedChunk, FeedCursor, ReadOptions, ReadResult} from './types.js'
 
 export const MAX_BODY = 4000
 
+/** Someone else's mail as context: its first MAX_BODY characters, ending on a whole word. The person's own is never cut. */
+export const shorten = (t: string) => (t.length > MAX_BODY ? t.slice(0, MAX_BODY).replace(/\s+\S*$/, '') + ' [...]' : t)
+
 // ---------- headers and MIME (a small reader: no dependencies) ----------
 export type Headers = Map<string, string[]>
 
@@ -167,7 +170,7 @@ export function parseMessage(raw: Buffer | string): Parsed {
     at: Number.isNaN(d) ? '' : new Date(d).toISOString(),
     from,
     subject: decodeWords(first(h, 'subject')),
-    text: isolate(body).slice(0, MAX_BODY).trim(),
+    text: isolate(body),
     bulk: isBulk(h, from),
   }
 }
@@ -192,12 +195,33 @@ export const subjectOf = (s: string) => s.replace(/^\s*(?:(?:re|fwd?|aw|sv)\s*:\
 
 export const shortId = (s: string) => createHash('sha1').update(s).digest('hex').slice(0, 12)
 
+/** Shorter than this many words, the same words twice are two messages ("Thanks, see you there"). */
+const DRAFT_WORDS = 40
+/** This share of a message's three-word runs found again in a later one makes it an earlier version of it. */
+const DRAFT_SHARE = 0.8
+const runs = (t: string) => {
+  const w = t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  return {words: w.length, all: new Set(w.slice(2).map((x, i) => `${w[i]} ${w[i + 1]} ${x}`))}
+}
+
+/** Whether `later` is `earlier` sent again, as it was or revised. */
+export function isRevision(earlier: string, later: string): boolean {
+  const a = runs(earlier)
+  if (a.words < DRAFT_WORDS) return false
+  const b = runs(later).all
+  let held = 0
+  for (const r of a.all) if (b.has(r)) held++
+  return held >= a.all.size * DRAFT_SHARE
+}
+
 /**
  * Chunks and a cursor from the mail a source holds. `cursor.position` is the newest sent message already
  * read (epoch ms). A conversation is read when the person wrote in it after the cursor: its new messages
  * come, and when the person had not written in it before, so does everything earlier in the window (the mail
  * they were answering). Nothing newer than the newest sent message read is sent, so the next pull finds it.
  * `limit` counts the person's own new messages, oldest first.
+ * A conversation nobody else wrote in is the person's own writing (`solo`), and of a text they sent again,
+ * revised or not, the last version is kept.
  */
 export function assemble(feed: string, medium: string, items: MailItem[], opts: ReadOptions, label: (it: MailItem) => string): ReadResult {
   const after = opts.cursor.position ?? 0
@@ -228,8 +252,12 @@ export function assemble(feed: string, medium: string, items: MailItem[], opts: 
       if (!c) chunks.set(key, c = {feed, key, title: subjectOf(it.subject) || 'email', medium, solo: false, messages: []})
       if (it.self) mine++
       else theirs++
-      c.messages.push({id: it.id, at, self: it.self, who: label(it), text: it.text})
+      c.messages.push({id: it.id, at, self: it.self, who: label(it), text: it.self ? it.text : shorten(it.text)})
     }
+    const c = chunks.get(`${feed}:${t}`)
+    if (!c) continue
+    c.solo = all.every((it) => it.self)
+    c.messages = c.messages.filter((m, i) => !(m.self && c.messages.slice(i + 1).some((n) => n.self && isRevision(m.text, n.text))))
   }
   const kept = [...chunks.values()].filter((c) => c.messages.some((m) => m.self))
   const next: FeedCursor = {position: boundary, imported_through: boundary ? new Date(boundary).toISOString() : opts.cursor.imported_through}
