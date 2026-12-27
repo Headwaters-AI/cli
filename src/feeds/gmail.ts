@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
 import {contactName, speakerLabel} from './apple.js'
-import {assemble, parseMessage, subjectOf, type MailItem} from './email.js'
+import {assemble, parseMessage, shorten, subjectOf, type MailItem} from './email.js'
 import type {Outgoing} from './outbox.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {FeedType, ReadOptions, ReadResult} from './types.js'
@@ -285,7 +285,7 @@ async function searchGmail(q: SearchQuery, self: string): Promise<SearchHit[]> {
       if (!fromMatches(q.from, me, p.from?.name, p.from?.address)) continue
       hits.push({feed: 'gmail', conversation: {id: m.threadId ?? m.id, label: subjectOf(p.subject) || 'email'},
         from: me ? self : p.from?.name || p.from?.address || 'someone', self: me,
-        at: new Date(Number(m.internalDate ?? 0)).toISOString(), text: p.text})
+        at: new Date(Number(m.internalDate ?? 0)).toISOString(), text: shorten(p.text)})
     }
     page = r.nextPageToken ?? ''
     if (hits.length >= q.limit || !page) break

@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {contactName, readable, sql, speakerLabel} from './apple.js'
-import {assemble, shortId, parseMessage, subjectOf, type MailItem} from './email.js'
+import {assemble, parseMessage, shorten, shortId, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
 import type {Outgoing} from './outbox.js'
@@ -127,7 +127,7 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
     const who = me ? self : p.from?.name || m.name || m.addr || 'someone'
     if (!fromMatches(q.from, me, p.from?.name, p.from?.address, m.name, m.addr)) continue
     hits.push({feed: 'mail', conversation: {id: String(m.conv), label: subjectOf(subject) || 'email'}, from: who, self: me,
-      at: new Date(m.ms).toISOString(), text: p.text})
+      at: new Date(m.ms).toISOString(), text: shorten(p.text)})
     if (hits.length >= q.limit) break
   }
   return hits

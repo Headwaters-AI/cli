@@ -93,6 +93,8 @@ export const SUMMARY_SPEAKER = 'Summary'
 /** The segment before this sync's: its summary (if it opened with one) and its messages, as entries. */
 export interface Previous {
   id: string
+  /** it is a document: all of it was the person's own */
+  solo: boolean
   source_uri: string
   /** the summary it opened with, or '' */
   summary: string
@@ -100,7 +102,7 @@ export interface Previous {
   through?: string
   /** its messages after the summary: `name: content` for a thread, each piece of text for a document */
   entries: string[]
-  /** its messages after the summary, as the API holds them (threads) */
+  /** its messages after the summary, as the API holds them (a document's: each piece, the person's own) */
   lines: ThreadLine[]
 }
 
@@ -128,33 +130,36 @@ const lastSegment = (uri: unknown) => String(uri ?? '').slice(String(uri ?? '').
  * The next segment of a conversation, from the server alone: list the series (`?series=<conversation uri>`)
  * and take the highest number. With none, a thread made by an older CLI under the bare conversation URI
  * (`?source_uri=<conversation uri>`, an exact match: its own series is the URI's parent) counts as segment 0.
+ * Both kinds are looked at: a conversation only the person wrote in is a document until somebody answers.
  */
 export async function segmentOf(client: HwClient, alias: string, c: FeedChunk): Promise<Segment> {
-  const kind = c.solo ? 'documents' : 'threads'
   const conversation = sourceUri(c)
-  const list = async (params: Record<string, string>) =>
-    [await client.get(`/v1/compile/${kind}`, {params: {alias, ...params}})].flat().filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+  const list = async (params: Record<string, string>) => (await Promise.all([true, false].map(async (solo) =>
+    [await client.get(`/v1/compile/${solo ? 'documents' : 'threads'}`, {params: {alias, ...params}})].flat()
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').map((x) => ({x, solo}))))).flat()
   let n = 0
-  let prev: Record<string, unknown> | undefined
-  for (const x of await list({series: conversation})) {
-    const tail = lastSegment(x.source_uri)
-    if (/^\d+$/.test(tail) && Number(tail) >= n) [n, prev] = [Number(tail), x]
+  let last: {x: Record<string, unknown>; solo: boolean} | undefined
+  for (const y of await list({series: conversation})) {
+    const tail = lastSegment(y.x.source_uri)
+    if (/^\d+$/.test(tail) && Number(tail) >= n) [n, last] = [Number(tail), y]
   }
-  if (!prev) prev = (await list({source_uri: conversation})).find((x) => x.source_uri === conversation)
+  if (!last) last = (await list({source_uri: conversation})).find((y) => y.x.source_uri === conversation)
   const uri = segmentUri(conversation, n + 1)
-  if (!prev) return {conversation, uri}
-  const id = String((c.solo ? prev.document_id : prev.thread_id) ?? prev.id ?? '')
-  if (c.solo) {
+  if (!last) return {conversation, uri}
+  const {x: prev, solo} = last
+  const id = String((solo ? prev.document_id : prev.thread_id) ?? prev.id ?? '')
+  if (solo) {
     const content = typeof prev.content === 'string' ? prev.content
       : String((await client.get(`/v1/compile/documents/${seg(id)}`) as {content?: string}).content ?? '')
     const entries = content.split(DOC_SEPARATOR).map((t) => t.trim()).filter(Boolean)
-    return {conversation, uri, previous: {id, source_uri: String(prev.source_uri), summary: '', through: throughOf(prev.label), entries, lines: []}}
+    return {conversation, uri, previous: {id, solo, source_uri: String(prev.source_uri), summary: '', through: throughOf(prev.label), entries,
+      lines: entries.map((content) => ({role: 'user' as const, content}))}}
   }
   const had = await client.get(`/v1/compile/threads/${seg(id)}`) as {messages?: ThreadLine[]}
   const all = had.messages ?? []
   const opens = all[0]?.name === SUMMARY_SPEAKER && all[0]?.role !== 'user'
   const lines = opens ? all.slice(1) : all
-  return {conversation, uri, previous: {id, source_uri: String(prev.source_uri), summary: opens ? all[0]!.content : '',
+  return {conversation, uri, previous: {id, solo, source_uri: String(prev.source_uri), summary: opens ? all[0]!.content : '',
     through: throughOf(prev.label), entries: lines.map(lineEntry), lines}}
 }
 
@@ -189,7 +194,7 @@ export function newPart(c: FeedChunk, s: Segment): FeedChunk | undefined {
   const p = s.previous
   let messages = c.messages
   if (p?.through) messages = messages.filter((m) => Date.parse(m.at) > Date.parse(p.through!))
-  else if (p) messages = messages.slice(alreadySent(p.entries, messages.map((m) => entryOf(c.solo, m))))
+  else if (p) messages = messages.slice(alreadySent(p.entries, messages.map((m) => entryOf(p.solo, m))))
   return messages.some((m) => m.self) ? {...c, messages} : undefined
 }
 

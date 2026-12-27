@@ -3200,6 +3200,15 @@ async function feedSeries() {
     eq('documents: parts 0001 and 0002, only the new note in the second, no summary', [d1.source_uri, d2.source_uri, rows[1].content.trim(), asked.length],
       ['notes://2026-12/0001', 'notes://2026-12/0002', 'Frost dates.', 0])
 
+    // written alone, then answered: the document is part 1, the thread after it part 2, with a summary of the document
+    rows = []
+    asked.length = 0
+    const letter = {...note('My letter.'), feed: 'gmail', key: 'gmail:t1', medium: 'email'}
+    const p1 = await sync(letter)
+    const p2 = await sync({...letter, solo: false, messages: [...letter.messages, {id: 'r', at: '2026-12-05T09:00:00Z', self: false, who: 'Sam', text: 'Lovely.'}, {id: 's', at: '2026-12-06T09:00:00Z', self: true, who: 'Ada', text: 'Thank you.'}]})
+    eq('answered: a document, then a thread, in one series', [p1.type, p1.source_uri, p2.type, p2.source_uri, asked[0]?.input.includes('SELF: My letter.'), rows.at(-1).messages.map((m) => m.content)],
+      ['document', 'gmail://t1/0001', 'thread', 'gmail://t1/0002', true, ['S1: Ada and Sam planned the trip.', 'Lovely.', 'Thank you.']])
+
     // a part number another pull took first is an error, never a merge
     failed = undefined
     rows.push({kind: 'threads', id: 'tx', source_uri: 'imessage://7/2026-12/0009', messages: []})
@@ -3675,6 +3684,21 @@ await feedPlanApply()
   eq('mail: the first pull\'s window drops older mail', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'c', 'f'])
   r = assemble('mail', 'email', items, opts({exclude: ['sam@example.com']}), label)
   eq('mail: an excluded sender is left out', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'f'])
+
+  // the person's own writing: a document when nobody answered, whole, and only its last version
+  const long = (n, from = 0) => Array.from({length: n}, (_, i) => `word${from + i}`).join(' ')
+  const draft = `${long(900)} the end of the first one`, final = `${long(400)} a sentence added since ${long(500, 400)} the end of the last one`
+  r = assemble('mail', 'email', [it('a', 't1', T(1), true, draft), it('b', 't1', T(2), true, final)], opts(), label)
+  eq('mail: a letter sent twice, revised, is one document holding the last version, whole', [r.chunks[0].solo, r.chunks[0].messages.map((m) => m.id), r.chunks[0].messages[0].text === final, final.length > 4000],
+    [true, ['b'], true, true])
+  r = assemble('mail', 'email', [it('a', 't1', T(1), true, draft), it('s', 't1', T(2), false, `${long(900, 5000)} tail`), it('b', 't1', T(3), true, final)], opts(), label)
+  eq('mail: once somebody answered it is a thread, and theirs is shortened on a whole word', [r.chunks[0].solo, r.chunks[0].messages.map((m) => m.id), / word\d{4} \[\.\.\.\]$/.test(r.chunks[0].messages[0].text), r.chunks[0].messages[0].text.length <= 4006],
+    [false, ['s', 'b'], true, true])
+  r = assemble('mail', 'email', [it('a', 't1', T(1), true, 'Thanks, see you there.'), it('b', 't1', T(2), true, 'Thanks, see you there.'), it('c', 't1', T(3), true, long(300)), it('d', 't1', T(4), true, long(300, 1000))], opts(), label)
+  eq('mail: short messages said twice, and two different long ones, are all kept', r.chunks[0].messages.map((m) => m.id), ['a', 'b', 'c', 'd'])
+  r = assemble('mail', 'email', [it('a', 't1', T(1), true, 'My plan.'), it('s', 't1', T(2), false, 'Good.'), it('b', 't1', T(4), true, 'One more thing.')], opts({cursor: {position: T(3)}}), label)
+  eq('mail: their answer in an earlier pull still makes it a thread', [r.chunks[0].solo, r.chunks[0].messages.map((m) => m.id)], [false, ['b']])
+  eq('mail: a draft is read whole', parseMessage(`Subject: x\r\n\r\n${final}`).text.length, final.length)
 
   eq('gmail: the sign-in asks for read-only access and nothing else', new URL(authUrl('cid', 'http://127.0.0.1:1', 'ch', 's')).searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.messages.readonly')
   const u = new URL(authUrl('cid', 'http://127.0.0.1:1', 'ch', 's'))
