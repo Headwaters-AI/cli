@@ -13,12 +13,14 @@ interface Proposal {
   target?: string | null
   applies?: boolean
   why_not?: string | null
+  says?: Array<{changes?: Array<{what?: string; text?: string}>}>
 }
 
 /** what a proposal does, as a person reads it */
 export const KIND_WORDS: Record<string, string> = {
   new_goal: 'new goal', new_step: 'new step', settles: 'settles a step', changed_step: 'changed step',
-  deleted_step: 'deleted step', restructure: 'restructure',
+  deleted_step: 'deleted step', restructure: 'restructure', task: 'task',
+  connect_feed: 'connect a feed', create_face: 'create a face', update_face: 'update a face', create_team: 'create a team',
 }
 
 export default class StateProposals extends ReplyCommand {
@@ -62,6 +64,8 @@ export default class StateProposals extends ReplyCommand {
       for (const p of list) {
         const where = p.goal?.key ? ` in "${p.goal.key}"` : ''
         this.log(`${p.id}  ${KIND_WORDS[p.kind] ?? p.kind}${where}${p.author ? `  (${p.author})` : ''}`)
+        const offered = p.says?.[0]?.changes?.find((c) => c.what === 'offer')?.text
+        if (offered) this.log(`  ${offered}`)
         if (p.note) this.log(`  ${p.note}`)
         if (p.applies === false) this.log(`  No longer applies: ${p.why_not ?? ''}`)
       }
