@@ -3905,7 +3905,7 @@ await feedPlanApply()
       [ids.includes('jsonl'), ids.includes('broken'), ids.filter((x) => x === 'gmail').length, ids.includes('noexec'), ids.some((x) => /bad/i.test(x))], [true, true, 1, false, false])
     eq('helpers: the built-in gmail is not replaced', feedType('gmail').title, 'Gmail')
     const j = feedType('jsonl')
-    eq('helpers: describe gives the title, medium and what it can do', [j.title, j.medium, j.problem() ?? null, !!j.search, !!j.send], ['JSON Lines', 'chat', null, true, false])
+    eq('helpers: describe gives the title, medium and what it can do', [j.title, j.medium, j.problem() ?? null, !!j.search, !!j.send], ['JSON Lines', 'text message', null, true, false])
     eq('helpers: one that fails to describe itself shows why', feedType('broken').problem(), 'The broken feed helper could not describe itself: no export found')
     const r = await j.read({self: 'Me', cursor: {}, exclude: [], since: '2026-01-01T00:00:00Z'})
     eq('helpers: read gives chunks under the feed\'s id, the person named, a cursor and counts',
@@ -3919,7 +3919,7 @@ await feedPlanApply()
     eq('helpers: a failed verb says what the helper said', err, 'The broken feed helper could not read: no export found')
     eq('helpers: a helper\'s answer is made safe: its own feed id, keys under it, empty or undated messages dropped',
       cleanRead('x', {chunks: [{feed: 'gmail', key: 'k1', messages: [{at: '2026-12-01', text: 'hi'}, {at: 'never', text: 'no'}, {at: '2026-12-01', text: ' '}]}, {key: 'k2', messages: []}], next: {imported_through: 1}, counts: {n: 1, bad: 'x'}}),
-      {chunks: [{feed: 'x', key: 'x:k1', title: 'k1', medium: 'chat', solo: false, messages: [{id: 'k1:0', at: '2026-12-01T00:00:00.000Z', self: false, who: 'Someone', text: 'hi'}]}], next: {}, counts: {n: 1}})
+      {chunks: [{feed: 'x', key: 'x:k1', title: 'k1', medium: 'text message', solo: false, messages: [{id: 'k1:0', at: '2026-12-01T00:00:00.000Z', self: false, who: 'Someone', text: 'hi'}]}], next: {}, counts: {n: 1}})
     eq('helpers: a draft pointer for a feed whose id has digits or a hyphen', parseRef('we-chat2-draft:abc'), {kind: 'native', feed: 'we-chat2', id: 'abc'})
   } finally {
     if (was.dir === undefined) delete process.env.HWAI_FEEDS_DIR; else process.env.HWAI_FEEDS_DIR = was.dir
