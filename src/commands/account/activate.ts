@@ -6,19 +6,21 @@ import {PAID_PLANS, PLAN_PRICE, PaidPlan, planName} from '../../billing.js'
 export default class BillingSubscriptionActivate extends BaseCommand {
   static description =
     'Subscribe to Connect ($17/month) or Pro ($49/month) from the Free plan, or reactivate a subscription ' +
-    'that is set to cancel. Already subscribed? Change plan with account:plan instead.'
+    'that is set to cancel. Already subscribed? Change plan with account:plan instead. With --plan direct, no ' +
+    'subscription: buy $5 or more of API credits and pay as you go.'
 
 
   static examples = [
     '<%= config.bin %> <%= command.id %> --plan connect',
     '<%= config.bin %> <%= command.id %> --plan pro',
+    '<%= config.bin %> <%= command.id %> --plan direct',
   ]
 
   static flags = {
     ...BaseCommand.baseFlags,
     plan: Flags.string({
       description: 'Plan to subscribe to. Default: the current plan when it is set to cancel (which reactivates it), otherwise connect.',
-      options: [...PAID_PLANS],
+      options: [...PAID_PLANS, 'direct'],
     }),
   }
 
@@ -26,6 +28,28 @@ export default class BillingSubscriptionActivate extends BaseCommand {
     const {flags} = await this.parse(BillingSubscriptionActivate)
     const client = this.makeClient(flags)
     const json = this.jsonEnabled()
+    // Direct is no subscription: credits, bought on a payment page, whatever plan the account is on
+    if (flags.plan === 'direct') {
+      let r: Record<string, unknown>
+      try {
+        r = await client.post('/v1/billing/activate', {requireJwt: true}) as Record<string, unknown>
+      } catch (err) {
+        if (err instanceof HwAPIError) this.error(`HTTP ${err.statusCode}: ${err.message}`)
+        throw err
+      }
+
+      if (!json) {
+        this.log('Direct: pay as you go from API credits, $5 to start.')
+        this.log('')
+        this.log('Complete payment at this link:')
+        this.log(`  ${r.checkout_url}`)
+        this.log('')
+        this.log('After payment, check with: hwai account:balance')
+      }
+
+      return {status: 'checkout_created', plan: 'direct', checkout_url: r.checkout_url}
+    }
+
     let sub: Record<string, unknown>
     try {
       sub = await client.get('/v1/billing/subscription') as Record<string, unknown>

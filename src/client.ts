@@ -178,6 +178,10 @@ export function refusalGuidance(status: number, errorCode: string | undefined, m
     return 'Adding credit does not lift a key\'s budget. Signed in as the account that owns the key: ' +
       'hwai key:edit <key_id> --budget <usd> to raise it, or --reset-spent to count from zero again (ids: hwai key:list).'
   }
+  // What an account that has never paid may do: the first credit, or a plan, lifts it.
+  if (status === 402 && /never paid|needs a paid account/i.test(message)) {
+    return 'With the hwai CLI: hwai account:topup --amount 5, or hwai account:activate for a plan'
+  }
   if (status === 402) return 'Add credit with: hwai account:topup --amount <usd>'
   // The ChatGPT route cannot serve this request: on Free there is none, and on
   // Connect or Pro the model or the link may not allow it. The server says

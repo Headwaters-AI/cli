@@ -29,7 +29,7 @@ process.stdin.on('data', (d) => { input += d })
 process.stdin.on('end', () => {
   const req = input.trim() ? JSON.parse(input) : {}
   if (verb === 'describe') {
-    return answer({ title: 'JSON Lines', from: `messages in ${FILE}`, medium: 'chat', can: ['read', 'search'],
+    return answer({ title: 'JSON Lines', from: `messages in ${FILE}`, medium: 'text message', can: ['read', 'search'],
       ...(messages() === null ? { problem: `No file at ${FILE}.` } : {}) })
   }
   const all = messages()
@@ -46,7 +46,7 @@ process.stdin.on('end', () => {
     const chunks = new Map()
     for (const m of picked) {
       const key = `jsonl:${m.chat}:${m.at.slice(0, 7)}`
-      if (!chunks.has(key)) chunks.set(key, { key, title: m.chat, medium: 'chat', solo: false, messages: [] })
+      if (!chunks.has(key)) chunks.set(key, { key, title: m.chat, medium: 'text message', solo: false, messages: [] })
       chunks.get(key).messages.push({ id: m.id, at: m.at, self: m.self, who: m.self ? req.self : m.from, text: m.text })
     }
     const last = picked[picked.length - 1]
