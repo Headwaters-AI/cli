@@ -4,6 +4,10 @@
 
 - A face's picture is now drawn from the face itself, free, and grows busier as the face holds more. `hwai face:avatar:get` saves it as png, svg, or json (the pattern itself) with `--format`; `--version` is 1 to 21.
 - `hwai face:avatar:make`, `face:avatar:upload` and `face:avatar:list` are gone: a picture can no longer be made or uploaded. `hwai face:avatar:delete` still deletes a picture uploaded before.
+- `state:propose --offer connect_feed|create_face|update_face|create_team` proposes something to do beside the state: a feed to connect, a face to make or update, a team to create. `--name` says it in a line, `--for` names the goal it would help, and `--text` carries what is needed to do it.
+- `account:activate --plan direct` gives the $5 payment page that starts pay as you go, with no subscription.
+- What an account that has never paid cannot do yet now says how to lift it: `account:topup --amount 5`, or `account:activate` for a plan.
+- Fixed: a feed helper that names no kind of writing had its messages refused; they now count as text messages.
 
 ## 0.3.31
 
