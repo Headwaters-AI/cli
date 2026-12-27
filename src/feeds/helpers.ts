@@ -116,13 +116,13 @@ const s = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 /** Its answer to describe, run once a process. A helper that cannot describe itself shows as a problem. */
 function describe(id: string, cmd: Helper): Described {
   const r = spawnSync(cmd[0]!, [...cmd.slice(1), 'describe'], {input: '{}', encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'inherit']})
-  const fallback = {title: id, from: `the helper ${cmd.at(-1)}`, medium: 'chat', can: []}
+  const fallback = {title: id, from: `the helper ${cmd.at(-1)}`, medium: 'text message', can: []}
   if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') return {...fallback, problem: `The ${id} feed helper took more than 10s to describe itself.`}
   if (r.error || r.status !== 0) return {...fallback, problem: failure(id, 'describe itself', r.stdout ?? '', r.status).message}
   try {
     const d = JSON.parse(r.stdout) as Record<string, unknown>
     const can = Array.isArray(d.can) ? d.can.filter((c): c is string => typeof c === 'string' && (VERBS as readonly string[]).includes(c)) : ['read']
-    return {title: s(d.title, id), from: s(d.from, fallback.from), medium: s(d.medium, 'chat'), can,
+    return {title: s(d.title, id), from: s(d.from, fallback.from), medium: s(d.medium, 'text message'), can,
       ...(typeof d.problem === 'string' && d.problem ? {problem: d.problem} : {})}
   } catch {
     return {...fallback, problem: `The ${id} feed helper's description is not JSON.`}
@@ -179,7 +179,7 @@ export function cleanRead(id: string, raw: unknown): ReadResult {
       messages.push({id: s(x.id, `${key}:${messages.length}`), at: new Date(at).toISOString(), self: x.self === true, who: s(x.who, x.self === true ? 'Me' : 'Someone'), text})
     }
     if (!messages.length) continue
-    chunks.push({feed: id, key: key.startsWith(`${id}:`) ? key : `${id}:${key}`, title: s(o.title, key), medium: s(o.medium, 'chat'), solo: o.solo === true, messages})
+    chunks.push({feed: id, key: key.startsWith(`${id}:`) ? key : `${id}:${key}`, title: s(o.title, key), medium: s(o.medium, 'text message'), solo: o.solo === true, messages})
   }
   const n = (r.next ?? {}) as Record<string, unknown>
   const next = {
