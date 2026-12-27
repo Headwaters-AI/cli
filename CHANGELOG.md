@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.33
+
+- Mail feeds: a conversation nobody else wrote in is now stored on the face as a document, not a thread. When somebody answers later, the next part is a thread that opens with a summary of what you wrote.
+- Mail feeds: a text you sent again in the same conversation, as it was or revised, is stored once, as its last version.
+- Fixed: your own mail was cut at 4,000 characters, sometimes in the middle of a word. It is now read whole, and so is a draft you edit. Other people's mail is still shortened, on a whole word.
+
 ## 0.3.32
 
 - A face's picture is now drawn from the face itself, free, and grows busier as the face holds more. `hwai face:avatar:get` saves it as png, svg, or json (the pattern itself) with `--format`; `--version` is 1 to 21.
