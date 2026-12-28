@@ -122,6 +122,11 @@ await area('mail', async () => {
     db(at('Accounts4.sqlite'), "insert into ZACCOUNT values (4, 'acct2', 'home@example.com', 'Home', null)")
     eq('mail: a second account', mail.accounts().map((a) => a.id), ['home@example.com', ME])
     eq('mail: a conversation two accounts hold belongs to neither alone', [mail.heldBy([ME])('mail://1', 'x'), mail.heldBy([ME, 'home@example.com'])('mail://1', 'x')], [false, undefined])
+    const [sentPart] = (await read(mail)).chunks
+    const held = mail.heldBy([ME, 'home@example.com'])
+    const when = sentPart.messages.at(-1).at
+    eq('mail: a part is theirs by its number, its subject and its exact time together',
+      [held('mail://1', `Plans to ${when}.txt`), held('mail://1', `Holidays to ${when}.txt`), held('mail://1', 'Plans to 2020-01-01T00:00:00.000Z.txt'), held('mail://2', `Plans to ${when}.txt`)], [true, undefined, undefined, false])
     eq('mail: the one left out is not read', texts(await read(mail, {}, {accounts: [ME]})), ['Yes.'])
   }
   fs.rmSync(at('Accounts4.sqlite'))
@@ -330,7 +335,8 @@ await area('sessions', async () => {
   eq('sessions: a limit never stops between two turns of one moment', [...texts(r1), ...texts(r2)], ['first', 'second', 'third'])
 })
 
-await area('feed:accounts', async () => {
+// the command itself refuses a Mac's feed off a Mac, so it is run on one only (heldBy is checked above everywhere)
+if (process.platform === 'darwin') await area('feed:accounts', async () => {
   const D = ago(2)
   mailbox([{id: 1, box: 'Sent Messages', from: ME, at: ago(3), body: 'One', conv: 7}, {id: 2, box: 'Archive', from: ME, at: D, body: 'Two', conv: 8}])
   db(path.join(root, 'MailData', 'Envelope Index'), "update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%Archive%'")
