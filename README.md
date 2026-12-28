@@ -305,7 +305,7 @@ A feed reads one of your own sources where it is and sends a face what you wrote
 |---|---|
 | `imessage` | Messages on this Mac, one conversation at a time. |
 | `notes` | Apple Notes on this Mac. |
-| `mail` | Mail in Apple Mail on this Mac. Needs Full Disk Access for your terminal. It reads the conversations you wrote in, keeps your words and the replies you answered, and leaves out junk, trash, drafts, newsletters and no-reply mail. |
+| `mail` | Mail in Apple Mail on this Mac. Needs Full Disk Access for your terminal. It reads the conversations you wrote in, keeps your words and the replies you answered, and leaves out junk, trash, drafts, newsletters and no-reply mail. With several accounts, `hwai feed:accounts mail` shows them and `--add/--remove` chooses which are read. |
 | `gmail` | Your Gmail: the threads you have written in, with the same cleaning as Mail. `hwai feed:connect gmail` opens your browser to sign in to Google with read-only access. The sign-in is kept in `~/.headwaters/gmail.json` on this computer and deleted by `hwai feed:disconnect gmail`. If Google ends it, connect again. |
 | `outlook` | Your Outlook.com, Hotmail or Microsoft 365 mail: the conversations you have written in. `hwai feed:connect outlook` opens your browser to sign in to Microsoft. |
 | `signal` | Signal for Mac, linked to your phone. Connecting asks macOS once for Signal's key in your Keychain. Needs `sqlcipher` (`brew install sqlcipher`). To draft or send, it also needs `signal-cli` and `qrencode` (`brew install signal-cli qrencode`): choosing drafts or send shows a code to scan in Signal on your phone (Settings > Linked devices), which links signal-cli as one more device. |
