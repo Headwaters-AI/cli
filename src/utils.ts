@@ -4,6 +4,17 @@ import {HwAPIError, HwClient, heldChatError, type ResponseWithHeaders} from './c
 import {MAX_WARM_UP_WAIT_S} from './decisions.js'
 import {cachedUsername} from './me.js'
 
+/**
+ * The text of a file, or of stdin for `-`. Stdin is read as a stream: a synchronous read fails with
+ * EAGAIN when whoever started the CLI has not written everything yet.
+ */
+export async function readInput(from: string): Promise<string> {
+  if (from !== '-') return fs.readFileSync(from, 'utf8')
+  const parts: Buffer[] = []
+  for await (const part of process.stdin) parts.push(Buffer.from(part))
+  return Buffer.concat(parts).toString('utf8')
+}
+
 /** Max length of a face's profile_addendum (per-face system prompt). Mirrors the backend. */
 export const PROFILE_ADDENDUM_MAX_CHARS = 100_000
 

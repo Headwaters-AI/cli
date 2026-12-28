@@ -1,7 +1,7 @@
-import fs from 'node:fs'
 import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {ReplyCommand, compact, stateIdFlag} from '../../foreman.js'
+import {readInput} from '../../utils.js'
 
 export default class StatePropose extends ReplyCommand {
   static description =
@@ -52,7 +52,7 @@ export default class StatePropose extends ReplyCommand {
       if (!flags.name) this.error('--offer needs --name: what is offered, in a line.')
       ops = [compact({op: 'offer', what: flags.offer, name: flags.name, key: flags.for, text: flags.text})]
     } else {
-      const raw = flags.ops === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.ops!, 'utf8')
+      const raw = await readInput(flags.ops!)
       try {
         ops = JSON.parse(raw)
       } catch {
