@@ -26,7 +26,14 @@ export function documentText(c: FeedChunk): string {
 
 export const sourceText = (c: FeedChunk) => (c.solo ? documentText(c) : threadText(c))
 
-/** Upload one medium's messages as style material. Returns how many were stored. */
+/** The server's answer when every message sent is there already: a pull that stopped after its upload, sent again. */
+const allSent = (err: unknown) => {
+  if (!(err instanceof HwAPIError) || err.statusCode !== 422) return false
+  const why = /^no valid messages: .*?First reasons: (.*)$/s.exec(err.message)?.[1]
+  return !!why && why.split('; ').every((r) => /already uploaded to this face$/.test(r.trim()))
+}
+
+/** Upload one medium's messages as style material. Returns how many were stored: none, when all are there already. */
 export async function uploadStyle(client: HwClient, alias: string, medium: string, chunks: FeedChunk[]): Promise<number> {
   const lines: string[] = []
   for (const c of chunks) {
@@ -39,8 +46,13 @@ export async function uploadStyle(client: HwClient, alias: string, medium: strin
   const form = new FormData()
   form.append('file', new Blob([lines.join('\n') + '\n'], {type: 'application/json'}), `${medium.replace(/\s+/g, '-')}.jsonl`)
   const params = new URLSearchParams({type: 'jsonl', per_thread: '200'})
-  const r = await client.postForm(`/v1/faces/${seg(alias)}/upload?${params}`, form) as Record<string, unknown>
-  return Number(r.message_count ?? lines.length)
+  try {
+    const r = await client.postForm(`/v1/faces/${seg(alias)}/upload?${params}`, form) as Record<string, unknown>
+    return Number(r.message_count ?? lines.length)
+  } catch (err) {
+    if (allSent(err)) return 0
+    throw err
+  }
 }
 
 export interface Compiled {

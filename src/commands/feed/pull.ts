@@ -279,6 +279,11 @@ export default class FeedPull extends BaseCommand {
       return {feed: t.id, ok: false, error: 'held', summary: `${t.title}: another pull is running for ${face.alias}; try later.`}
     }
     try {
+      // what was read is only good if no other pull finished between the read and the lock
+      const now = await settingsOf(client, face.stateId, t)
+      if (now?.imported_through !== settings.imported_through || JSON.stringify(now?.position) !== JSON.stringify(settings.position)) {
+        return {feed: t.id, ok: false, error: 'stale', summary: `${t.title}: the feed has moved since --plan or since it was read (another pull ran). Run it again.`}
+      }
       say(`${t.title}: ${chunks.length} conversations to sort`)
       const opts: CircuitOptions = {client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended, goalsOnly: t.goalsOnly,
         answers: mode.kind === 'apply' ? recorded(mode.answers) : undefined}

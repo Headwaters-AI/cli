@@ -3460,6 +3460,35 @@ async function feedPlanApply() {
     writes = []
     r = await run(['feed:pull', 'sessions', '--apply', file, '--stage'])
     eq('apply: a stale plan is refused', [r.code, /moved since --plan/.test(r.stdout), writes, asked.length], [1, true, [], 0])
+    // two pulls of one feed at once on this computer: one does it, the other sends nothing
+    reset()
+    const two = await Promise.all([0, 1].map(() => run(['feed:pull', 'sessions', '--apply', file, '--stage', '--json'])))
+    const lost = two.find((x) => x.code)
+    eq('two pulls at once: one is done, the other says why not', [two.filter((x) => !x.code).length,
+      /another pull is running|moved since --plan/.test(json(lost ?? two[0])?.feeds?.[0]?.summary ?? '')], [1, true])
+    eq('two pulls at once: everything is sent once', writes.filter(([, p]) => p.includes('/upload')).length, pulled.writes.filter(([, p]) => p.includes('/upload')).length)
+    const locks = path.join(home, '.headwaters', 'locks')
+    eq('the lock goes when the pull ends', fs.readdirSync(locks), [])
+    // a lock whose process is gone holds nothing; one whose process lives does
+    const {lease} = await import('../dist/feeds/ledger.js')
+    const {feedType: typeOf} = await import('../dist/feeds/registry.js')
+    const lockAt = path.join(os.homedir(), '.headwaters', 'locks', 'st_check-sessions.pid')
+    fs.mkdirSync(path.dirname(lockAt), {recursive: true})
+    const fake = {stateReply: async () => ({ok: true})}
+    try {
+      fs.writeFileSync(lockAt, String(process.ppid))
+      eq('a lock of a live process holds', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), false)
+      fs.writeFileSync(lockAt, '99999999')
+      eq('a lock of a process that is gone does not', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), true)
+    } finally { fs.rmSync(lockAt, {force: true}) }
+    // a pull that stopped after its upload is sent again: messages all there already are no failure, anything else is
+    const {uploadStyle} = await import('../dist/feeds/send.js')
+    const {HwAPIError} = await import('../dist/client.js')
+    const says = (m) => ({postForm: async () => { throw new HwAPIError(422, m) }})
+    const sent = [{feed: 'signal', key: 'signal:1', title: 'Sam', medium: 'text message', solo: false, messages: [{id: 'signal:1', at: '2026-12-10T10:00:00Z', self: true, who: 'Ada', text: 'x'}]}]
+    const dup = "no valid messages: all 2 rows were invalid or duplicates. First reasons: message 1: id 'signal:1' already uploaded to this face; message 2: id 'signal:2' already uploaded to this face"
+    eq('messages all there already: none stored, no failure', await uploadStyle(says(dup), 'me', 'text message', sent), 0)
+    eq('messages the server cannot use still fail', await uploadStyle(says(dup.replace("id 'signal:2' already uploaded to this face", 'no text')), 'me', 'text message', sent).then(() => 'ok', () => 'failed'), 'failed')
     // answers on stdin; a step left out that had conversations to read is refused before anything is sent
     reset()
     const partial = {...answers, batches: answers.batches.map(({separate: _s, ...b}) => b)}

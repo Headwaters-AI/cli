@@ -9,8 +9,11 @@
  *                                              verifies it once the evidence is worked into the state
  *
  * A pull tasks its feed's premise first: the task's lease keeps a second machine from importing the
- * same feed at once. The premise's TTL lets a feed go stale on its own.
+ * same feed at once, and a lock file a second pull on this one. The premise's TTL lets a feed go stale on its own.
  */
+import fs from 'node:fs'
+import os from 'node:os'
+import {dirname, join} from 'node:path'
 import {HwAPIError, HwClient} from '../client.js'
 import {seg} from '../utils.js'
 import type {FeedSettings, FeedType} from './types.js'
@@ -197,14 +200,54 @@ export async function setDisabled(client: HwClient, stateId: string, t: FeedType
 }
 
 /** Take the feed for this pull. False when another pull holds it. */
+/** This computer's own lock on a pull: the server holds a feed for a writer, and every pull here writes under one
+ * name, so it cannot tell two of them apart. The file names the process that holds it; one that is gone holds nothing. */
+const lockFile = (stateId: string, t: FeedType) => join(os.homedir(), '.headwaters', 'locks', `${stateId}-${t.id.replace(/\W+/g, '-')}.pid`)
+function lockHere(file: string, seconds: number): boolean {
+  fs.mkdirSync(dirname(file), {recursive: true, mode: 0o700})
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(file, String(process.pid), {flag: 'wx', mode: 0o600})
+      return true
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      if (heldHere(file, seconds)) return false
+      fs.rmSync(file, {force: true})
+    }
+  }
+  return false
+}
+function heldHere(file: string, seconds: number): boolean {
+  try {
+    if (Date.now() - fs.statSync(file).mtimeMs > seconds * 1000) return false
+    // nothing in it yet: it was made a moment ago
+    const pid = Number(fs.readFileSync(file, 'utf8'))
+    if (pid) process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
 export async function lease(client: HwClient, stateId: string, t: FeedType, who: string, seconds: number): Promise<boolean> {
-  const r = await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,
-    prompt: `Pull the ${t.title} feed into this face and its state.`}})
-  return r.ok
+  const file = lockFile(stateId, t)
+  if (!lockHere(file, seconds)) return false
+  let ok = false
+  try {
+    ok = (await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,
+      prompt: `Pull the ${t.title} feed into this face and its state.`}})).ok
+  } finally {
+    if (!ok) fs.rmSync(file, {force: true})
+  }
+  return ok
 }
 
 export async function release(client: HwClient, stateId: string, t: FeedType, who: string): Promise<void> {
-  await client.stateReply('POST', path(stateId, '/release'), {body: {key: feedKey(t), author: who}})
+  try {
+    await client.stateReply('POST', path(stateId, '/release'), {body: {key: feedKey(t), author: who}})
+  } finally {
+    fs.rmSync(lockFile(stateId, t), {force: true})
+  }
 }
 
 /** Record a finished pull: the new cursor, and the run as the test's evidence. */
