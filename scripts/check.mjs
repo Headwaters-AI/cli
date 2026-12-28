@@ -2987,6 +2987,14 @@ await decideWithoutTerminal()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- the feeds read on a Mac, each on made-up databases in a temporary HOME ----
+{
+  const r = spawnSync(process.execPath, [new URL('./check-feeds-mac.mjs', import.meta.url).pathname], {encoding: 'utf8'})
+  process.stdout.write(r.stdout)
+  process.stderr.write(r.stderr)
+  eq('Mac feed checks', r.status, 0)
+}
+
 // --- #2515: a premise's TTL --------------------------------------------------
 eq('ttl: seconds, none, unset', [ttlOf('3600'), ttlOf('none'), ttlOf(' None '), ttlOf(undefined)], [3600, null, null, undefined])
 eq('ttl: anything else is refused', [() => ttlOf('1h'), () => ttlOf('-5'), () => ttlOf('')].map((f) => { try { f(); return 'ok' } catch { return 'refused' } }), ['refused', 'refused', 'refused'])
