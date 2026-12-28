@@ -13,6 +13,10 @@ export interface SearchQuery {
   from?: string
   /** the most hits, newest first */
   limit: number
+  /** how long a feed that opens its messages one by one may look, in ms */
+  budgetMs?: number
+  /** set by a search that ran out of that time: every message newer than this one was looked at */
+  cutAt?: number
 }
 
 export interface SearchHit {
