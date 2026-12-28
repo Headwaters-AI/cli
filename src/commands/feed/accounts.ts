@@ -9,7 +9,7 @@ import {seg} from '../../utils.js'
 
 export default class FeedAccounts extends BaseCommand {
   static description =
-    'The accounts of a feed that holds several (every account in the Mail app, every calendar in Google Calendar): list them, or choose ' +
+    'The accounts of a feed that holds several (every account in the Mail app, every calendar in Calendar or Google Calendar): list them, or choose ' +
     'which it reads. One left out is left out of every pull and of hwai feed:search. One added to this computer after ' +
     'you chose is not read until you add it, and one you add is read from then on. What was already brought in from an account ' +
     'stays on the face, until --forget deletes it. Free.'
@@ -33,7 +33,7 @@ export default class FeedAccounts extends BaseCommand {
   }
 
   static args = {
-    feed: Args.string({description: 'The feed: mail, or connector:claude_ai_Google_Calendar.', required: true}),
+    feed: Args.string({description: 'The feed: mail, calendar, or connector:claude_ai_Google_Calendar.', required: true}),
   }
 
   async run(): Promise<unknown> {

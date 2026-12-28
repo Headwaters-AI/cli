@@ -9,7 +9,7 @@ import path from 'node:path'
 import {readable, sql} from '../feeds/apple.js'
 import {eventText} from '../feeds/event.js'
 import type {SearchQuery} from '../feeds/search.js'
-import type {ReadOptions} from '../feeds/types.js'
+import type {FeedAccount, ReadOptions} from '../feeds/types.js'
 import {leftOut, matches, serve} from './_serve.js'
 
 const DB = process.env.HWAI_CALENDAR_DB || path.join(os.homedir(), 'Library/Group Containers/group.com.apple.calendar/Calendar.sqlitedb')
@@ -29,6 +29,7 @@ interface Row {
   modified: number | null
   repeats: number
   cal: string | null
+  store: string | null
   place: string | null
   address: string | null
   status: number | null
@@ -36,24 +37,32 @@ interface Row {
   every: number | null
 }
 
-/** Events in the window, with their calendar and place; `where` narrows it further. */
-function events(where: string): Row[] {
+// a calendar is known by its account and its name, which are the same on each of the person's Macs
+const idOf = (store: unknown, title: unknown) => `${store || 'On My Mac'}/${title || 'Calendar'}`
+function calendars(): FeedAccount[] {
+  const rows = sql(DB, "select distinct s.name as store, c.title from Calendar c left join Store s on s.ROWID = c.store_id where c.subcal_url is null and coalesce(c.title, '') <> ''")
+  return rows.map((r) => ({id: idOf(r.store, r.title), name: `${r.title} (${r.store || 'On My Mac'})`})).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Events in the window, with their calendar and place, in the calendars chosen; `where` narrows it further. */
+function events(where: string, chosen?: string[]): Row[] {
   const now = toApple(Date.now())
   return sql(DB, `
     select i.ROWID as id, i.UUID as uuid, i.summary, i.description as notes, i.start_date as start, i.end_date as "end",
       i.all_day as allDay, i.last_modified as modified, i.has_recurrences as repeats, i.status,
-      c.title as cal, l.title as place, l.address,
+      c.title as cal, s.name as store, l.title as place, l.address,
       (select r.frequency from Recurrence r where r.owner_id = i.ROWID limit 1) as freq,
       (select r.interval from Recurrence r where r.owner_id = i.ROWID limit 1) as every
     from CalendarItem i
     join Calendar c on c.ROWID = i.calendar_id
+    left join Store s on s.ROWID = c.store_id
     left join Location l on l.ROWID = i.location_id
     where i.due_date is null and coalesce(i.hidden, 0) = 0 and coalesce(i.birthday_id, -1) <= 0
       and c.subcal_url is null and coalesce(i.summary, '') <> ''
       and (i.start_date between ${now - YEAR} and ${now + YEAR}
         or (i.has_recurrences = 1 and i.start_date < ${now + YEAR}
           and exists (select 1 from Recurrence r where r.owner_id = i.ROWID and (r.end_date is null or r.end_date > ${now - YEAR}))))
-      and (${where})`) as unknown as Row[]
+      and (${where})`).filter((r) => chosen?.includes(idOf(r.store, r.cal)) ?? true) as unknown as Row[]
 }
 
 /** Everyone invited to these events, by event, as names (the person left out). */
@@ -91,7 +100,7 @@ function read(req: ReadOptions) {
   // a first pull reads every event from its window on; later ones, what was added or changed since
   const since = req.since ? toApple(Date.parse(req.since)) : -Infinity
   // a series still running counts on a first pull, however long ago it started
-  let rows = events(after !== undefined ? `coalesce(i.last_modified, 0) >= ${after + 0.001}` : `i.start_date >= ${Number.isFinite(since) ? since : -1e12} or i.has_recurrences = 1`)
+  let rows = events(after !== undefined ? `coalesce(i.last_modified, 0) >= ${after + 0.001}` : `i.start_date >= ${Number.isFinite(since) ? since : -1e12} or i.has_recurrences = 1`, req.accounts)
     .filter((e) => !leftOut(req.exclude, e.cal))
     .sort((a, b) => (a.modified ?? 0) - (b.modified ?? 0) || a.id - b.id)
   if (req.limit) rows = rows.slice(0, req.limit)
@@ -114,7 +123,7 @@ function read(req: ReadOptions) {
 
 function search(req: {query: SearchQuery; self: string}) {
   const q = req.query
-  const rows = events('1').filter((e) => matches(q, fromApple(e.start), req.self, true, e.summary ?? '', e.notes ?? '', e.place ?? '', e.address ?? ''))
+  const rows = events('1', q.accounts).filter((e) => matches(q, fromApple(e.start), req.self, true, e.summary ?? '', e.notes ?? '', e.place ?? '', e.address ?? ''))
     .sort((a, b) => b.start - a.start).slice(0, q.limit)
   const who = guests(rows.map((r) => r.id))
   return {hits: rows.map((e) => ({conversation: {id: e.cal ?? 'Calendar', label: e.cal ?? 'Calendar'}, from: req.self, self: true, at: iso(e.start), text: said(e, who.get(e.id) ?? [])}))}
@@ -123,7 +132,8 @@ function search(req: {query: SearchQuery; self: string}) {
 serve({
   describe: () => {
     const problem = readable(DB)
-    return {title: 'Calendar', from: 'the events in Calendar on this Mac, a year back and a year ahead', medium: 'other', can: ['read', 'search'], ...(problem ? {problem} : {})}
+    return {title: 'Calendar', from: 'the events in Calendar on this Mac, a year back and a year ahead', medium: 'other', can: ['read', 'search'], goals_only: true,
+      ...(problem ? {problem} : {accounts: calendars()})}
   },
   read,
   search,

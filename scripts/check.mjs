@@ -4224,14 +4224,16 @@ exit 0
       const cal = path.join(tmp, 'Calendar.sqlitedb')
       const now = Date.now()
       const at = (days) => apple(now + days * DAY)
-      db(cal, `create table Calendar (ROWID integer primary key, title text, subcal_url text);
+      db(cal, `create table Calendar (ROWID integer primary key, title text, subcal_url text, store_id integer);
+        create table Store (ROWID integer primary key, name text);
         create table Location (ROWID integer primary key, title text, address text);
         create table Identity (ROWID integer primary key, display_name text, address text, first_name text, last_name text);
         create table Participant (ROWID integer primary key, owner_id integer, identity_id integer, email text, is_self integer);
         create table Recurrence (ROWID integer primary key, owner_id integer, frequency integer, interval integer, end_date real);
         create table CalendarItem (ROWID integer primary key, UUID text, summary text, description text, start_date real, end_date real, all_day integer,
           calendar_id integer, location_id integer, hidden integer, birthday_id integer, has_recurrences integer, due_date real, last_modified real, status integer);
-        insert into Calendar values (1, 'Home', null), (2, 'Holidays', 'webcal://holidays');
+        insert into Store values (1, 'iCloud');
+        insert into Calendar values (1, 'Home', null, 1), (2, 'Holidays', 'webcal://holidays', 1), (3, 'Home', null, null);
         insert into Location values (1, 'Harbor Cafe', '1 Quay St');
         insert into Identity values (1, 'Sam Lee', 'mailto:sam@x.org', null, null);
         insert into Participant values (1, 1, 1, 'sam@x.org', 0), (2, 1, null, 'me@x.org', 1);
@@ -4256,6 +4258,12 @@ exit 0
       const c2 = run('calendar', 'read', {self: 'Me', cursor: c1.next, exclude: []}, cenv)
       eq('calendar: an event changed since is read again, as a new message', [c2.counts.events, c2.chunks[0]?.messages[0]?.text.startsWith('Dinner with Sam and Ana: ')], [1, true])
       eq('calendar: a calendar left out', run('calendar', 'read', {self: 'Me', cursor: {}, exclude: ['home'], since: new Date(now - 365 * DAY).toISOString()}, cenv).counts.events, 0)
+      const said = run('calendar', 'describe', {}, cenv)
+      eq('calendar: its calendars by account and name, subscribed ones not offered; it informs goals only', [said.accounts, said.goals_only],
+        [[{id: 'iCloud/Home', name: 'Home (iCloud)'}, {id: 'On My Mac/Home', name: 'Home (On My Mac)'}], true])
+      const only = (accounts) => [run('calendar', 'read', {self: 'Me', cursor: {}, exclude: [], accounts, since: new Date(now - 365 * DAY).toISOString()}, cenv).counts.events,
+        run('calendar', 'search', {query: {words: ['harbor'], limit: 5, accounts}, self: 'Me'}, cenv).hits.length]
+      eq('calendar: one that is not chosen is neither read nor searched', [only(['iCloud/Home']), only(['On My Mac/Home'])], [[2, 1], [0, 0]])
       eq('calendar: search', run('calendar', 'search', {query: {words: ['harbor'], limit: 5}, self: 'Me'}, cenv).hits.length, 1)
     }
   } finally {
