@@ -4,6 +4,7 @@
  * hwai control Messages or Mail (System Settings, Privacy & Security, Automation).
  */
 import {execFileSync} from 'node:child_process'
+import {failure, MAYBE_SENT} from '../net.js'
 
 export const AUTOMATION_HINT = 'Let the app that runs hwai control it: System Settings, Privacy & Security, Automation.'
 
@@ -11,6 +12,8 @@ export function osascript(script: string, args: string[]): string {
   try {
     return execFileSync('/usr/bin/osascript', ['-e', script, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000}).trim()
   } catch (err) {
+    // the app was still at it when the time ran out: it may send it yet
+    if ((err as {code?: string}).code === 'ETIMEDOUT') throw failure(MAYBE_SENT, 'timeout')
     const why = String((err as {stderr?: string}).stderr ?? (err as Error).message)
     if (/-1743|not allowed|not authori[sz]ed/i.test(why)) throw new Error(`macOS did not let hwai send. ${AUTOMATION_HINT}`)
     throw new Error(`The message was not sent: ${why.replace(/^.*execution error:\s*/s, '').trim() || 'AppleScript failed.'}`)

@@ -17,6 +17,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
+import {failure, MAYBE_SENT} from '../net.js'
 import {allRows, chatBatch, dbError, FeedError, nameFor, PAGE, readContacts, speakerLabel} from './apple.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {Outgoing} from './outbox.js'
@@ -278,9 +279,14 @@ export const signal: FeedType = {
   // sending goes through signal-cli, run as hwai's own linked device
   async send(o: Outgoing) {
     const {cli, account} = sender()
-    const out = execFileSync(cli, ['-a', account, 'send', '--message-from-stdin', ...recipient(o)],
-      {input: o.body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000})
-    return out.trim().split('\n').pop() || 'sent'
+    try {
+      const out = execFileSync(cli, ['-a', account, 'send', '--message-from-stdin', ...recipient(o)],
+        {input: o.body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000})
+      return out.trim().split('\n').pop() || 'sent'
+    } catch (err) {
+      if ((err as {code?: string}).code === 'ETIMEDOUT') throw failure(MAYBE_SENT, 'timeout')
+      throw err
+    }
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     return readSignal(opts)

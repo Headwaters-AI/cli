@@ -104,6 +104,8 @@ export async function answered(who: string, res: Response): Promise<Error> {
     {statusCode: res.status, ...(wait > 0 ? {retryAfter: wait} : {})})
 }
 
+export const MAYBE_SENT = 'It may have been sent. Check your Sent folder, or the conversation, before sending it again.'
+
 /** A send that failed without saying it was refused may have gone out: say so, and never send it again here. */
 export async function sendOnce<T>(send: () => Promise<T>): Promise<T> {
   try {
@@ -112,6 +114,6 @@ export async function sendOnce<T>(send: () => Promise<T>): Promise<T> {
     const {reason} = reasonOf(err)
     const status = (err as {statusCode?: number}).statusCode
     if (reason === 'auth' || (status !== undefined && status < 500)) throw err
-    throw failure(`It may have been sent. Check your Sent folder before sending it again. (${(err as Error).message})`, reason ?? 'network')
+    throw failure(`${MAYBE_SENT} (${(err as Error).message})`, reason ?? 'network')
   }
 }
