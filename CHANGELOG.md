@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.35
+
+- Fixed: two syncs of the same feed at once on one computer both went ahead, and the second failed with "no valid messages: ... already uploaded". Now one runs at a time, and the other says so.
+- Fixed: a `feed:pull` that stopped after sending its messages can be run again. Messages that are already there are no longer an error.
+
 ## 0.3.34
 
 - Fixed: a Google Calendar or Gmail feed could fail now and then with "EAGAIN: resource temporarily unavailable". Commands that read their input from another program (`feed:pull --given` and `--apply`, `feed:mark --evidence`, `state:add --jsonl`, `state:propose --ops`) now wait until all of it is there.
