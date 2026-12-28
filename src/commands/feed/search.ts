@@ -12,6 +12,9 @@ function dayMs(s: string, end: boolean): number {
 
 const searchable = () => feedIds().filter((f) => feedType(f)?.search)
 
+/** How long one search looks. A mailbox of hundreds of thousands of messages cannot be read to its end each time. */
+const BUDGET_MS = 30_000
+
 export default class FeedSearch extends BaseCommand {
   static strict = false
 
@@ -19,7 +22,8 @@ export default class FeedSearch extends BaseCommand {
     'Search a feed\'s own messages, not only what a pull sent to a face. Messages and Mail are read on this computer; ' +
     'Gmail is searched through Google with the sign-in hwai feed:connect gmail kept. Nothing is sent to Headwaters. ' +
     'Case-insensitive, and every word must appear. Newest first, each with the conversation (its id and label as the ' +
-    'feed names it), who sent it, when, and the text. Free.'
+    'feed names it), who sent it, when, and the text. In a very large mailbox it looks for 30 seconds, then says how far ' +
+    'back it got: --from and --since make it quicker, and --until looks further back. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> imessage "dinner friday"',
@@ -50,7 +54,7 @@ export default class FeedSearch extends BaseCommand {
     }
     const words = wordsOf(argv.slice(1).map(String).join(' '))
     if (!words.length) this.error('Give the words to search for.')
-    const q: SearchQuery = {words, limit: flags.limit, from: flags.from?.trim() || undefined,
+    const q: SearchQuery = {words, limit: flags.limit, budgetMs: BUDGET_MS, from: flags.from?.trim() || undefined,
       since: flags.since ? dayMs(flags.since, false) : undefined, until: flags.until ? dayMs(flags.until, true) : undefined}
     if (q.since !== undefined && q.until !== undefined && q.since > q.until) this.error('--since is after --until.')
     const problem = t.problem()
@@ -62,6 +66,8 @@ export default class FeedSearch extends BaseCommand {
       this.error(`${t.title}: ${(err as Error).message}`)
     }
     const conversations = new Set(hits.map((h) => h.conversation.id)).size
+    const back = q.cutAt === undefined ? null : new Date(q.cutAt).toISOString()
+    const day = back && localTime(back).slice(0, 10)
     if (!this.jsonEnabled()) {
       for (const h of hits) {
         this.log(`${localTime(h.at)}  ${h.from} in ${h.conversation.label} [${h.conversation.id}]`)
@@ -70,8 +76,10 @@ export default class FeedSearch extends BaseCommand {
       }
       this.log(`${hits.length} message${hits.length === 1 ? '' : 's'} in ${conversations} conversation${conversations === 1 ? '' : 's'}` +
         `${hits.length >= q.limit ? ` (stopped at --limit ${q.limit})` : ''}.`)
+      if (back) this.log(`Looked back to ${localTime(back)}, then stopped after ${BUDGET_MS / 1000} seconds. --until ${day} looks further back.`)
     }
     return {feed: t.id, words, limit: q.limit, since: flags.since ?? null, until: flags.until ?? null, from: q.from ?? null,
-      count: hits.length, conversations, more: hits.length >= q.limit, matches: hits}
+      count: hits.length, conversations, more: hits.length >= q.limit || back !== null, searched_back_to: back,
+      ...(back ? {next: `Not every message was looked at. --until ${day} looks further back.`} : {}), matches: hits}
   }
 }

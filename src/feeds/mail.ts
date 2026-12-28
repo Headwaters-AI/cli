@@ -67,6 +67,45 @@ function emlxIn(dir: string, out = new Map<number, string>()): Map<number, strin
   return out
 }
 
+/** Where Mail files a message under a mailbox's Data folder: its number's thousands, last digit first (123456 -> 3/2/1/Messages). */
+export const shelfOf = (id: number) => path.join(...(id >= 1000 ? [...String(Math.floor(id / 1000))].reverse() : []), 'Messages')
+
+/**
+ * Finds a message's .emlx file. Its number says where it is, so a mailbox is never listed: a large one takes
+ * minutes. Only a mailbox without Data folders (an older layout) is listed, once.
+ */
+function finder(root: string | undefined): (m: Meta) => string | undefined {
+  const boxes = new Map<string, {shelves: string[]; listed?: Map<number, string>}>()
+  return (m) => {
+    const parts = mailboxParts(m.url)
+    if (!root || parts.length < 2) return undefined
+    const dir = path.join(root, parts[0], ...parts.slice(1).map((p) => `${p}.mbox`))
+    let box = boxes.get(dir)
+    if (!box) {
+      let names: string[] = []
+      try {
+        names = fs.readdirSync(dir)
+      } catch {
+        // no such folder: nothing is found in it
+      }
+      const shelves = names.filter((n) => !n.endsWith('.mbox')).map((n) => path.join(dir, n, 'Data')).filter((d) => fs.existsSync(d))
+      boxes.set(dir, box = {shelves, listed: shelves.length ? undefined : emlxIn(dir)})
+    }
+    for (const id of [m.id, m.rid]) {
+      if (id == null) continue
+      const listed = box.listed?.get(id)
+      if (listed) return listed
+      for (const name of [`${id}.emlx`, `${id}.partial.emlx`]) {
+        for (const d of box.shelves) {
+          const file = path.join(d, shelfOf(id), name)
+          if (fs.existsSync(file)) return file
+        }
+      }
+    }
+    return undefined
+  }
+}
+
 /** The message inside an .emlx: a byte count, that many bytes of RFC-822, then a property list. */
 export function emlxMessage(buf: Buffer): Buffer {
   const nl = buf.indexOf(10)
@@ -97,18 +136,15 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
   const wanted = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0 && inRange(q, m.ms) &&
     (!f || f === 'me' ? true : `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f)) &&
     (f !== 'me' || (!!m.addr && mine.has(m.addr)))).sort((a, b) => b.ms - a.ms)
-  const folders = new Map<string, Map<number, string>>()
-  const fileOf = (m: Meta): string | undefined => {
-    const parts = mailboxParts(m.url)
-    if (!root || parts.length < 2) return undefined
-    const dir = path.join(root, parts[0], ...parts.slice(1).map((p) => `${p}.mbox`))
-    let fl = folders.get(dir)
-    if (!fl) folders.set(dir, fl = emlxIn(dir))
-    return fl.get(m.id) ?? (m.rid == null ? undefined : fl.get(m.rid))
-  }
+  const fileOf = finder(root)
   const seen = new Set<string>()
   const hits: SearchHit[] = []
+  const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   for (const m of wanted) {
+    if (Date.now() > stopAt) {
+      q.cutAt = m.ms
+      break
+    }
     const file = fileOf(m)
     if (!file) continue
     let p
@@ -169,15 +205,7 @@ export const mail: FeedType = {
     const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
     const convs = new Set(fresh.map((m) => m.conv))
     // only the conversations that will be read are opened
-    const folders = new Map<string, Map<number, string>>()
-    const fileOf = (m: Meta): string | undefined => {
-      const parts = mailboxParts(m.url)
-      if (!root || parts.length < 2) return undefined
-      const dir = path.join(root, parts[0], ...parts.slice(1).map((p) => `${p}.mbox`))
-      let f = folders.get(dir)
-      if (!f) folders.set(dir, f = emlxIn(dir))
-      return f.get(m.id) ?? (m.rid == null ? undefined : f.get(m.rid))
-    }
+    const fileOf = finder(root)
     const seen = new Set<string>()
     const items: MailItem[] = []
     let bulk = 0

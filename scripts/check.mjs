@@ -3862,10 +3862,13 @@ await feedPlanApply()
       eq('imessage search: --limit stops at the newest', im({words: ['dinner'], limit: 1}).map((x) => x.at.slice(0, 10)), ['2026-12-05'])
 
       // ---- Mail: an Envelope Index and .emlx files ----
+      const {shelfOf} = await import('../dist/feeds/mail.js')
+      eq('mail: a message\'s number says where its file is', [7, 999, 1000, 45678, 332762].map(shelfOf), ['Messages', 'Messages', '1/Messages', '5/4/Messages', '2/3/3/Messages'])
       const root = path.join(tmp, 'Mail', 'V10')
       fs.mkdirSync(path.join(root, 'MailData'), {recursive: true})
       const emlx = (box, id, headers, body) => {
-        const dir = path.join(root, 'acct1', `${box}.mbox`, 'Messages')
+        // INBOX as Mail lays it out today, the others as an older folder that has to be listed
+        const dir = path.join(root, 'acct1', `${box}.mbox`, ...(box === 'INBOX' ? ['0A1B-UUID', 'Data', shelfOf(id)] : ['Messages']))
         fs.mkdirSync(dir, {recursive: true})
         const msg = headers.join('\r\n') + '\r\n\r\n' + body
         fs.writeFileSync(path.join(dir, `${id}.emlx`), `${Buffer.byteLength(msg)}\n${msg}<?xml version="1.0"?><plist></plist>`)
@@ -3874,7 +3877,7 @@ await feedPlanApply()
         [1, 10, 1, 'sam@example.com', 'Sam Example', 'Invoice 42', '2026-12-02T10:00:00Z', 'INBOX', 'Please pay the invoice by Friday', 'm1@example.com'],
         [2, 10, 2, 'me@example.com', 'Me', 'Re: Invoice 42', '2026-12-03T10:00:00Z', 'Sent Messages', 'Paid the INVOICE today', 'm2@example.com'],
         [3, 11, 3, 'spam@example.com', 'Spam', 'invoice spam', '2026-12-04T10:00:00Z', 'Junk', 'invoice invoice', 'm3@example.com'],
-        [5, 12, 1, 'sam@example.com', 'Sam Example', 'Last year', '2025-01-10T10:00:00Z', 'INBOX', 'The invoice from last year', 'm5@example.com'],
+        [45678, 12, 1, 'sam@example.com', 'Sam Example', 'Last year', '2025-01-10T10:00:00Z', 'INBOX', 'The invoice from last year', 'm5@example.com'],
       ]
       for (const [id, , , addr, name, subj, at, box, body, mid] of mailRows) {
         emlx(box, id, [`From: ${name} <${addr}>`, `Subject: ${subj}`, `Message-ID: <${mid}>`, `Date: ${new Date(at).toUTCString()}`, 'Content-Type: text/plain; charset=utf-8'], body)
@@ -3896,6 +3899,8 @@ await feedPlanApply()
       eq('mail search: the conversation is its id and subject', [m[0].conversation, m[1].conversation, m[1].text], [{id: '10', label: 'Invoice 42'}, {id: '10', label: 'Invoice 42'}, 'Please pay the invoice by Friday'])
       eq('mail search: the subject counts, every word must match', [mm({words: ['invoice', '42']}).length, mm({words: ['invoice', 'pay']}).map((x) => x.at.slice(0, 10))], [2, ['2026-12-02']])
       eq('mail search: --from a name and --from me', [mm({words: ['invoice'], from: 'SAM'}).length, mm({words: ['invoice'], from: 'me'}).map((x) => x.self)], [2, [true]])
+      const cut = child({HWAI_MAIL_DIR: path.join(tmp, 'Mail'), HOME: tmp}, `const {mail} = await import(${JSON.stringify(dist('feeds/mail.js'))}); const q = {words: ['invoice'], limit: 20, budgetMs: -1}; const hits = await mail.search(q, 'me'); console.log(JSON.stringify([hits.length, new Date(q.cutAt).toISOString()]))`)
+      eq('mail search: out of time, it says how far back it looked', cut, [0, '2026-12-03T10:00:00.000Z'])
       eq('mail search: dates and limit', [mm({words: ['invoice'], since: T('2026-01-01T00:00:00Z')}).length, mm({words: ['invoice'], limit: 1}).length], [2, 1])
     }
 
