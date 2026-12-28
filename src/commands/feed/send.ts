@@ -52,7 +52,8 @@ export default class FeedSend extends BaseCommand {
       if (!this.jsonEnabled()) this.log(`Drafted in ${t.draft ? `your ${t.title} drafts` : 'this machine\'s outbox'}: ${draft}. It is sent when you send it (hwai feed:release ${draft}).`)
       return {feed: t.id, mode, sent: false, draft}
     } catch (err) {
-      this.error((err as Error).message)
+      // the error itself, so --json keeps its reason
+      this.error(err as Error)
     }
   }
 }

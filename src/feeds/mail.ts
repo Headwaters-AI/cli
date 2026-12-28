@@ -281,6 +281,9 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
     const had = new Set(rows(`m.ROWID <= ${after} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
     found = found.filter((m) => !had.has(keys.get(m.id)!))
   }
+  // --apply stops where its plan did: what came since waits for the next pull
+  const top = opts.upTo?.position
+  if (top !== undefined) found = found.filter((m) => (top >= TIME ? m.ms : m.id) <= top)
   // --limit takes the oldest newer than what was read through; the late ones always come
   const late = found.filter((m) => m.ms <= t)
   const ahead = found.filter((m) => m.ms > t).sort((a, b) => a.ms - b.ms)
@@ -290,7 +293,7 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
   // cut by --limit, the cursor is the time it got to; else the newest number of theirs there is
   const newest = max(`m.deleted = 0 and ${own}`)
   const position = take.length < ahead.length ? boundary : (byTime ? newest : Math.max(newest, after)) || stored
-  return {taken, through: t, boundary, position}
+  return {taken, through: t, boundary, position: top ?? position}
 }
 
 export const mail: FeedType = {

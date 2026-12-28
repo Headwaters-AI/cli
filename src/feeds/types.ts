@@ -62,6 +62,10 @@ export interface ReadOptions {
   given?: Array<{tool: string; args: Record<string, unknown>; result: unknown}>
   /** a name for what this machine keeps of the feed between pulls: the state's id */
   key?: string
+  /** the time of the read, epoch ms; --apply gives its plan's, so a read that looks ahead asks the same */
+  now?: number
+  /** --apply: the plan's `next`. Read nothing newer than it, so a message since the plan waits for the next pull */
+  upTo?: FeedCursor
 }
 
 export interface ReadResult {

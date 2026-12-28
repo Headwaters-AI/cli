@@ -242,35 +242,75 @@ export async function lease(client: HwClient, stateId: string, t: FeedType, who:
   return ok
 }
 
+/** Let the feed go. A server that cannot be told keeps it for an hour, which the next pull from here renews:
+ * not a reason to fail a pull that finished. */
 export async function release(client: HwClient, stateId: string, t: FeedType, who: string): Promise<void> {
   try {
     await client.stateReply('POST', path(stateId, '/release'), {body: {key: feedKey(t), author: who}})
+  } catch {
+    // see above
   } finally {
     fs.rmSync(lockFile(stateId, t), {force: true})
   }
 }
 
-/** Record a finished pull: the new cursor, and the run as the test's evidence. */
+/**
+ * Record a finished pull: what it changed, and the run as the test's evidence. `changes` go on top of the
+ * settings as they are now, so what was set while the pull ran (disabled, paths, an interval) stays.
+ */
 export async function finish(client: HwClient, stateId: string, t: FeedType, s: FeedSettings, evidence: string,
-  who: string, ttlSeconds?: number): Promise<void> {
-  // the feed's own interval (one connected before #2581 kept it as its TTL), else the account's default
+  who: string, ttlSeconds?: number, changes: Partial<FeedSettings> = s): Promise<void> {
   const had = await premise(client, stateId, feedKey(t))
-  const n = everyOf(s, had?.ttl_seconds) ?? await syncDefault(client)
-  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: {...s, every: n}, status: 'verified', evidence, author: who,
-    ttl_seconds: ttlSeconds ?? staleness(n)})
+  const value: FeedSettings = {...s, ...(had?.value as FeedSettings | undefined), ...changes}
+  // the feed's own interval (one connected before #2581 kept it as its TTL), else the account's default
+  const n = everyOf(value, had?.ttl_seconds) ?? await syncDefault(client)
+  // one stopped while the pull ran asks for no sync
+  const ttl = value.disabled || value.disconnected ? null : ttlSeconds ?? staleness(n)
+  await write(client, 'PATCH', item(stateId, feedKey(t)), {value: {...value, every: n}, status: 'verified', evidence, author: who, ttl_seconds: ttl})
 }
 
-/** Write what a pull found for the state into its log, and reopen the evidence test for an agent. */
+/** The most items the server takes in one request. */
+const BATCH = 20
+
+/** The pull an evidence line says it came from (`read`, one of `of` lines). */
+function readOf(line: string): {read: string; of: number} | undefined {
+  try {
+    const {read, of} = JSON.parse(line) as {read?: unknown; of?: unknown}
+    return typeof read === 'string' && typeof of === 'number' ? {read, of} : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The evidence in the state's log already. */
+async function written(client: HwClient, stateId: string): Promise<string[]> {
+  const r = await client.stateReply('GET', path(stateId, '/items'), {params: {key: REFLECTS, format: 'json'}})
+  // no such premise: nothing is written there yet. Anything else unread could mean writing it all twice.
+  if (!r.ok && r.status !== 404) throw new Error(String(r.data.text ?? r.data.error ?? r.status).slice(0, 400))
+  return ((r.data.data as Array<{type?: string; content?: Array<{text?: string}>}> | undefined) ?? [])
+    .filter((m) => m.type === 'message').map((m) => (Array.isArray(m.content) ? m.content.map((p) => p.text ?? '').join('') : ''))
+}
+
+/**
+ * Write what a pull found for the state into its log, and reopen the evidence test for an agent. A pull that
+ * stopped partway is run again, so only what the log does not hold is written: a line that is there, and
+ * every line of a read whose evidence is all there (a model words it differently the second time).
+ */
 export async function writeEvidence(client: HwClient, stateId: string, t: FeedType, lines: string[], who: string): Promise<number> {
-  let n = 0
-  for (const content of lines) {
-    await write(client, 'POST', path(stateId, '/items'), {type: 'message', role: 'assistant', content, about: [REFLECTS], author: who})
-    n++
+  if (!lines.length) return 0
+  const had = await written(client, stateId)
+  const pull = readOf(lines[0]!)
+  const done = pull && had.filter((l) => readOf(l)?.read === pull.read).length >= pull.of
+  const held = new Set(had)
+  const fresh = done ? [] : lines.filter((l) => !held.has(l))
+  const message = (content: string) => ({type: 'message', role: 'assistant', content, about: [REFLECTS], author: who})
+  for (let i = 0; i < fresh.length; i += BATCH) {
+    await write(client, 'POST', path(stateId, '/items'), {items: fresh.slice(i, i + BATCH).map(message)})
   }
-  if (n) {
-    await write(client, 'PATCH', item(stateId, REFLECTS), {status: 'open', author: who})
-    await client.stateReply('POST', path(stateId, '/items'), {body: {type: 'message', role: 'assistant', author: who, about: [REFLECTS],
-      content: `${n} new evidence message${n === 1 ? '' : 's'} from the ${t.title} feed, to be worked into this state.`}})
+  await write(client, 'PATCH', item(stateId, REFLECTS), {status: 'open', author: who})
+  if (fresh.length) {
+    await client.stateReply('POST', path(stateId, '/items'), {body: message(
+      `${fresh.length} new evidence message${fresh.length === 1 ? '' : 's'} from the ${t.title} feed, to be worked into this state.`)})
   }
-  return n
+  return lines.length
 }
