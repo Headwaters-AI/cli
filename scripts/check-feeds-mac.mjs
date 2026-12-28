@@ -199,11 +199,11 @@ for (const [name, make, load] of [['Messages', chatDb, async () => (await dist('
     const thanks = [4, 1, 0, ago(3, 430), 'Great']
     make([asked, other, yes, thanks])
     const r2 = await read(feed, after({}, r1))
-    eq(`${name}: and goes with it`, [texts(r2), r2.next.position], [['Coming Friday?', 'Yes, I will'], 3])
+    eq(`${name}: and goes with it, and with what they said since`, [texts(r2), r2.next.position], [['Coming Friday?', 'Yes, I will', 'Great'], 3])
     const bye = [5, 1, 1, ago(2), 'See you']
     make([asked, other, yes, thanks, bye])
     const r3 = await read(feed, after(after({}, r1), r2))
-    eq(`${name}: nothing is sent twice`, texts(r3), ['Great', 'See you'])
+    eq(`${name}: what they said last comes again with the answer to it, nothing else does`, texts(r3), ['Great', 'See you'])
     eq(`${name}: --limit reaches their own message`, texts(await read(feed, {}, {limit: 1})), ['Unrelated'])
     make([asked, other, yes])
     eq(`${name}: an earlier version's cursor is not looked behind`, texts(await read(feed, {position: 2})), ['Yes, I will'])

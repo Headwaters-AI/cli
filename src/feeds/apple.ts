@@ -97,9 +97,9 @@ export function allRows<T extends ChatRow>(after: number, page: (after: number) 
 }
 
 /**
- * What a chat feed sends of the rows past its cursor. A chat is sent up to the person's newest message in it, so
- * an answer goes with what it answers: what others said after it waits until the person writes there again. The
- * cursor is that newest message, and `earlier` reads what each chat they now wrote in holds before the cursor,
+ * What a chat feed sends of the rows past its cursor: the chats the person wrote in, whole, so what they were just
+ * asked is there too. One where only others wrote waits until the person does. The cursor is the person's newest
+ * message, so what others said after it is read again with the answer (an upload leaves out the lines it already sent), and `earlier` reads what each chat they now wrote in holds before the cursor,
  * back to their own message before. `from` is where an older version's cursor stood: nothing there is read again.
  * `limit` counts rows, and never ends before the person's first one, so a pull always gets further.
  */
@@ -110,7 +110,7 @@ export function chatBatch<T extends ChatRow>(opts: ReadOptions, rows: T[], earli
   const last = new Map(fresh.filter((r) => r.own).map((r) => [r.chat, r.id]))
   const position = [...last.values()].reduce((a, b) => Math.max(a, b), 0) || opts.cursor.position
   const before = last.size && after > from ? earlier([...last.keys()], from, after) : []
-  const send = [...before, ...fresh].filter((r) => r.id <= (last.get(r.chat) ?? 0))
+  const send = [...before, ...fresh].filter((r) => last.has(r.chat))
   const imported_through = fresh.reduce((t, r) => (r.id <= (position ?? 0) && (!t || r.at > t) ? r.at : t), opts.cursor.imported_through)
   return {send, read: fresh.length, next: {position, imported_through, from}}
 }
