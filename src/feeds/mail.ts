@@ -12,6 +12,7 @@ import {contactName, denied, FDA_HINT, FeedError, readable, sql, speakerLabel} f
 import {assemble, parseMessage, shorten, shortId, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
+import {sourceUri} from './send.js'
 import type {Outgoing} from './outbox.js'
 import type {FeedAccount, FeedType, ReadOptions, ReadResult} from './types.js'
 
@@ -203,6 +204,18 @@ function chosen(boxes: Box[], accounts: string[] | undefined): Box[] {
   return boxes.map((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id) ? b : {...b, kind: 'skip'})
 }
 
+/** A conversation with a message in any other account is that one's too, and is not among these. */
+function heldBy(accounts: string[]): string[] {
+  const boxes = mailboxes()
+  const of = accountsByPart(boxes)
+  const theirs = new Set(boxes.filter((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id)).map((b) => b.id))
+  const only = new Map<string, boolean>()
+  for (const r of sql(envelope(), `select distinct m.conversation_id conv, m.mailbox box from messages m where m.deleted = 0 and ${skipped(boxes)}`)) {
+    only.set(String(r.conv), (only.get(String(r.conv)) ?? true) && theirs.has(Number(r.box)))
+  }
+  return [...only].filter(([, yes]) => yes).map(([conv]) => sourceUri({feed: 'mail', key: `mail:${conv}`}))
+}
+
 const list = (ids: number[]) => ids.map(Number).join(',')
 const quoted = (ss: Iterable<string>) => [...ss].map((s) => `'${s.replace(/'/g, "''")}'`).join(',')
 
@@ -329,6 +342,7 @@ export const mail: FeedType = {
   medium: 'email',
   problem,
   accounts: () => [...new Map([...accountsByPart(mailboxes()).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)),
+  heldBy,
   search: searchMail,
   async send(o: Outgoing) {
     let to = o.to

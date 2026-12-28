@@ -1,17 +1,21 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connect, faceWithState, settingsOf} from '../../feeds/ledger.js'
+import {partsOf} from '../../feeds/send.js'
 import {feedType, pickAccounts} from '../../feeds/registry.js'
+import {seg} from '../../utils.js'
 
 export default class FeedAccounts extends BaseCommand {
   static description =
     'The accounts of a feed that holds several (Apple Mail reads every account in the Mail app): list them, or choose ' +
     'which it reads. One left out is left out of every pull and of hwai feed:search. One added to this computer after ' +
-    'you chose is not read until you add it, and one you add is read from then on. What was already brought in from an account stays on the face. Free.'
+    'you chose is not read until you add it, and one you add is read from then on. What was already brought in from an account ' +
+    'stays on the face, until --forget deletes it. Free.'
 
   static examples = [
     '<%= config.bin %> <%= command.id %> mail',
     '<%= config.bin %> <%= command.id %> mail --remove work@example.com',
+    '<%= config.bin %> <%= command.id %> mail --remove work@example.com --forget work@example.com',
     '<%= config.bin %> <%= command.id %> mail --add work@example.com --face me',
   ]
 
@@ -19,6 +23,9 @@ export default class FeedAccounts extends BaseCommand {
     ...BaseCommand.baseFlags,
     face: Flags.string({description: 'The face it feeds (default: me).', default: 'me'}),
     add: Flags.string({description: 'An account to read, by its address or name (repeatable).', multiple: true}),
+    forget: Flags.string({description: 'Delete from the face the texts an account already brought in (repeatable). Only for an account ' +
+      'that is left out, and only conversations no other account holds. It cannot be undone; what was compiled from them stays compiled.', multiple: true}),
+    texts: Flags.boolean({description: 'Also count the texts each account left out has on the face.'}),
     remove: Flags.string({description: 'An account to leave out (repeatable).', multiple: true}),
   }
 
@@ -47,9 +54,30 @@ export default class FeedAccounts extends BaseCommand {
         if (!chosen.length) this.error(`${t.title} needs at least one account. To stop it, hwai feed:disconnect ${t.id}.`)
         await connect(client, face.stateId, t, {...s, accounts: chosen})
       }
-      const accounts = all.map((x) => ({...x, read: chosen?.includes(x.id) ?? true}))
+      const reads = (x: string) => chosen?.includes(x) ?? true
+      const forget = pickAccounts(t, flags.forget ?? [])
+      const still = forget.filter(reads)
+      if (still.length) this.error(`${still.join(', ')} is still read: leave it out first (--remove).`)
+      // the texts on the face that came only from this account
+      const parts = partsOf(client, face.alias)
+      const textsOf = async (x: string) => {
+        const held = new Set(t.heldBy?.([x]) ?? [])
+        return (await parts()).filter((p) => held.has(String(p.x.source_uri ?? '').replace(/\/\d+$/, '')))
+      }
+      let forgot = 0
+      for (const x of forget) {
+        for (const p of await textsOf(x)) {
+          const id = String((p.solo ? p.x.document_id : p.x.thread_id) ?? p.x.id ?? '')
+          await client.delete(`/v1/compile/${p.solo ? 'documents' : 'threads'}/${seg(id)}`)
+          forgot++
+        }
+      }
+      const accounts = []
+      for (const x of all) {
+        accounts.push({...x, read: reads(x.id), ...(flags.texts && !reads(x.id) ? {texts: forget.includes(x.id) ? 0 : (await textsOf(x.id)).length} : {})})
+      }
       if (!this.jsonEnabled()) this.log(accounts.map((x) => `${x.read ? '✓' : ' '} ${x.name}`).join('\n') || `${t.title} has no accounts here.`)
-      return {feed: t.id, face: face.alias, connected: !!s, accounts, added: add, removed: drop}
+      return {feed: t.id, face: face.alias, connected: !!s, accounts, added: add, removed: drop, ...(forget.length ? {forgot} : {})}
     } catch (err) {
       this.error(err as Error)
     }

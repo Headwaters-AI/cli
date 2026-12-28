@@ -2,7 +2,8 @@
  * Checks for the feeds read on a Mac (Mail, Messages, Signal, Notes, Files, sessions), on made-up databases in a
  * temporary HOME. Run by scripts/check.mjs; alone: npm run build && node scripts/check-feeds-mac.mjs
  */
-import {execFileSync} from 'node:child_process'
+import {execFile, execFileSync} from 'node:child_process'
+import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -120,6 +121,7 @@ await area('mail', async () => {
     db(second, `update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%INBOX%'`)
     db(at('Accounts4.sqlite'), "insert into ZACCOUNT values (4, 'acct2', 'home@example.com', 'Home', null)")
     eq('mail: a second account', mail.accounts().map((a) => a.id), ['home@example.com', ME])
+    eq('mail: a conversation two accounts hold belongs to neither alone', [mail.heldBy([ME]).length, mail.heldBy([ME, 'home@example.com']).length > 0], [0, true])
     eq('mail: the one left out is not read', texts(await read(mail, {}, {accounts: [ME]})), ['Yes.'])
   }
   fs.rmSync(at('Accounts4.sqlite'))
@@ -325,6 +327,43 @@ await area('sessions', async () => {
   const r1 = await read(sessions, {}, {limit: 2})
   const r2 = await read(sessions, r1.next, {limit: 2})
   eq('sessions: a limit never stops between two turns of one moment', [...texts(r1), ...texts(r2)], ['first', 'second', 'third'])
+})
+
+await area('feed:accounts', async () => {
+  mailbox([{id: 1, box: 'Sent Messages', from: ME, at: ago(3), body: 'One', conv: 7}, {id: 2, box: 'Archive', from: ME, at: ago(2), body: 'Two', conv: 8}])
+  db(path.join(root, 'MailData', 'Envelope Index'), "update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%Archive%'")
+  db(at('Accounts4.sqlite'), `create table ZACCOUNT (Z_PK integer primary key, ZIDENTIFIER text, ZUSERNAME text, ZACCOUNTDESCRIPTION text, ZPARENTACCOUNT int);
+    insert into ZACCOUNT values (1, 'acct1', '${ME}', 'Work', null), (2, 'acct2', 'home@example.com', 'Home', null);`)
+  let value = {feed: 'mail'}
+  const gone = []
+  const docs = [{document_id: 'd7', source_uri: 'mail://7/0001'}, {document_id: 'd8', source_uri: 'mail://8/0001'}, {document_id: 'other', source_uri: 'notes://8/0001'}]
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (d) => { body += d })
+    req.on('end', () => {
+      const send = (x) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(x)) }
+      const url = decodeURIComponent(req.url)
+      if (req.method === 'DELETE') { gone.push(url); return send({}) }
+      if (req.method === 'PATCH') { value = JSON.parse(body).value ?? value; return send({ok: true}) }
+      if (url.startsWith('/v1/faces/')) return send({alias: 'me', name: 'Ada', state: 'fs_1'})
+      if (url.startsWith('/v1/compile/documents')) return send({data: docs, has_more: false})
+      if (url.startsWith('/v1/compile/threads')) return send({data: [{thread_id: 't8', source_uri: 'mail://8/0002'}], has_more: false})
+      return send({data: [{key: 'the Apple Mail feed is up to date', type: 'premise', status: 'verified', ttl_seconds: 86400, value}]})
+    })
+  })
+  await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok) })
+  const run = (...args) => new Promise((ok) => {
+    execFile(process.execPath, [path.resolve('bin/run.js'), 'feed:accounts', 'mail', '--json', '--token', 't', '--base-url', `http://127.0.0.1:${srv.address().port}`, ...args],
+      {env: process.env}, (_e, out, err) => { try { ok(JSON.parse(out)) } catch { ok(String(out + err)) } })
+  })
+  const seen = (r) => r.accounts?.map((a) => [a.id, a.read, a.texts ?? null]) ?? r
+  eq('feed:accounts: every account is read until one is left out', seen(await run()), [['home@example.com', true, null], [ME, true, null]])
+  eq('feed:accounts: the texts of one still read are not deleted', [/still read/.test(JSON.stringify(await run('--forget', 'Home (home@example.com)'))), gone], [true, []])
+  eq('feed:accounts: one left out, and what it had brought', [seen(await run('--remove', 'home@example.com', '--texts')), value.accounts, gone], [[['home@example.com', false, 2], [ME, true, null]], [ME], []])
+  eq('feed:accounts: the last one stays', /at least one account/.test(JSON.stringify(await run('--remove', ME))), true)
+  const f = await run('--forget', 'home@example.com')
+  eq('feed:accounts: --forget deletes only its own texts', [f.forgot, gone.sort()], [2, ['/v1/compile/documents/d8', '/v1/compile/threads/t8']])
+  srv.close()
 })
 
 fs.rmSync(tmp, {recursive: true, force: true})
