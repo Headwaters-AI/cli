@@ -205,7 +205,7 @@ export default class FeedPull extends BaseCommand {
     const since = mode.kind === 'apply' ? mode.token.since : new Date(now - days * 86_400_000).toISOString()
     const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
     const read: ReadResult | Error = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
-      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId, given, now,
+      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, accounts: settings.accounts, key: face.stateId, given, now,
         upTo: mode.kind === 'apply' ? mode.token.next : undefined}).catch((e: Error) => e)
     // a connector's read that needs more of it: the calls, for the harness that holds the connector to make
     if (read instanceof NeedCalls && mode.kind === 'plan') {

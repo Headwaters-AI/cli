@@ -1,5 +1,6 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
+import {accountsOf} from '../../feeds/ledger.js'
 import {feedIds, feedType} from '../../feeds/registry.js'
 import {type SearchHit, type SearchQuery, wordsOf} from '../../feeds/search.js'
 import {isCalendarDate, localTime} from '../../utils.js'
@@ -33,6 +34,7 @@ export default class FeedSearch extends BaseCommand {
 
   static flags = {
     ...BaseCommand.baseFlags,
+    face: Flags.string({description: 'The face the feed is connected to: only the accounts chosen for it are searched (default: me).', default: 'me'}),
     limit: Flags.integer({description: 'The most messages to return.', default: 20, min: 1}),
     since: Flags.string({description: 'Only messages on or after this date (YYYY-MM-DD, this computer\'s clock).'}),
     until: Flags.string({description: 'Only messages on or before this date (YYYY-MM-DD, this computer\'s clock).'}),
@@ -61,6 +63,7 @@ export default class FeedSearch extends BaseCommand {
     if (problem) this.error(`${t.title}: not readable here. ${problem}`)
     let hits: SearchHit[]
     try {
+      q.accounts = await accountsOf(this.makeClient(flags), flags.face, t)
       hits = await t.search(q, 'me')
     } catch (err) {
       // the same error, so its reason goes with it

@@ -13,7 +13,7 @@ import {assemble, parseMessage, shorten, shortId, subjectOf, type MailItem} from
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
 import type {Outgoing} from './outbox.js'
-import type {FeedType, ReadOptions, ReadResult} from './types.js'
+import type {FeedAccount, FeedType, ReadOptions, ReadResult} from './types.js'
 
 const MAIL_DIR = process.env.HWAI_MAIL_DIR || path.join(os.homedir(), 'Library/Mail')
 
@@ -178,6 +178,31 @@ export function mailAccounts(boxes: Array<{url: string}> = mailboxes()): Array<{
     address: String([r.user, r.puser].find((u) => String(u ?? '').includes('@')) ?? '').toLowerCase()}))
 }
 
+/** What Mail keeps on this Mac outside any account. */
+const LOCAL = 'On My Mac'
+
+/** Each account's own part of a mailbox url -> the account, as a person chooses it. */
+function accountsByPart(boxes: Box[]): Map<string, FeedAccount> {
+  const known = new Map(mailAccounts(boxes).map((a) => [a.id, {id: a.address || a.name || a.id, name: a.name && a.address ? `${a.name} (${a.address})` : a.name || a.address || a.id}]))
+  return new Map(boxes.map((b) => {
+    const part = mailboxParts(b.url)[0]
+    return [part, known.get(part) ?? (/^local:/i.test(b.url) ? {id: LOCAL, name: LOCAL} : {id: part, name: `Another account (${part.slice(0, 8)})`})]
+  }))
+}
+
+/**
+ * The mailboxes, those of an account that was not chosen marked to skip. When none of the chosen accounts is on
+ * this Mac, nothing is read: reading all of them instead would read what the person left out.
+ */
+function chosen(boxes: Box[], accounts: string[] | undefined): Box[] {
+  if (!accounts) return boxes
+  const of = accountsByPart(boxes)
+  if (![...of.values()].some((a) => accounts.includes(a.id))) {
+    throw new FeedError('None of the mail accounts you chose is in Mail on this Mac: hwai feed:accounts mail shows those that are.', 'not_set_up')
+  }
+  return boxes.map((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id) ? b : {...b, kind: 'skip'})
+}
+
 const list = (ids: number[]) => ids.map(Number).join(',')
 const quoted = (ss: Iterable<string>) => [...ss].map((s) => `'${s.replace(/'/g, "''")}'`).join(',')
 
@@ -206,8 +231,9 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
   // the clock covers reading the index too
   const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   const root = mailRoot()
-  const boxes = mailboxes()
-  const mine = ownAddresses(boxes)
+  const all = mailboxes()
+  const mine = ownAddresses(all)
+  const boxes = chosen(all, q.accounts)
   const f = q.from?.toLowerCase()
   const date = 'coalesce(m.date_received, m.date_sent)'
   const where = [skipped(boxes), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
@@ -302,6 +328,7 @@ export const mail: FeedType = {
   from: 'Mail on this Mac (Apple Mail)',
   medium: 'email',
   problem,
+  accounts: () => [...new Map([...accountsByPart(mailboxes()).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)),
   search: searchMail,
   async send(o: Outgoing) {
     let to = o.to
@@ -321,12 +348,14 @@ export const mail: FeedType = {
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const root = mailRoot()
-    const boxes = mailboxes()
-    const mine = ownAddresses(boxes)
-    if (!mine.size && !boxes.some((b) => b.kind === 'sent')) {
+    const all = mailboxes()
+    // an address of an account left out is still the person's
+    const mine = ownAddresses(all)
+    if (!mine.size && !all.some((b) => b.kind === 'sent')) {
       throw new FeedError('No Sent mailbox was found in Mail, so your own messages cannot be told apart. Open Mail, check that your ' +
         'account shows a Sent mailbox, then try again.', 'not_set_up')
     }
+    const boxes = chosen(all, opts.accounts)
     const own = newOwn(opts, boxes, mine)
     const taken = new Map(own.taken.map((m) => [m.id, m]))
     const since = opts.since ? Date.parse(opts.since) : 0

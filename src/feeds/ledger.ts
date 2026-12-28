@@ -145,6 +145,19 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType,
   return v.disconnected && !kept ? undefined : v
 }
 
+/**
+ * The accounts a search of this feed may look in: those chosen for the face it feeds, or undefined for all of them.
+ * A face that does not have the feed has chosen none. When it cannot be asked, that is an error, not all of them.
+ */
+export async function accountsOf(client: HwClient, alias: string, t: FeedType): Promise<string[] | undefined> {
+  if (!t.accounts) return undefined
+  const face = await faceWithState(client, alias).catch((err: Error) => {
+    if (err instanceof HwAPIError || !/^(No face of yours|The face .+ has no state)/.test(err.message)) throw err
+    return undefined
+  })
+  return face && (await settingsOf(client, face.stateId, t, true))?.accounts
+}
+
 /** Every feed connected to this face, with its premise's status. */
 export async function connected(client: HwClient, stateId: string): Promise<Array<{key: string; status: string; settings: FeedSettings; until?: string; every?: number; disabled: boolean}>> {
   const r = await client.stateReply('GET', path(stateId, '/items'), {params: {format: 'json', all: 'true'}})

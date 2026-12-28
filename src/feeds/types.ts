@@ -58,6 +58,8 @@ export interface ReadOptions {
   limit?: number
   /** the folders and files the person chose, for a feed that reads paths (Files) */
   paths?: string[]
+  /** the accounts the person chose, by id, for a feed that holds several; left out, all of them */
+  accounts?: string[]
   /** a connector's answers, handed in by the harness that holds it (feeds/connectors.ts) */
   given?: Array<{tool: string; args: Record<string, unknown>; result: unknown}>
   /** a name for what this machine keeps of the feed between pulls: the state's id */
@@ -78,6 +80,9 @@ export interface ReadResult {
   versions?: Array<{uri: string; version: string}>
 }
 
+/** One account of a feed that holds several. Its id is its address, or its name: the same on every machine. */
+export interface FeedAccount {id: string; name: string}
+
 export interface FeedType {
   id: string
   title: string
@@ -87,6 +92,8 @@ export interface FeedType {
   medium: string
   /** it reads the folders and files the person chose (hwai feed:paths) */
   takesPaths?: boolean
+  /** the accounts it can read on this machine, for one that holds several (hwai feed:accounts) */
+  accounts?(): FeedAccount[]
   /** it informs goals only: nothing of it is taken as the person's writing (no style, no compile) */
   goalsOnly?: boolean
   /** not a feed itself: one is connected for each of these (GitHub: each repository, github:<owner>/<repo>) */
@@ -119,6 +126,8 @@ export interface FeedSettings extends FeedCursor {
   exclude?: string[]
   /** the folders and files a Files feed reads */
   paths?: string[]
+  /** the accounts it reads (hwai feed:accounts). Left out, all; one added to the machine later is not read until chosen */
+  accounts?: string[]
   /** the window of the first pull, e.g. "365d" */
   window?: string
   last_pull?: string

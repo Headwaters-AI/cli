@@ -109,6 +109,19 @@ await area('mail', async () => {
     insert into ZACCOUNT values (1, 'parent', 'Ada@Example.com', 'Work', null), (2, 'acct1', null, null, 1), (3, 'calendar', 'other@example.com', 'x', null);`)
   eq('mail: the accounts Mail has mailboxes for, named by the one above them', mailAccounts(), [{id: 'acct1', name: 'Work', address: ME}])
   eq('mail: their addresses tell their messages apart', texts(await read(mail)), ['Lunch?', 'Yes.'])
+  // which accounts are read
+  eq('mail: its accounts, as a person chooses them', mail.accounts(), [{id: ME, name: `Work (${ME})`}])
+  eq('mail: the account chosen is read, and searched', [texts(await read(mail, {}, {accounts: [ME]})), (await mail.search({words: ['yes'], limit: 9, accounts: [ME]}, 'Me')).length], [['Lunch?', 'Yes.'], 1])
+  const none = {accounts: ['gone@example.com']}
+  eq('mail: with none of those chosen here, nothing is read, never all', [await read(mail, {}, none).then(texts, (e) => e.reason),
+    await mail.search({words: ['yes'], limit: 9, ...none}, 'Me').then((h) => h.length, (e) => e.reason)], ['not_set_up', 'not_set_up'])
+  const second = db.length && at('Mail/V10/MailData/Envelope Index')
+  if (fs.existsSync(second)) {
+    db(second, `update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%INBOX%'`)
+    db(at('Accounts4.sqlite'), "insert into ZACCOUNT values (4, 'acct2', 'home@example.com', 'Home', null)")
+    eq('mail: a second account', mail.accounts().map((a) => a.id), ['home@example.com', ME])
+    eq('mail: the one left out is not read', texts(await read(mail, {}, {accounts: [ME]})), ['Yes.'])
+  }
   fs.rmSync(at('Accounts4.sqlite'))
   db(at('Accounts4.sqlite'), 'create table ZACCOUNT (Z_PK integer primary key);')
   eq('mail: accounts laid out otherwise are none', mailAccounts(), [])
