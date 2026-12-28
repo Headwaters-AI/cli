@@ -11,6 +11,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
+import {answered, type Api, failure, reach, sendOnce, signedIn, whyOf} from '../net.js'
 import {contactName, speakerLabel} from './apple.js'
 import {assemble, parseMessage, shorten, subjectOf, type MailItem} from './email.js'
 import type {Outgoing} from './outbox.js'
@@ -80,12 +81,18 @@ export function openBrowser(url: string): void {
 
 async function tokenCall(body: Record<string, string>): Promise<Record<string, unknown>> {
   const c = clientOf()
-  const res = await fetch(TOKEN, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
-    body: new URLSearchParams({client_id: c.id, client_secret: c.secret, ...body})})
+  // a refresh can be asked twice; a sign-in's code works once
+  const res = await reach(TOKEN, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({client_id: c.id, client_secret: c.secret, ...body})}, {again: body.grant_type === 'refresh_token'})
+    .catch((err: unknown) => {
+      const {why, reason} = whyOf(err)
+      throw failure(`Could not reach Google (${why}). Check your network connection and try again.`, reason)
+    })
   const j = await res.json().catch(() => ({})) as Record<string, unknown>
   if (!res.ok) {
-    if (j.error === 'invalid_grant') throw new Error(AGAIN)
-    throw new Error(`Google refused the sign-in (${String(j.error ?? res.status)}).`)
+    if (j.error === 'invalid_grant') throw failure(AGAIN, 'auth')
+    if (res.status >= 500) throw failure(`Google is temporarily unavailable (${res.status}). Try again in a moment.`, 'upstream')
+    throw failure(`Google refused the sign-in (${String(j.error ?? res.status)}).`, 'auth')
   }
   return j
 }
@@ -127,6 +134,7 @@ async function signInWithBrowser(say: (l: string) => void, write = false): Promi
   if (granted.some((s) => !want.split(' ').includes(s) && !/^(openid|email|profile)$|userinfo/.test(s))) {
     throw new Error('Google granted more access to Gmail than was asked for, so nothing was stored.')
   }
+  if (!granted.includes(SCOPE)) throw new Error('Google did not allow hwai to read your mail: tick that box when you sign in.')
   if (write && !granted.includes(COMPOSE)) throw new Error('Google did not allow hwai to write drafts: tick that box when you sign in.')
   store({refresh_token: t.refresh_token, scope: granted.join(' ')})
 }
@@ -138,41 +146,53 @@ async function revoke(token: string): Promise<void> {
 
 async function accessToken(): Promise<string> {
   const s = stored()
-  if (!s) throw new Error('Gmail is not signed in: run hwai feed:connect gmail.')
+  if (!s) throw failure('Gmail is not signed in: run hwai feed:connect gmail.', 'auth')
   const t = await tokenCall({grant_type: 'refresh_token', refresh_token: s.refresh_token})
   return String(t.access_token)
 }
 
 // ---------- the API, with the backoff Gmail asks for ----------
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const RETRY = new Set([429, 500, 502, 503])
+const RETRY = new Set([429, 500, 502, 503, 504])
+const gmailApi = () => signedIn(accessToken, AGAIN)
 
-async function post(token: string, url: string, body: unknown): Promise<Record<string, unknown>> {
+/** Google says "too many requests" with a 429, or a 403 that names a limit. */
+const limited = (code: number | undefined, why: unknown) => code === 429 || (code === 403 && /rate.?limit|quota|limit.?exceeded/i.test(JSON.stringify(why ?? '')))
+/** Whether an error answer is worth asking again. */
+async function passing(res: Response): Promise<boolean> {
+  return RETRY.has(res.status) || (res.status === 403 && limited(403, await res.clone().text()))
+}
+async function refused(res: Response): Promise<Error> {
+  const rate = limited(res.status, await res.clone().text())
+  return Object.assign(await answered('Gmail', res), rate ? {reason: 'rate_limited'} : {})
+}
+
+/** A write. A draft is made again only when Google said it was too early; a send is never made again. */
+async function post(api: Api, url: string, body: unknown, send = false): Promise<Record<string, unknown>> {
   for (let a = 0; ; a++) {
-    const res = await fetch(API + url, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'}, body: JSON.stringify(body)})
+    const res = await api(API + url, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)})
     if (res.ok) return res.json() as Promise<Record<string, unknown>>
-    if (RETRY.has(res.status) && a < 3) {
+    const rate = limited(res.status, await res.clone().text())
+    if (!send && rate && a < 3) {
       await sleep(Math.min(2 ** (a + 1), 16) * 1000)
       continue
     }
-    if (res.status === 401) throw new Error(AGAIN)
-    if (res.status === 403) throw new Error('Gmail refused: this sign-in may only read. Run hwai feed:mode gmail drafts to sign in again with drafting.')
-    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
-    throw new Error(`Gmail answered ${res.status}${why ? `: ${why}` : '.'}`)
+    if (res.status === 403 && !rate) {
+      throw failure('Gmail refused: this sign-in may only read. Run hwai feed:mode gmail drafts to sign in again with drafting.', 'auth', {statusCode: 403})
+    }
+    throw await refused(res)
   }
 }
 
-async function get(token: string, url: string): Promise<unknown> {
+async function get(api: Api, url: string): Promise<unknown> {
   for (let a = 0; ; a++) {
-    const res = await fetch(url.startsWith('http') ? url : API + url, {headers: {authorization: `Bearer ${token}`}})
+    const res = await api(url.startsWith('http') ? url : API + url)
     if (res.ok) return res.json()
-    if (RETRY.has(res.status) && a < ATTEMPTS) {
+    if (a < ATTEMPTS && await passing(res)) {
       await sleep(Math.min(2 ** (a + 1), 16) * 1000)
       continue
     }
-    if (res.status === 401) throw new Error(AGAIN)
-    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
-    throw new Error(`Gmail answered ${res.status}${why ? `: ${why}` : '.'}`)
+    throw await refused(res)
   }
 }
 
@@ -194,10 +214,15 @@ export function batchReplies(contentType: string, body: string): Map<number, Rec
   return out
 }
 
-/** Every path fetched, 25 at a time, the throttled ones again with backoff. Failures that will not pass (404) are dropped. */
-async function batchGet(token: string, paths: string[], okKey: string): Promise<Map<string, Record<string, unknown>>> {
-  const got = new Map<string, Record<string, unknown>>()
+/**
+ * Every path fetched, 25 at a time, the throttled ones again with backoff. `keep` takes what is wanted of each
+ * answer as it arrives, so whole messages with their attachments are never held together. Only one that is gone
+ * (404) is left out: anything else missing fails the read, since the cursor would move past it for good.
+ */
+async function batchGet<T>(api: Api, paths: string[], okKey: string, keep: (reply: Record<string, unknown>) => T): Promise<Map<string, T>> {
+  const got = new Map<string, T>()
   let todo = [...paths]
+  let rate = false
   for (let a = 0; todo.length && a < ATTEMPTS; a++) {
     if (a) await sleep(Math.min(2 ** a, 16) * 1000)
     const again: string[] = []
@@ -205,21 +230,30 @@ async function batchGet(token: string, paths: string[], okKey: string): Promise<
       const chunk = todo.slice(i, i + BATCH)
       const boundary = 'hwai_batch'
       const payload = chunk.map((p, n) => `--${boundary}\r\nContent-Type: application/http\r\nContent-ID: <i${n}>\r\n\r\nGET ${p}\r\n`).join('') + `--${boundary}--`
-      const res = await fetch(`${API}/batch/gmail/v1`, {method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': `multipart/mixed; boundary=${boundary}`}, body: payload})
-      if (res.status === 401) throw new Error(AGAIN)
+      // a batch of reads: asking twice is safe
+      const res = await api(`${API}/batch/gmail/v1`, {method: 'POST', headers: {'content-type': `multipart/mixed; boundary=${boundary}`}, body: payload}, {again: true})
       if (!res.ok) {
+        if (!await passing(res)) throw await refused(res)
+        rate ||= limited(res.status, await res.text())
         again.push(...chunk)
         continue
       }
       const replies = batchReplies(res.headers.get('content-type') ?? '', await res.text())
       chunk.forEach((p, n) => {
         const r = replies.get(n)
-        const code = (r?.error as {code?: number} | undefined)?.code
-        if (r && okKey in r) got.set(p, r)
-        else if (!r || (code !== undefined && RETRY.has(code))) again.push(p)
+        const error = r?.error as {code?: number} | undefined
+        if (r && okKey in r) got.set(p, keep(r))
+        else if (error?.code !== 404) {
+          rate ||= limited(error?.code, error)
+          again.push(p)
+        }
       })
     }
     todo = again
+  }
+  if (todo.length) {
+    throw failure(`Gmail did not hand over ${todo.length} of the ${paths.length} it was asked for, so nothing was taken. Try again in a few minutes.`,
+      rate ? 'rate_limited' : 'upstream')
   }
   return got
 }
@@ -237,12 +271,12 @@ export function mime(o: {to: string; subject: string; body: string; inReplyTo?: 
 }
 
 /** The message a write sends: To and Subject from the thread when it is a reply and they are not given. */
-async function composed(token: string, o: Outgoing): Promise<{raw: string; threadId?: string}> {
+async function composed(api: Api, o: Outgoing): Promise<{raw: string; threadId?: string}> {
   let to = o.to
   let subject = o.subject
   let inReplyTo: string | undefined
   if (o.thread) {
-    const t = await get(token, `/gmail/v1/users/me/threads/${encodeURIComponent(o.thread)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID`) as
+    const t = await get(api,`/gmail/v1/users/me/threads/${encodeURIComponent(o.thread)}?format=metadata&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=Subject&metadataHeaders=Message-ID`) as
       {messages?: Array<{labelIds?: string[]; payload?: {headers?: Array<{name: string; value: string}>}}>}
     const msgs = t.messages ?? []
     const h = (m: typeof msgs[number] | undefined, n: string) => m?.payload?.headers?.find((x) => x.name.toLowerCase() === n.toLowerCase())?.value
@@ -263,29 +297,43 @@ interface Mini {id: string; threadId: string; ms: number; sent: boolean}
 
 /** Gmail's own search for the words, then each message read and the words checked here, so what comes back is what a substring search would find. */
 async function searchGmail(q: SearchQuery, self: string): Promise<SearchHit[]> {
-  const token = await accessToken()
+  const api = await gmailApi()
   const quoted = (w: string) => `"${w.replace(/"/g, '')}"`
   const terms = [...q.words.map(quoted)]
   if (q.from) terms.push(q.from.toLowerCase() === 'me' ? 'from:me' : `from:${quoted(q.from)}`)
   if (q.since !== undefined) terms.push(`after:${Math.floor(q.since / 1000)}`)
   if (q.until !== undefined) terms.push(`before:${Math.floor(q.until / 1000) + 1}`)
   const hits: SearchHit[] = []
+  const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   let page = ''
-  for (let n = 0; n < 50; n++) {
-    const r = await get(token, `/gmail/v1/users/me/messages?${new URLSearchParams({q: terms.join(' '), maxResults: '100', ...(page ? {pageToken: page} : {})})}`) as
+  let oldest: number | undefined
+  search: for (let n = 0; n < 50; n++) {
+    const r = await get(api, `/gmail/v1/users/me/messages?${new URLSearchParams({q: terms.join(' '), maxResults: '100', ...(page ? {pageToken: page} : {})})}`) as
       {messages?: Array<{id: string}>; nextPageToken?: string}
     const paths = (r.messages ?? []).map((m) => `/gmail/v1/users/me/messages/${m.id}?format=raw`)
-    const raw = await batchGet(token, paths, 'raw')
-    for (const key of paths) {
-      const m = raw.get(key) as {id: string; threadId?: string; internalDate?: string; labelIds?: string[]; raw: string} | undefined
-      if (!m) continue
-      const p = parseMessage(Buffer.from(String(m.raw), 'base64url'))
-      if (!hasWords(q.words, p.subject, p.text)) continue
-      const me = (m.labelIds ?? []).includes('SENT')
-      if (!fromMatches(q.from, me, p.from?.name, p.from?.address)) continue
-      hits.push({feed: 'gmail', conversation: {id: m.threadId ?? m.id, label: subjectOf(p.subject) || 'email'},
-        from: me ? self : p.from?.name || p.from?.address || 'someone', self: me,
-        at: new Date(Number(m.internalDate ?? 0)).toISOString(), text: shorten(p.text)})
+    // newest first, a batch at a time, so a search out of time can say how far back it looked
+    for (let i = 0; i < paths.length; i += BATCH) {
+      if (oldest !== undefined && Date.now() >= stopAt) {
+        q.cutAt = oldest
+        break search
+      }
+      const chunk = paths.slice(i, i + BATCH)
+      const found = await batchGet(api, chunk, 'raw', (m) => {
+        const p = parseMessage(Buffer.from(String(m.raw), 'base64url'))
+        const at = Number(m.internalDate ?? 0)
+        const me = ((m.labelIds ?? []) as string[]).includes('SENT')
+        const hit: SearchHit | undefined = hasWords(q.words, p.subject, p.text) && fromMatches(q.from, me, p.from?.name, p.from?.address)
+          ? {feed: 'gmail', conversation: {id: String(m.threadId ?? m.id), label: subjectOf(p.subject) || 'email'},
+              from: me ? self : p.from?.name || p.from?.address || 'someone', self: me, at: new Date(at).toISOString(), text: shorten(p.text)}
+          : undefined
+        return {at, hit}
+      })
+      for (const key of chunk) {
+        const m = found.get(key)
+        if (!m) continue
+        oldest = m.at
+        if (m.hit) hits.push(m.hit)
+      }
     }
     page = r.nextPageToken ?? ''
     if (hits.length >= q.limit || !page) break
@@ -313,26 +361,27 @@ export const gmail: FeedType = {
     await signInWithBrowser((l) => process.stderr.write(`${l}\n`), write === true)
   },
   async send(o: Outgoing) {
-    const token = await accessToken()
-    const r = await post(token, '/gmail/v1/users/me/messages/send', await composed(token, o))
+    const api = await gmailApi()
+    const message = await composed(api, o)
+    const r = await sendOnce(() => post(api, '/gmail/v1/users/me/messages/send', message, true))
     return String(r.id)
   },
   async draft(o: Outgoing) {
-    const token = await accessToken()
-    const r = await post(token, '/gmail/v1/users/me/drafts', {message: await composed(token, o)})
+    const api = await gmailApi()
+    const r = await post(api, '/gmail/v1/users/me/drafts', {message: await composed(api, o)})
     return `gmail-draft:${String(r.id)}`
   },
   async readDraft(id: string) {
-    const token = await accessToken()
-    const d = await get(token, `/gmail/v1/users/me/drafts/${encodeURIComponent(id)}?format=raw`) as {message?: {raw?: string; threadId?: string}}
+    const api = await gmailApi()
+    const d = await get(api,`/gmail/v1/users/me/drafts/${encodeURIComponent(id)}?format=raw`) as {message?: {raw?: string; threadId?: string}}
     if (!d.message?.raw) throw new Error('No such draft in Gmail: it was sent or deleted.')
     const p = parseMessage(Buffer.from(d.message.raw, 'base64url'))
     const to = /^To:\s*(.+)$/im.exec(Buffer.from(d.message.raw, 'base64url').toString('utf8'))?.[1]?.trim()
     return {to, subject: p.subject, body: p.text, thread: d.message.threadId}
   },
   async sendDraft(id: string) {
-    const token = await accessToken()
-    const r = await post(token, '/gmail/v1/users/me/drafts/send', {id})
+    const api = await gmailApi()
+    const r = await sendOnce(() => post(api, '/gmail/v1/users/me/drafts/send', {id}, true))
     return String(r.id)
   },
   // disconnecting is where a sign-in ends: Google is told first, then the file goes
@@ -346,7 +395,7 @@ export const gmail: FeedType = {
     }
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
-    const token = await accessToken()
+    const api = await gmailApi()
     const after = opts.cursor.position ?? 0
     const since = opts.since ? Date.parse(opts.since) : 0
     const floor = after || since
@@ -356,7 +405,7 @@ export const gmail: FeedType = {
     const seen = new Set<string>()
     let page = ''
     do {
-      const r = await get(token, `/gmail/v1/users/me/messages?${new URLSearchParams({q, maxResults: '500', ...(page ? {pageToken: page} : {})})}`) as
+      const r = await get(api, `/gmail/v1/users/me/messages?${new URLSearchParams({q, maxResults: '500',...(page ? {pageToken: page} : {})})}`) as
         {messages?: Array<{threadId?: string; id: string}>; nextPageToken?: string}
       for (const m of r.messages ?? []) {
         const t = m.threadId ?? m.id
@@ -368,24 +417,25 @@ export const gmail: FeedType = {
       page = r.nextPageToken ?? ''
     } while (page)
     const minis: Mini[] = []
-    const idx = await batchGet(token, threads.map((t) => `/gmail/v1/users/me/threads/${t}?format=minimal`), 'messages')
+    const idx = await batchGet(api, threads.map((t) => `/gmail/v1/users/me/threads/${t}?format=minimal`), 'messages', (r) => r)
     for (const r of idx.values()) {
       for (const m of (r.messages as Array<{id: string; threadId: string; internalDate?: string; labelIds?: string[]}>) ?? []) {
         minis.push({id: m.id, threadId: m.threadId, ms: Number(m.internalDate ?? 0), sent: (m.labelIds ?? []).includes('SENT')})
       }
     }
-    let fresh = minis.filter((m) => m.sent && m.ms > floor).sort((a, b) => a.ms - b.ms)
+    const upTo = opts.upTo?.position ?? Infinity
+    let fresh = minis.filter((m) => m.sent && m.ms > floor && m.ms <= upTo).sort((a, b) => a.ms - b.ms)
     if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
     const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
     const convs = new Set(fresh.map((m) => m.threadId))
     const want = minis.filter((m) => convs.has(m.threadId) && m.ms > since && m.ms <= boundary)
-    const raw = await batchGet(token, want.map((m) => `/gmail/v1/users/me/messages/${m.id}?format=raw`), 'raw')
+    const raw = await batchGet(api, want.map((m) => `/gmail/v1/users/me/messages/${m.id}?format=raw`), 'raw',
+      (r) => parseMessage(Buffer.from(String(r.raw), 'base64url')))
     const items: MailItem[] = []
     let bulk = 0
     for (const m of want) {
-      const r = raw.get(`/gmail/v1/users/me/messages/${m.id}?format=raw`)
-      if (!r) continue
-      const p = parseMessage(Buffer.from(String(r.raw), 'base64url'))
+      const p = raw.get(`/gmail/v1/users/me/messages/${m.id}?format=raw`)
+      if (!p) continue
       const self = m.sent
       if (!self && p.bulk) {
         bulk++
@@ -393,7 +443,7 @@ export const gmail: FeedType = {
       }
       items.push({id: `gmail:${m.id}`, thread: m.threadId, ms: m.ms, self, sender: p.from?.name || p.from?.address || '', address: p.from?.address ?? '', subject: p.subject, text: p.text})
     }
-    const res = assemble('gmail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
+    const res = assemble('gmail', 'email', items, {...opts, limit: undefined}, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
     return {...res, counts: {...res.counts, bulk}}
   },
 }

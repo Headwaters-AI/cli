@@ -6,7 +6,8 @@
  */
 import {execFile, spawnSync} from 'node:child_process'
 import {promisify} from 'node:util'
-import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
+import {failure} from '../net.js'
+import type {FeedChunk,FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
 
 export const GITHUB_RE = /^github:([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9._-]{1,100})$/
 const FROM = 'the issues and pull requests of a repository'
@@ -20,7 +21,9 @@ async function gh(args: string[]): Promise<string> {
   } catch (err) {
     const e = err as NodeJS.ErrnoException & {stderr?: string}
     if (e.code === 'ENOENT') throw new Error(INSTALL)
-    throw new Error(`GitHub: ${(e.stderr || e.message).trim().split('\n')[0]!.slice(0, 200)}`)
+    if ((e as {killed?: boolean}).killed) throw failure('GitHub: it took over 2 minutes to answer, so it was stopped. Try again later.', 'timeout')
+    const why = (e.stderr || e.message).trim().split('\n')[0]!.slice(0, 200)
+    throw failure(`GitHub: ${why}`, /rate limit/i.test(why) ? 'rate_limited' : undefined)
   }
 }
 const INSTALL = 'Install the GitHub CLI (cli.github.com), then sign in with: gh auth login'
