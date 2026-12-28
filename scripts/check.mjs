@@ -4337,5 +4337,19 @@ exit 0
   eq('leverage: a loop ends', leverage([P('g', {role: 'goal', op: 'and', children: ['h']}), P('h', {op: 'and', children: ['g', 'a']}), P('a', you)]).asks.length, 1)
 }
 
+// --- input on stdin is waited for, however late it comes ---------------------
+{
+  const files = fs.readdirSync('src', {recursive: true}).filter((f) => String(f).endsWith('.ts'))
+  eq('stdin is never read synchronously (EAGAIN when it is not all there yet)', files.filter((f) => /readFileSync\(\s*(0|process\.stdin\.fd|['"]\/dev\/stdin)/.test(fs.readFileSync(path.join('src', String(f)), 'utf8'))), [])
+  const text = 'é'.repeat(100_001)
+  const said = await new Promise((r) => {
+    const child = execFile(process.execPath, ['--input-type=module', '-e', "import {readInput} from './dist/utils.js'; const t = await readInput('-'); console.log(t.length, /^é+$/.test(t))"], (err, stdout, stderr) => r((stdout + stderr).trim()))
+    const bytes = Buffer.from(text)
+    setTimeout(() => child.stdin.write(bytes.subarray(0, 70_001)), 300)
+    setTimeout(() => child.stdin.end(bytes.subarray(70_001)), 600)
+  })
+  eq('stdin that comes late and in pieces is read whole', said, '100001 true')
+}
+
 console.log(`${ran - failed}/${ran} checks passed`)
 if (failed > 0) process.exit(1)

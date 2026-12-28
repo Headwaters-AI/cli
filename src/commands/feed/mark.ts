@@ -1,10 +1,10 @@
-import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {faceWithState, finish, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {goalsOf, trustOf} from '../../feeds/outbox.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import type {FeedSettings} from '../../feeds/types.js'
+import {readInput} from '../../utils.js'
 
 export default class FeedMark extends BaseCommand {
   static description =
@@ -44,7 +44,7 @@ export default class FeedMark extends BaseCommand {
     }
     const s = await settingsOf(client, face.stateId, t)
     if (!s) this.error(`${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id}`)
-    const raw = flags.evidence ? (flags.evidence === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.evidence, 'utf8')) : ''
+    const raw = flags.evidence ? await readInput(flags.evidence) : ''
     const pieces: Record<string, unknown>[] = []
     for (const [i, line] of raw.split('\n').entries()) {
       if (!line.trim()) continue

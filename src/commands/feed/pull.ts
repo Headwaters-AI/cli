@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import os from 'node:os'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
@@ -14,6 +13,7 @@ import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
 import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
 import {chatgptLinked} from '../../style.js'
+import {readInput} from '../../utils.js'
 
 /** What --plan pins, so --apply reads the same items: the person's label, the window's start, how many items. */
 interface PlanToken {
@@ -122,7 +122,7 @@ export default class FeedPull extends BaseCommand {
     if (flags.apply !== undefined) {
       let answers: Record<string, unknown>
       try {
-        answers = JSON.parse(flags.apply === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.apply, 'utf8')) as Record<string, unknown>
+        answers = JSON.parse(await readInput(flags.apply)) as Record<string, unknown>
       } catch (err) {
         this.error(`--apply: could not read the answers: ${(err as Error).message}`)
       }
@@ -136,7 +136,7 @@ export default class FeedPull extends BaseCommand {
     let given: unknown = []
     if (flags.given !== undefined) {
       try {
-        given = JSON.parse(flags.given === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.given, 'utf8'))
+        given = JSON.parse(await readInput(flags.given))
       } catch (err) {
         this.error(`--given: could not read the connector's answers: ${(err as Error).message}`)
       }

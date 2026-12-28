@@ -1,8 +1,8 @@
-import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {refsOf} from '../../feeds/files.js'
 import {BaseCommand} from '../../base.js'
 import {ReplyCommand, asFlag, authorOf, proposeFlag, compact, contextOf, keyList, keyProblem, premiseValue, stateIdFlag, ttlFlag, ttlOf} from '../../foreman.js'
+import {readInput} from '../../utils.js'
 
 export default class PremiseAdd extends ReplyCommand {
   static description =
@@ -63,7 +63,7 @@ export default class PremiseAdd extends ReplyCommand {
     const client = this.makeClient(flags)
     const p = this.statePath(this.stateId(flags), '/items')
     if (flags.jsonl) {
-      const raw = flags.jsonl === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.jsonl, 'utf8')
+      const raw = await readInput(flags.jsonl)
       const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean)
       const out: unknown[] = []
       for (const [i, line] of lines.entries()) {
