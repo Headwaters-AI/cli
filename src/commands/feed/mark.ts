@@ -63,7 +63,7 @@ export default class FeedMark extends BaseCommand {
     const next: FeedSettings = {...s, feed: t.id, imported_through: flags.through, last_pull: new Date().toISOString(),
       counts: {...(flags.read === undefined ? {} : {read: flags.read}), evidence}}
     const run = `Read ${flags.read ?? 'its new'} items through ${flags.through}: ${evidence} evidence messages.`
-    await finish(client, face.stateId, t, next, run, who)
+    await finish(client, face.stateId, t, s, run, who, undefined, {feed: t.id, imported_through: next.imported_through, last_pull: next.last_pull, counts: next.counts})
     if (!this.jsonEnabled()) this.log(`${t.title}: read through ${flags.through}, ${evidence} evidence message${evidence === 1 ? '' : 's'}.`)
     return {feed: t.id, face: face.alias, imported_through: flags.through, counts: next.counts}
   }

@@ -10,8 +10,9 @@ import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise,
 import {type Given, NeedCalls} from '../../feeds/connectors.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
-import {compileChunk, newPart, type Segment, segmentOf, sourceText, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
-import type {FeedChunk, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
+import {compileChunk, newPart, partsOf, type Segment, segmentOf, sourceText, startCompile, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
+import {reasonOf} from '../../net.js'
+import type {FeedChunk, FeedCursor, FeedSettings, FeedType, ReadResult} from '../../feeds/types.js'
 import {chatgptLinked} from '../../style.js'
 import {readInput} from '../../utils.js'
 
@@ -20,6 +21,8 @@ interface PlanToken {
   self: string
   since: string
   items: number
+  /** the cursor the plan's read ended at */
+  next?: FeedCursor
   /** the read, hashed: the feed, the face's state, the cursor it started from, and every message */
   hash: string
 }
@@ -95,7 +98,7 @@ export default class FeedPull extends BaseCommand {
     all: Flags.boolean({description: 'Every feed connected to the face.', default: false}),
     stock: Flags.boolean({description: 'Read and count only: who, how much, what span. No model, nothing sent, the cursor stays.', default: false}),
     model: Flags.string({description: 'The model that sorts and reads (hwai models:list).', default: 'gpt-6-luna'}),
-    compile: Flags.boolean({description: 'Compile the writing worth learning from. Without it, the pull reports what it would compile and its estimate.', default: false}),
+    compile: Flags.boolean({description: 'Compile the writing worth learning from, and start any compile of it that an earlier pull left unstarted. Without it, the pull reports what it would compile and its estimate.', default: false}),
     stage: Flags.boolean({description: 'Upload the writing worth learning from (the set --compile would compile) as the face\'s documents and threads, without compiling it: compile or delete each one later.', default: false}),
     'max-compile-tokens': Flags.integer({description: 'The most this pull compiles, in tokens (default 200000). The richest conversations go first; the rest still shape the style, and are not compiled by a later pull.', default: 200_000}),
     self: Flags.string({description: 'How the person is named in threads (default: the face\'s name).'}),
@@ -189,24 +192,26 @@ export default class FeedPull extends BaseCommand {
     flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl?: number; limit?: number; unattended: boolean},
     say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>, given: Given[] = []): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
-    if (!settings) return {feed: t.id, ok: false, error: 'not connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
+    if (!settings) return {feed: t.id, ok: false, error: 'not connected', reason: 'not_connected', summary: `${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`}
     if (settings.disabled) {
-      return {feed: t.id, ok: true, skipped: 'disabled',
+      return {feed: t.id, ok: true, skipped: 'disabled', reason: 'disabled',
         summary: `${t.title} is disabled on ${face.alias}, so it was not pulled: hwai feed:enable ${t.id} --face ${face.alias}`}
     }
     const problem = t.problem()
     if (problem) return {feed: t.id, ok: false, error: problem, summary: `${t.title}: not readable here. ${problem}`}
     const days = Number(/^(\d+)d$/.exec(settings.window ?? '365d')?.[1] ?? 365)
     // --apply reads what its plan read: the same window, and as many items (new ones wait for the next pull)
-    const since = mode.kind === 'apply' ? mode.token.since : new Date(Date.now() - days * 86_400_000).toISOString()
+    const now = mode.kind === 'apply' ? Date.parse(mode.token.since) + days * 86_400_000 : Date.now()
+    const since = mode.kind === 'apply' ? mode.token.since : new Date(now - days * 86_400_000).toISOString()
     const limit = mode.kind === 'apply' ? mode.token.items : flags.limit
     const read: ReadResult | Error = limit === 0 ? {chunks: [], next: {}, counts: {read: 0}}
-      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId, given}).catch((e: Error) => e)
+      : await t.read({self, cursor: settings, since, exclude: settings.exclude ?? [], limit, paths: settings.paths, key: face.stateId, given, now,
+        upTo: mode.kind === 'apply' ? mode.token.next : undefined}).catch((e: Error) => e)
     // a connector's read that needs more of it: the calls, for the harness that holds the connector to make
     if (read instanceof NeedCalls && mode.kind === 'plan') {
       return {feed: t.id, face: face.alias, ok: true, calls: read.calls, summary: `${t.title}: ${read.calls.length} calls to make`}
     }
-    if (read instanceof Error) return {feed: t.id, ok: false, error: read.message, summary: `${t.title}: ${read.message}`}
+    if (read instanceof Error) return {feed: t.id, ok: false, error: read.message, ...reasonOf(read), summary: `${t.title}: ${read.message}`}
     const chunks: FeedChunk[] = read.chunks
 
     if (flags.stock) {
@@ -228,13 +233,14 @@ export default class FeedPull extends BaseCommand {
 
     const hash = readHash(t, face.stateId, self, settings, chunks)
     if (mode.kind === 'plan') {
-      const plan = encode({self, since, items: read.counts.read ?? 0, hash})
+      const plan = encode({self, since, items: read.counts.read ?? 0, next: read.next, hash})
       const work = planOf(chunks, self, undefined, undefined, t.goalsOnly)
       // a conversation with a part on the server already: its next part opens with a summary, which the agent writes too
       const toSummarize = []
+      const parts = partsOf(client, face.alias)
       for (const c of chunks) {
         if (c.solo || t.goalsOnly) continue
-        const sg = await segmentOf(client, face.alias, c)
+        const sg = await segmentOf(client, face.alias, c, parts)
         if (sg.previous) toSummarize.push({key: c.key, text: summaryInput(c.key, c.title, sg.previous)})
       }
       return {feed: t.id, face: face.alias, ok: true, plan, items: read.counts.read ?? 0, conversations: chunks.length,
@@ -243,7 +249,7 @@ export default class FeedPull extends BaseCommand {
     }
     if (mode.kind === 'apply') {
       if (mode.token.hash !== hash) {
-        return {feed: t.id, ok: false, error: 'stale',
+        return {feed: t.id, ok: false, error: 'stale', reason: 'stale',
           summary: `${t.title}: the feed has moved since --plan (another pull ran, or what it read changed), so these answers no longer match. Run --plan again.`}
       }
       const want = batches(chunks, BUDGET).length
@@ -262,8 +268,8 @@ export default class FeedPull extends BaseCommand {
       const renew = !ttl || needsRenewal(until, ttl)
       if (renew) {
         const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
-        await finish(client, face.stateId, t, {...settings, last_pull: new Date().toISOString()},
-          `Read ${read.counts.read ?? 0} items: nothing new since ${settings.imported_through ?? 'the last read'}.`, who, flags.ttl)
+        await finish(client, face.stateId, t, settings, `Read ${read.counts.read ?? 0} items: nothing new since ${settings.imported_through ?? 'the last read'}.`,
+          who, flags.ttl, {last_pull: new Date().toISOString()})
       }
       return {feed: t.id, ok: true, idle: true, renewed: renew, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
         checked_at: new Date().toISOString(),
@@ -276,13 +282,19 @@ export default class FeedPull extends BaseCommand {
 
     const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
     if (!await lease(client, face.stateId, t, who, 3600)) {
-      return {feed: t.id, ok: false, error: 'held', summary: `${t.title}: another pull is running for ${face.alias}; try later.`}
+      return {feed: t.id, ok: false, error: 'held', reason: 'held', summary: `${t.title}: another pull is running for ${face.alias}; try later.`}
     }
+    // a pull that is stopped (a harness's time limit) lets the feed go, so another computer need not wait an hour
+    const stopped = () => {
+      setTimeout(() => process.exit(143), 5000).unref()
+      void release(client, face.stateId, t, who).finally(() => process.exit(143))
+    }
+    process.once('SIGTERM', stopped)
     try {
       // what was read is only good if no other pull finished between the read and the lock
       const now = await settingsOf(client, face.stateId, t)
       if (now?.imported_through !== settings.imported_through || JSON.stringify(now?.position) !== JSON.stringify(settings.position)) {
-        return {feed: t.id, ok: false, error: 'stale', summary: `${t.title}: the feed has moved since --plan or since it was read (another pull ran). Run it again.`}
+        return {feed: t.id, ok: false, error: 'stale', reason: 'stale', summary: `${t.title}: the feed has moved since --plan or since it was read (another pull ran). Run it again.`}
       }
       say(`${t.title}: ${chunks.length} conversations to sort`)
       const opts: CircuitOptions = {client, model: flags.model, self, log: (l) => say(`${t.title}: ${l}`), oauthOnly: flags.unattended, goalsOnly: t.goalsOnly,
@@ -295,11 +307,18 @@ export default class FeedPull extends BaseCommand {
       const segments = new Map<string, Segment>()
       let candidates = worth
       let alreadySent = 0
+      // parts an earlier pull uploaded whose compile never started: --compile starts them
+      const unmade = new Set<string>()
       if (flags.compile || flags.stage) {
         candidates = []
+        const parts = partsOf(client, face.alias)
         for (const c of worth) {
-          const sg = await segmentOf(client, face.alias, c)
-          const part = newPart(c, sg)
+          const sg = await segmentOf(client, face.alias, c, parts)
+          let part = newPart(c, sg)
+          if (!part && flags.compile && sg.previous?.unmade) {
+            part = c
+            unmade.add(c.key)
+          }
           if (!part) {
             alreadySent++
             continue
@@ -313,7 +332,7 @@ export default class FeedPull extends BaseCommand {
       const summaries = new Map<string, string>()
       for (const c of take) {
         const prev = segments.get(c.key)?.previous
-        if (c.solo || !prev) continue
+        if (c.solo || !prev || unmade.has(c.key)) continue
         let answer: unknown
         if (mode.kind === 'apply') {
           answer = mode.summaries[c.key]
@@ -334,6 +353,13 @@ export default class FeedPull extends BaseCommand {
         // a part covers every message read of its conversation, up to the last, including lines the cleaning dropped
         const readUpTo = new Map(chunks.map((c) => [c.key, c.messages.reduce((t, m) => (m.at > t ? m.at : t), '')]))
         for (const c of take) {
+          if (unmade.has(c.key)) {
+            const prev = segments.get(c.key)!.previous!
+            await startCompile(client, prev.solo, prev.id)
+            compiled.push({key: c.key, title: c.title, id: prev.id, type: prev.solo ? 'document' : 'thread', tokens: tokensOf(sourceText(c).length),
+              started: true, source_uri: prev.source_uri})
+            continue
+          }
           compiled.push(await compileChunk(client, face.alias, self, c, flags.compile,
             {uri: segments.get(c.key)!.uri, summary: summaries.get(c.key), through: readUpTo.get(c.key) || undefined}))
         }
@@ -347,18 +373,20 @@ export default class FeedPull extends BaseCommand {
         const refs = (e.sources ?? []).map((k) => refOf.get(k)).filter((u): u is string => !!u && versionOf.has(u)).map((uri) => ({uri, version: versionOf.get(uri)!}))
         // what the goal step may do with it: the folder's setting for a file, else the feed's (hwai feed:goals)
         const folder = refs.length && t.takesPaths ? folderOf(refs[0].uri, settings.paths ?? []) : undefined
-        return JSON.stringify({feed: t.id, ...e, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder), trust: trustOf(t, folder), ...(settings.goal ? {goal: settings.goal} : {})})
+        // `read` and `of` let a pull sent again see that this evidence is in the log
+        return JSON.stringify({feed: t.id, ...e, read: hash.slice(0, 12), of: s.evidence.length, ...(refs.length ? {refs} : {}), goals: goalsOf(t.id, folder), trust: trustOf(t, folder), ...(settings.goal ? {goal: settings.goal} : {})})
       })
       const evidence = await writeEvidence(client, face.stateId, t, lines, who)
 
-      const next: FeedSettings = {...settings, ...read.next, feed: t.id, last_pull: new Date().toISOString(),
+      const changes: Partial<FeedSettings> = {...read.next, feed: t.id, last_pull: new Date().toISOString(),
         counts: {...read.counts, styled, ...(flags.stage ? {staged: compiled.length, compiled: 0} : {compiled: compiled.length}), evidence}}
+      const next: FeedSettings = {...settings, ...changes, feed: t.id}
       const run = `Read ${read.counts.read ?? 0} items through ${next.imported_through ?? 'now'}: ${styled} messages to style, ` +
         (flags.stage ? `${compiled.length} staged to compile later (about ${tokens} tokens), ` :
           `${compiled.length} compiled (${flags.compile ? `${tokens} tokens` : `${take.length} worth it, about ${tokens} tokens, not started`}), `) +
         (alreadySent ? `${alreadySent} already sent, ` : '') +
         `${evidence} evidence messages, ${s.flagged.length} flagged.`
-      await finish(client, face.stateId, t, next, run, who, flags.ttl)
+      await finish(client, face.stateId, t, settings, run, who, flags.ttl, changes)
       // each changed source at its new version: every premise that refs it at an older one is open again
       const reopened = await reportVersions(client, read.versions ?? [])
       return {feed: t.id, ok: true, counts: next.counts, imported_through: next.imported_through,
@@ -371,8 +399,9 @@ export default class FeedPull extends BaseCommand {
         flagged: s.flagged, summary: `${t.title}: ${run}${reopened.length ? ` ${reopened.length} premises that ref a changed source are open again.` : ''}`}
     } catch (err) {
       const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message
-      return {feed: t.id, ok: false, error: msg, summary: `${t.title}: the pull stopped: ${msg}`}
+      return {feed: t.id, ok: false, error: msg, ...reasonOf(err), summary: `${t.title}: the pull stopped: ${msg}`}
     } finally {
+      process.removeListener('SIGTERM', stopped)
       await release(client, face.stateId, t, who)
     }
   }
