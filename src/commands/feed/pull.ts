@@ -8,6 +8,7 @@ import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {type Given, NeedCalls} from '../../feeds/connectors.js'
+import {readGiven} from '../../feeds/given.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, partsOf, type Segment, segmentOf, sourceText, startCompile, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -136,17 +137,7 @@ export default class FeedPull extends BaseCommand {
       if (typeof summaries !== 'object' || Array.isArray(summaries)) this.error('--apply: "summaries" must be an object, by conversation key.')
       mode = {kind: 'apply', token, answers: answers.batches, summaries: summaries as Record<string, unknown>, given: answers.given}
     }
-    let given: unknown = []
-    if (flags.given !== undefined) {
-      try {
-        given = JSON.parse(await readInput(flags.given))
-      } catch (err) {
-        this.error(`--given: could not read the connector's answers: ${(err as Error).message}`)
-      }
-    } else if (mode.kind === 'apply') given = mode.given ?? []
-    if (!Array.isArray(given) || given.some((g) => typeof g?.tool !== 'string' || !g.args || typeof g.args !== 'object')) {
-      this.error('The connector\'s answers are a list of {"tool", "args", "result"}.')
-    }
+    const given = await readGiven(this, flags.given, mode.kind === 'apply' ? mode.given : undefined)
     const client = this.makeClient(flags)
     let face
     try {
@@ -175,20 +166,31 @@ export default class FeedPull extends BaseCommand {
     // asked once, and only when an unattended pull has something to sort
     const linked = () => (link ??= chatgptLinked(client))
     if (mode.kind === 'plan') {
-      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked, given as Given[])
+      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked, given)
       if (!this.jsonEnabled()) this.log(JSON.stringify(r, null, 2))
       if (!r.ok) process.exitCode = 1
       return r
     }
     const results = []
-    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked, given as Given[]))
+    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked, given))
     if (!this.jsonEnabled()) for (const r of results) this.log(r.summary)
     // a feed that stopped fails the command, so a caller never builds on a pull that did not happen
     if (results.some((r) => !r.ok)) process.exitCode = 1
     return {face: face.alias, state: face.stateId, feeds: results}
   }
 
-  private async pullOne(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
+  /** One feed's pull. What stops it is its own answer, so the feeds after it are still pulled and those before it still told. */
+  private async pullOne(...a: Parameters<FeedPull['pullFeed']>): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
+    const t = a[1]
+    try {
+      return await this.pullFeed(...a)
+    } catch (err) {
+      const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message
+      return {feed: t.id, ok: false, error: msg, ...reasonOf(err), summary: `${t.title}: the pull stopped: ${msg}`}
+    }
+  }
+
+  private async pullFeed(client: HwClient, t: FeedType, face: {alias: string; stateId: string}, self: string,
     flags: {stock: boolean; model: string; compile: boolean; stage: boolean; 'max-compile-tokens': number; ttl?: number; limit?: number; unattended: boolean},
     say: (l: string) => void, mode: Mode, linked: () => Promise<boolean | undefined>, given: Given[] = []): Promise<Record<string, unknown> & {ok: boolean; summary: string}> {
     const settings = await settingsOf(client, face.stateId, t)
@@ -254,7 +256,7 @@ export default class FeedPull extends BaseCommand {
       }
       const want = batches(chunks, BUDGET).length
       if (mode.answers.length !== want) {
-        return {feed: t.id, ok: false, error: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
+        return {feed: t.id, ok: false, error: 'answers', reason: 'answers', summary: `${t.title}: the plan has ${want} batches, and the answers have ${mode.answers.length}.`}
       }
     }
     // nothing new (#2581): no conversation, no changed file, the cursor where it was. The read is written to the
@@ -265,11 +267,15 @@ export default class FeedPull extends BaseCommand {
       const had = await premise(client, face.stateId, feedKey(t))
       const ttl = typeof had?.ttl_seconds === 'number' ? had.ttl_seconds : 0
       const until = typeof had?.verified_until === 'string' && had.status === 'verified' ? had.verified_until : undefined
-      const renew = !ttl || needsRenewal(until, ttl)
+      let renew = !ttl || needsRenewal(until, ttl)
       if (renew) {
         const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
         await finish(client, face.stateId, t, settings, `Read ${read.counts.read ?? 0} items: nothing new since ${settings.imported_through ?? 'the last read'}.`,
-          who, flags.ttl, {last_pull: new Date().toISOString()})
+          who, flags.ttl, {last_pull: new Date().toISOString()}).catch((err: unknown) => {
+          // another computer is reading it now, and will say so itself
+          if (reasonOf(err).reason !== 'held') throw err
+          renew = false
+        })
       }
       return {feed: t.id, ok: true, idle: true, renewed: renew, counts: {read: read.counts.read ?? 0}, imported_through: settings.imported_through,
         checked_at: new Date().toISOString(),
@@ -281,8 +287,10 @@ export default class FeedPull extends BaseCommand {
     }
 
     const who = `feed:${t.id}@${os.hostname().split('.')[0]}`
-    if (!await lease(client, face.stateId, t, who, 3600)) {
-      return {feed: t.id, ok: false, error: 'held', reason: 'held', summary: `${t.title}: another pull is running for ${face.alias}; try later.`}
+    const refused = await lease(client, face.stateId, t, who, 3600)
+    if (refused) {
+      const {reason} = reasonOf(refused)
+      return {feed: t.id, ok: false, error: reason === 'held' ? 'held' : refused.message, ...(reason ? {reason} : {}), summary: `${t.title}: ${refused.message}`}
     }
     // a pull that is stopped (a harness's time limit) lets the feed go, so another computer need not wait an hour
     const stopped = () => {
@@ -397,9 +405,6 @@ export default class FeedPull extends BaseCommand {
             summary: summaries.has(c.key)}))},
         ...(read.versions?.length ? {reported: read.versions.length, reopened} : {}),
         flagged: s.flagged, summary: `${t.title}: ${run}${reopened.length ? ` ${reopened.length} premises that ref a changed source are open again.` : ''}`}
-    } catch (err) {
-      const msg = err instanceof HwAPIError ? `HTTP ${err.statusCode}: ${err.message}` : (err as Error).message
-      return {feed: t.id, ok: false, error: msg, ...reasonOf(err), summary: `${t.title}: the pull stopped: ${msg}`}
     } finally {
       process.removeListener('SIGTERM', stopped)
       await release(client, face.stateId, t, who)

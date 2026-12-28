@@ -1,6 +1,7 @@
 import {Args} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {drop, heldAt, parseRef} from '../../feeds/outbox.js'
+import {claim, drop, heldAt, parseRef, unclaim} from '../../feeds/outbox.js'
+import {reasonOf} from '../../net.js'
 import {feedType} from '../../feeds/registry.js'
 
 export default class FeedRelease extends BaseCommand {
@@ -29,7 +30,16 @@ export default class FeedRelease extends BaseCommand {
         const h = heldAt(r)
         const t = feedType(h.feed)
         if (!t?.send) this.error(`${h.feed} cannot send.`)
-        const id = await t.send(h)
+        // taken before it is sent: a second release, or one after this was cut off, never sends it again
+        claim(h.id)
+        let id
+        try {
+          id = await t.send(h)
+        } catch (err) {
+          // no answer is not a no: it may have gone out, so it is not offered again
+          if (!['network', 'timeout', 'upstream'].includes(reasonOf(err).reason ?? '')) unclaim(h.id)
+          throw err
+        }
         drop(h.id)
         if (!this.jsonEnabled()) this.log(`Sent through ${t.title}.`)
         return {ref: args.ref, feed: t.id, sent: true, id}

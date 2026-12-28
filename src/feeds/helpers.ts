@@ -3,7 +3,8 @@
  * A program named hwai-feed-<id>, in ~/.headwaters/feeds or on the PATH, is the feed <id>. hwai runs it with
  * one verb as its argument and a JSON request on stdin, and reads one JSON answer from its stdout:
  *
- *   describe                      -> {title, from, medium, can: ["read", "search", "sign-in", "send", "draft"], problem?}
+ *   describe                      -> {title, from, medium, can: ["read", "search", "sign-in", "send", "draft"], problem?,
+ *                                     goals_only?, accounts?: [{id, name}]}   (read and search then get "accounts", the ids chosen)
  *   read      ReadOptions         -> ReadResult (the same chunks a built-in feed returns)
  *   search    {query, self}       -> {hits: SearchHit[]}
  *   sign-in   {write}             -> {}
@@ -26,7 +27,7 @@ import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import type {Outgoing} from './outbox.js'
 import type {SearchHit, SearchQuery} from './search.js'
-import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
+import type {FeedAccount, FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
 
 const PREFIX = 'hwai-feed-'
 const ID_RE = /^[a-z][a-z0-9-]{0,30}$/
@@ -97,6 +98,8 @@ export interface Described {
   medium: string
   can: string[]
   problem?: string
+  goalsOnly?: boolean
+  accounts?: FeedAccount[]
 }
 
 /** What went wrong, from a helper's answer: its {"error"}, else the end of its output. */
@@ -123,7 +126,9 @@ function describe(id: string, cmd: Helper): Described {
     const d = JSON.parse(r.stdout) as Record<string, unknown>
     const can = Array.isArray(d.can) ? d.can.filter((c): c is string => typeof c === 'string' && (VERBS as readonly string[]).includes(c)) : ['read']
     return {title: s(d.title, id), from: s(d.from, fallback.from), medium: s(d.medium, 'text message'), can,
-      ...(typeof d.problem === 'string' && d.problem ? {problem: d.problem} : {})}
+      ...(typeof d.problem === 'string' && d.problem ? {problem: d.problem} : {}),
+      ...(d.goals_only === true ? {goalsOnly: true} : {}),
+      ...(Array.isArray(d.accounts) ? {accounts: d.accounts.filter((a) => s(a?.id)).map((a) => ({id: s(a.id), name: s(a.name, s(a.id))}))} : {})}
   } catch {
     return {...fallback, problem: `The ${id} feed helper's description is not JSON.`}
   }
@@ -218,6 +223,8 @@ export function helperFeed(id: string, file: Helper): FeedType {
     title: d.title,
     from: d.from,
     medium: d.medium,
+    ...(d.goalsOnly ? {goalsOnly: true} : {}),
+    ...(d.accounts ? {accounts: () => d.accounts!} : {}),
     problem: () => d.problem ?? (can('read') ? undefined : `The ${id} feed helper says it cannot read.`),
     read: async (opts: ReadOptions) => cleanRead(id, await call(id, file, 'read', opts)),
   }

@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {SearchQuery} from '../feeds/search.js'
-import type {FeedCursor, ReadOptions} from '../feeds/types.js'
+import type {FeedAccount, FeedCursor, ReadOptions} from '../feeds/types.js'
 
 export interface Description {
   title: string
@@ -15,6 +15,10 @@ export interface Description {
   medium: string
   can: string[]
   problem?: string
+  /** it informs goals only: nothing of it is the person's writing */
+  goals_only?: boolean
+  /** what the person can choose between, when it holds several */
+  accounts?: FeedAccount[]
 }
 
 export interface Handlers {

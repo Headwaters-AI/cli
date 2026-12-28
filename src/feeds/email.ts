@@ -236,17 +236,19 @@ export function assemble(feed: string, medium: string, items: MailItem[], opts: 
   if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
   const boundary = Math.max(after, fresh.at(-1)?.ms ?? 0)
   const threads = new Set(fresh.map((it) => it.thread))
+  // someone left out takes the whole conversation with them: what the person wrote to them stays out too
+  const out = (it: MailItem) => [it.address, it.sender.toLowerCase(), subjectOf(it.subject).toLowerCase()].some((x) => opts.exclude.includes(x))
   const chunks = new Map<string, FeedChunk>()
   let mine = 0
   let theirs = 0
   let read = 0
   for (const t of threads) {
     const all = (byThread.get(t) ?? []).sort((a, b) => a.ms - b.ms)
+    if (all.some(out)) continue
     const wroteBefore = after > 0 && all.some((it) => it.self && !it.late && it.ms <= after)
     const lo = wroteBefore ? after : since
     for (const it of all) {
       if ((!it.late && it.ms <= lo) || it.ms > boundary || !it.text) continue
-      if (opts.exclude.includes(it.address) || opts.exclude.includes(it.sender.toLowerCase()) || opts.exclude.includes(subjectOf(it.subject).toLowerCase())) continue
       read++
       const at = new Date(it.ms).toISOString()
       const key = `${feed}:${t}`

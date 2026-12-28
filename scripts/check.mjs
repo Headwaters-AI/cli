@@ -3520,9 +3520,9 @@ async function feedPlanApply() {
     const fake = {stateReply: async () => ({ok: true})}
     try {
       fs.writeFileSync(lockAt, String(process.ppid))
-      eq('a lock of a live process holds', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), false)
+      eq('a lock of a live process holds', (await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600))?.reason, 'held')
       fs.writeFileSync(lockAt, '99999999')
-      eq('a lock of a process that is gone does not', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), true)
+      eq('a lock of a process that is gone does not', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), undefined)
     } finally { fs.rmSync(lockAt, {force: true}) }
     // a pull that stopped after its upload is sent again: messages all there already are no failure, anything else is
     const {uploadStyle} = await import('../dist/feeds/send.js')
@@ -3726,7 +3726,9 @@ await feedPlanApply()
     [bulkOf(['List-Unsubscribe: <mailto:u@example.com>'], undefined), bulkOf(['Precedence: bulk'], undefined), bulkOf(['Auto-Submitted: auto-replied'], undefined),
       bulkOf([], {name: '', address: 'no-reply@example.com'}), bulkOf(['Auto-Submitted: no'], {name: '', address: 'sam@example.com'})], [true, true, true, true, false])
 
-  eq('mail: Mail.app mailboxes are told apart', ['imap://acct/Junk%20Mail', 'imap://acct/Deleted%20Items', 'imap://acct/Sent%20Messages', 'imap://acct/INBOX', 'imap://acct/Shared%20Folders/x@example.com/Sent%20Items'].map(mailboxKind), ['skip', 'skip', 'sent', 'other', 'sent'])
+  eq('mail: Mail.app mailboxes are told apart', ['imap://acct/Junk%20Mail', 'imap://acct/Deleted%20Items', 'imap://acct/Sent%20Messages', 'imap://acct/INBOX', 'imap://acct/Shared%20Folders/x@example.com/Sent%20Items', 'imap://acct/%5BGmail%5D/%E3%82%B4%E3%83%9F%E7%AE%B1', 'imap://acct/%5BGmail%5D/Sent%20Mail', 'imap://acct/INBOX/Sent'].map(mailboxKind),
+    // a shared mailbox's Sent holds what a colleague wrote
+    ['skip', 'skip', 'sent', 'other', 'other', 'skip', 'sent', 'sent'])
   eq('mail: a mailbox url is its parts', mailboxParts('imap://acct/Shared%20Folders/x@example.com/INBOX'), ['acct', 'Shared Folders', 'x@example.com', 'INBOX'])
   eq('mail: an emlx is its counted bytes, not the plist after', emlxMessage(Buffer.from('12\nSubject: hi\n<plist/>')).toString(), 'Subject: hi\n')
 
@@ -3755,7 +3757,7 @@ await feedPlanApply()
   r = assemble('mail', 'email', items, opts({since: new Date(T(2) - 1000).toISOString()}), label)
   eq('mail: the first pull\'s window drops older mail', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'c', 'f'])
   r = assemble('mail', 'email', items, opts({exclude: ['sam@example.com']}), label)
-  eq('mail: an excluded sender is left out', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'f'])
+  eq('mail: an excluded sender is left out, and what the person wrote to them', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), [])
 
   // the person's own writing: a document when nobody answered, whole, and only its last version
   const long = (n, from = 0) => Array.from({length: n}, (_, i) => `word${from + i}`).join(' ')
@@ -4224,14 +4226,16 @@ exit 0
       const cal = path.join(tmp, 'Calendar.sqlitedb')
       const now = Date.now()
       const at = (days) => apple(now + days * DAY)
-      db(cal, `create table Calendar (ROWID integer primary key, title text, subcal_url text);
+      db(cal, `create table Calendar (ROWID integer primary key, title text, subcal_url text, store_id integer);
+        create table Store (ROWID integer primary key, name text);
         create table Location (ROWID integer primary key, title text, address text);
         create table Identity (ROWID integer primary key, display_name text, address text, first_name text, last_name text);
         create table Participant (ROWID integer primary key, owner_id integer, identity_id integer, email text, is_self integer);
         create table Recurrence (ROWID integer primary key, owner_id integer, frequency integer, interval integer, end_date real);
         create table CalendarItem (ROWID integer primary key, UUID text, summary text, description text, start_date real, end_date real, all_day integer,
           calendar_id integer, location_id integer, hidden integer, birthday_id integer, has_recurrences integer, due_date real, last_modified real, status integer);
-        insert into Calendar values (1, 'Home', null), (2, 'Holidays', 'webcal://holidays');
+        insert into Store values (1, 'iCloud');
+        insert into Calendar values (1, 'Home', null, 1), (2, 'Holidays', 'webcal://holidays', 1), (3, 'Home', null, null);
         insert into Location values (1, 'Harbor Cafe', '1 Quay St');
         insert into Identity values (1, 'Sam Lee', 'mailto:sam@x.org', null, null);
         insert into Participant values (1, 1, 1, 'sam@x.org', 0), (2, 1, null, 'me@x.org', 1);
@@ -4256,6 +4260,12 @@ exit 0
       const c2 = run('calendar', 'read', {self: 'Me', cursor: c1.next, exclude: []}, cenv)
       eq('calendar: an event changed since is read again, as a new message', [c2.counts.events, c2.chunks[0]?.messages[0]?.text.startsWith('Dinner with Sam and Ana: ')], [1, true])
       eq('calendar: a calendar left out', run('calendar', 'read', {self: 'Me', cursor: {}, exclude: ['home'], since: new Date(now - 365 * DAY).toISOString()}, cenv).counts.events, 0)
+      const said = run('calendar', 'describe', {}, cenv)
+      eq('calendar: its calendars by account and name, subscribed ones not offered; it informs goals only', [said.accounts, said.goals_only],
+        [[{id: 'iCloud/Home', name: 'Home (iCloud)'}, {id: 'On My Mac/Home', name: 'Home (On My Mac)'}], true])
+      const only = (accounts) => [run('calendar', 'read', {self: 'Me', cursor: {}, exclude: [], accounts, since: new Date(now - 365 * DAY).toISOString()}, cenv).counts.events,
+        run('calendar', 'search', {query: {words: ['harbor'], limit: 5, accounts}, self: 'Me'}, cenv).hits.length]
+      eq('calendar: one that is not chosen is neither read nor searched', [only(['iCloud/Home']), only(['On My Mac/Home'])], [[2, 1], [0, 0]])
       eq('calendar: search', run('calendar', 'search', {query: {words: ['harbor'], limit: 5}, self: 'Me'}, cenv).hits.length, 1)
     }
   } finally {
@@ -4367,6 +4377,10 @@ exit 0
       const said = k.r.chunks.flatMap((c) => c.messages)
       eq('connector calendar: holidays left out, a series once and by its next occurrence', [k.rounds, said.length, k.r.counts.read, said.find((m) => /Choir/.test(m.text)).at.slice(0, 10)], [[['list_calendars'], ['list_events']], 2, 2, soon(7).slice(0, 10)])
       eq('connector calendar: where, who and the notes', /^Oven fitted: .*\(you have not answered\)\. At Bakery\. With Sam\. Notes: \s*Bring\s+keys$/.test(said.find((m) => /Oven/.test(m.text)).text), true)
+      // two calendars, one chosen: the other is never asked for
+      const two = (c) => c.tool === 'list_calendars' ? {calendars: [{id: 'ada@x.com', summary: 'Ada'}, {id: 'bakery@x.com', summary: 'Bakery'}]} : {events: evs}
+      const picked = await pullIt('connector:claude_ai_Google_Calendar', {since: soon(-30), accounts: ['bakery@x.com']}, two)
+      eq('connector calendar: a calendar left out is not read', [picked.rounds, picked.r.counts.calendars, [...new Set(picked.r.chunks.map((c) => c.key.split(':')[2]))]], [[['list_calendars'], ['list_events']], 1, ['Bakery']])
       eq('connector calendar: only what changed since', (await pullIt('connector:claude_ai_Google_Calendar', {cursor: {imported_through: '2026-12-02T00:00:00.000Z'}}, cal)).r.chunks.flatMap((c) => c.messages).length, 1)
     }
     eq('staleness: twice the interval, at least a day', [300, 3600, 4 * 3600, 12 * 3600, 86400, 7 * 86400].map(L2.staleness),

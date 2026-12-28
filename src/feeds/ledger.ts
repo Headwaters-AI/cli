@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import {dirname, join} from 'node:path'
 import {HwAPIError, HwClient} from '../client.js'
+import {failure} from '../net.js'
 import {seg} from '../utils.js'
 import type {FeedSettings, FeedType} from './types.js'
 
@@ -115,9 +116,20 @@ export async function premise(client: HwClient, stateId: string, key: string): P
   return data.find((p) => p.key === key)
 }
 
+/** A refusal because someone holds the feed, in words for a person, or undefined when it is another refusal.
+ * 3rdI before 0.25.1 knows it by "another pull is running", in small letters: keep those words. */
+function heldWords(status: number, text: string): Error | undefined {
+  const m = status === 409 ? /is tasked to (.+?)(?: until ([^,]+?))?(?:, and this write|\s+already|$)/.exec(text) : null
+  if (!m) return undefined
+  const until = m[2] ? ` until ${m[2].trim()}` : ''
+  return failure(m[1]!.startsWith('feed:') ? `Not now: another pull is running on this feed${until}. Try again after it.`
+    : `${m[1]} is working on this${until}. Try again after it.`, 'held', {statusCode: 409})
+}
+const textOf = (d: Record<string, unknown>) => String(d.text ?? d.error ?? JSON.stringify(d)).slice(0, 400)
+
 async function write(client: HwClient, method: 'POST' | 'PATCH', p: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const r = await client.stateReply(method, p, {body})
-  if (!r.ok) throw new Error(String(r.data.text ?? r.data.error ?? JSON.stringify(r.data)).slice(0, 400))
+  if (!r.ok) throw heldWords(r.status, textOf(r.data)) ?? failure(textOf(r.data), undefined, {statusCode: r.status})
   return r.data
 }
 
@@ -147,15 +159,14 @@ export async function settingsOf(client: HwClient, stateId: string, t: FeedType,
 
 /**
  * The accounts a search of this feed may look in: those chosen for the face it feeds, or undefined for all of them.
- * A face that does not have the feed has chosen none. When it cannot be asked, that is an error, not all of them.
+ * A face that does not have the feed is refused: whose choice would it be? When it cannot be asked, that is an error, not all of them.
  */
 export async function accountsOf(client: HwClient, alias: string, t: FeedType): Promise<string[] | undefined> {
   if (!t.accounts) return undefined
-  const face = await faceWithState(client, alias).catch((err: Error) => {
-    if (err instanceof HwAPIError || !/^(No face of yours|The face .+ has no state)/.test(err.message)) throw err
-    return undefined
-  })
-  return face && (await settingsOf(client, face.stateId, t, true))?.accounts
+  const face = await faceWithState(client, alias)
+  const had = await settingsOf(client, face.stateId, t, true)
+  if (!had) throw failure(`it is not connected to ${face.alias}: hwai feed:connect ${t.id} --face ${face.alias}`, 'not_connected')
+  return had.accounts
 }
 
 /** Every feed connected to this face, with its premise's status. */
@@ -242,17 +253,19 @@ function heldHere(file: string, seconds: number): boolean {
   }
 }
 
-export async function lease(client: HwClient, stateId: string, t: FeedType, who: string, seconds: number): Promise<boolean> {
+/** Take the feed for one pull: undefined when it is ours, or why it is not. */
+export async function lease(client: HwClient, stateId: string, t: FeedType, who: string, seconds: number): Promise<Error | undefined> {
   const file = lockFile(stateId, t)
-  if (!lockHere(file, seconds)) return false
+  if (!lockHere(file, seconds)) return failure('Not now: another pull is running on this feed, on this computer. Try again after it.', 'held')
   let ok = false
   try {
-    ok = (await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,
-      prompt: `Pull the ${t.title} feed into this face and its state.`}})).ok
+    const r = await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,
+      prompt: `Pull the ${t.title} feed into this face and its state.`}})
+    ok = r.ok
+    return ok ? undefined : heldWords(r.status, textOf(r.data)) ?? failure(textOf(r.data), undefined, {statusCode: r.status})
   } finally {
     if (!ok) fs.rmSync(file, {force: true})
   }
-  return ok
 }
 
 /** Let the feed go. A server that cannot be told keeps it for an hour, which the next pull from here renews:

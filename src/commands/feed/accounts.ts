@@ -1,5 +1,7 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
+import {NeedCalls} from '../../feeds/connectors.js'
+import {readGiven} from '../../feeds/given.js'
 import {connect, faceWithState, settingsOf} from '../../feeds/ledger.js'
 import {partsOf} from '../../feeds/send.js'
 import {feedType, pickAccounts} from '../../feeds/registry.js'
@@ -7,7 +9,7 @@ import {seg} from '../../utils.js'
 
 export default class FeedAccounts extends BaseCommand {
   static description =
-    'The accounts of a feed that holds several (Apple Mail reads every account in the Mail app): list them, or choose ' +
+    'The accounts of a feed that holds several (every account in the Mail app, every calendar in Calendar or Google Calendar): list them, or choose ' +
     'which it reads. One left out is left out of every pull and of hwai feed:search. One added to this computer after ' +
     'you chose is not read until you add it, and one you add is read from then on. What was already brought in from an account ' +
     'stays on the face, until --forget deletes it. Free.'
@@ -26,28 +28,31 @@ export default class FeedAccounts extends BaseCommand {
     forget: Flags.string({description: 'Delete from the face the texts an account already brought in (repeatable). Only for an account ' +
       'that is left out, and only conversations no other account holds. It cannot be undone; what was compiled from them stays compiled.', multiple: true}),
     texts: Flags.boolean({description: 'Also count the texts each account left out has on the face.'}),
+    given: Flags.string({description: 'For a connector feed: the connector\'s answers, as JSON [{"tool","args","result"}] (a file, or - for stdin). Without them the reply is the calls to make.'}),
     remove: Flags.string({description: 'An account to leave out (repeatable).', multiple: true}),
   }
 
   static args = {
-    feed: Args.string({description: 'The feed: mail.', required: true}),
+    feed: Args.string({description: 'The feed: mail, calendar, or connector:claude_ai_Google_Calendar.', required: true}),
   }
 
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(FeedAccounts)
     const t = feedType(args.feed)
     if (!t?.accounts) this.error(`${t?.title ?? args.feed} has no accounts to choose from.`)
+    const given = await readGiven(this, flags.given)
     const problem = t.problem()
     if (problem) this.error(`${t.title} cannot be read on this machine: ${problem}`)
     const client = this.makeClient(flags)
     try {
+      // a connector's come first: until the harness has handed them in, nothing else is done
+      const all = t.accounts(given)
       const face = await faceWithState(client, flags.face)
       const s = await settingsOf(client, face.stateId, t)
-      const all = t.accounts()
       let chosen = s?.accounts
-      const add = pickAccounts(t, flags.add ?? [])
+      const add = pickAccounts(t, flags.add ?? [], given)
       // one that is gone from this computer can still be taken off the list
-      const drop = (flags.remove ?? []).map((n) => chosen?.find((x) => x.toLowerCase() === n.trim().toLowerCase()) ?? pickAccounts(t, [n])[0])
+      const drop = (flags.remove ?? []).map((n) => chosen?.find((x) => x.toLowerCase() === n.trim().toLowerCase()) ?? pickAccounts(t, [n], given)[0])
       if (add.length || drop.length) {
         if (!s) this.error(`${t.title} is not connected to ${face.alias}: hwai feed:connect ${t.id} --account <account> --face ${face.alias}`)
         chosen = [...new Set([...(chosen ?? all.map((x) => x.id)), ...add])].filter((x) => !drop.includes(x))
@@ -55,7 +60,7 @@ export default class FeedAccounts extends BaseCommand {
         await connect(client, face.stateId, t, {...s, accounts: chosen})
       }
       const reads = (x: string) => chosen?.includes(x) ?? true
-      const forget = pickAccounts(t, flags.forget ?? [])
+      const forget = pickAccounts(t, flags.forget ?? [], given)
       const still = forget.filter(reads)
       if (still.length) this.error(`${still.join(', ')} is still read: leave it out first (--remove).`)
       // the texts on the face that came only from this account
@@ -84,6 +89,10 @@ export default class FeedAccounts extends BaseCommand {
       if (kept && !this.jsonEnabled()) this.log(`${kept} text${kept === 1 ? '' : 's'} kept: Mail has renumbered its conversations since, so whose they are is not certain.`)
       return {feed: t.id, face: face.alias, connected: !!s, accounts, added: add, removed: drop, ...(forget.length ? {forgot, unsure: kept} : {})}
     } catch (err) {
+      if (err instanceof NeedCalls) {
+        if (!this.jsonEnabled()) this.log(`${t.title} is read by the app that holds it: make ${err.calls.length === 1 ? 'this call' : 'these calls'}, then ask again with --given.\n${JSON.stringify(err.calls)}`)
+        return {feed: t.id, calls: err.calls}
+      }
       this.error(err as Error)
     }
   }

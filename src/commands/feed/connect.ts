@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connect, faceWithState, feedKey, parseEvery, premise, settingsOf, SYNC_MAX, SYNC_MIN} from '../../feeds/ledger.js'
 import {type Mode, MODES, modeOf, modesFor, setFolderMode, setGoals, setMode, TRUST, type Trust, trustParts} from '../../feeds/outbox.js'
-import {feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
+import {CONNECTOR_RE, feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
 import {GITHUB_RE, repository} from '../../feeds/github.js'
 import {grantPaths, normalPaths} from '../../feeds/files.js'
 import type {FeedSettings} from '../../feeds/types.js'
@@ -29,7 +29,7 @@ export default class FeedConnect extends BaseCommand {
     ...BaseCommand.baseFlags,
     face: Flags.string({description: 'The face it feeds: one of yours (default: me).', default: 'me'}),
     exclude: Flags.string({description: 'A contact, chat, note title or folder to leave out (repeatable).', multiple: true}),
-    window: Flags.string({description: 'How far back the first pull reads, e.g. 365d (default) or 90d.', default: '365d'}),
+    window: Flags.string({description: 'How far back the first pull reads, e.g. 90d (default: 365d, or what it was connected with).'}),
     trust: Flags.string({description: 'How far agents are trusted with it: none, some or full (hwai feed:trust). Kept on this machine.', options: [...TRUST]}),
     mode: Flags.string({description: 'What agents may do with it: read, drafts or full. Prefer --trust, which sets this with the goals setting.', options: [...MODES]}),
     every: Flags.string({description: 'How often it is synced: 4h, 90m, 1d (default: the account\'s, 4 hours unless set).'}),
@@ -49,7 +49,7 @@ export default class FeedConnect extends BaseCommand {
     let t = feedType(args.feed)
     if (t?.each) this.error('Name the repository: github:<owner>/<repo>. hwai feed:repos lists yours.')
     if (!t) this.error(`No feed called ${args.feed}. These can be connected: ${feedIds().join(', ')} (hwai feed:list).`)
-    if (!/^\d+d$/.test(flags.window)) this.error('--window is a number of days, like 365d.')
+    if (flags.window !== undefined && !/^\d+d$/.test(flags.window)) this.error('--window is a number of days, like 365d.')
     if (flags.trust && flags.mode) this.error('Give --trust or --mode, not both: --trust sets the mode.')
     const parts = flags.trust ? trustParts(flags.trust as Trust) : undefined
     // a feed that can only be read takes its trust from the goals setting alone
@@ -101,6 +101,7 @@ export default class FeedConnect extends BaseCommand {
       await grantPaths(client, paths)
     } else if (flags.path?.length) this.error(`${t.title} does not read paths: --path is for files.`)
     if (flags.account?.length && !t.accounts) this.error(`${t.title} has no accounts to choose from.`)
+    if (flags.account?.length && CONNECTOR_RE.test(t.id)) this.error(`Connect ${t.title} first, then choose with hwai feed:accounts ${t.id}.`)
     let accounts = was?.accounts
     if (flags.account?.length) {
       try {
@@ -124,7 +125,7 @@ export default class FeedConnect extends BaseCommand {
       }
       else setGoals(t.id, parts.goals)
     }
-    const settings: FeedSettings = {...kept, feed: t.id, window: flags.window, mode,
+    const settings: FeedSettings = {...kept, feed: t.id, window: flags.window ?? was?.window ?? '365d', mode,
       exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])], ...(paths ? {paths} : {}), ...(accounts ? {accounts} : {}), ...(goal ? {goal} : {})}
     await connect(client, face.stateId, t, settings, every ?? old?.every)
     const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, ...(t.replaces ? {replaces: t.replaces} : {}), readable: !problem}

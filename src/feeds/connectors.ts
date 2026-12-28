@@ -11,7 +11,7 @@ import {contactName, speakerLabel} from './apple.js'
 import {assemble, isolate, type MailItem, NOREPLY} from './email.js'
 import {eventText} from './event.js'
 import {stripHtml} from './email.js'
-import type {FeedChunk, ReadOptions, ReadResult} from './types.js'
+import type {FeedAccount, FeedChunk, ReadOptions, ReadResult} from './types.js'
 
 export interface Call {tool: string; args: Record<string, unknown>}
 /** A call the harness made, with the JSON the connector answered. */
@@ -20,7 +20,7 @@ export interface Given extends Call {result: unknown}
 /** What a read still needs: the calls to make before it can go on. */
 export class NeedCalls extends Error {
   constructor(readonly calls: Call[]) {
-    super(`This connector is read by the app that holds it: ${calls.length} calls to make first (hwai feed:pull --plan --given).`)
+    super(`This connector is read by the app that holds it: ${calls.length} calls to make first (--given).`)
   }
 }
 
@@ -30,6 +30,8 @@ export interface Reader {
   as?: string
   medium: string
   goalsOnly?: boolean
+  /** what the person can choose between, for a connector that holds several (calendars) */
+  accounts?(ask: Ask): FeedAccount[]
   read(ask: Ask, opts: ReadOptions): ReadResult
 }
 
@@ -124,19 +126,23 @@ interface GoogleEvent {
 const at = (w: When | undefined) => Date.parse(w?.dateTime ?? (w?.date ? `${w.date}T00:00:00Z` : ''))
 const ANSWER: Record<string, string> = {declined: 'you declined', needsAction: 'you have not answered', tentative: 'you answered maybe'}
 
+/** The person's calendars, without holidays, birthdays and others Google keeps. */
+const calendarsOf = (ask: Ask): FeedAccount[] =>
+  pages<{calendars?: Array<{id: string; summary?: string}>; nextPageToken?: string}>(ask, 'list_calendars', {}).flatMap((p) => p.calendars ?? [])
+    .filter((c) => !/#.*@group\.v\.calendar\.google\.com$/i.test(c.id)).map((c) => ({id: c.id, name: c.summary ?? c.id}))
+
 /** What was added or changed since the last read, up to a year ahead. A series counts once, by its next occurrence. */
 const calendarReader: Reader = {
   medium: 'other',
   goalsOnly: true,
+  accounts: calendarsOf,
   read(ask, opts) {
     const after = opts.cursor.imported_through ? Date.parse(opts.cursor.imported_through) : 0
     const now = opts.now ?? Date.now()
     // whole days, so a read asks for the same calls until the day turns
     const from = `${(opts.since ?? new Date(now - 30 * DAY).toISOString()).slice(0, 10)}T00:00:00`
     const to = `${new Date(now + 365 * DAY).toISOString().slice(0, 10)}T00:00:00`
-    const calendars = pages<{calendars?: Array<{id: string; summary?: string}>; nextPageToken?: string}>(ask, 'list_calendars', {}).flatMap((p) => p.calendars ?? [])
-      // holidays, birthdays and other calendars Google keeps
-      .filter((c) => !/#.*@group\.v\.calendar\.google\.com$/i.test(c.id) && !opts.exclude.includes((c.summary ?? c.id).toLowerCase()))
+    const calendars = calendarsOf(ask).filter((c) => (opts.accounts?.includes(c.id) ?? true) && !opts.exclude.includes(c.name.toLowerCase()))
     const found: Array<{e: GoogleEvent; cal: string; start: number; updated: number}> = []
     // each calendar's pages follow one another; the calendars go side by side
     const needed: Call[] = []
@@ -157,7 +163,7 @@ const calendarReader: Reader = {
         const k = e.recurringEventId ?? e.id
         const had = series.get(k)
         // the next occurrence; before it, the latest one gone by
-        if (!had || (had.start < now && start > had.start)) series.set(k, {e, cal: c.summary ?? c.id, start, updated: Math.max(updated, had?.updated ?? 0)})
+        if (!had || (had.start < now && start > had.start)) series.set(k, {e, cal: c.name, start, updated: Math.max(updated, had?.updated ?? 0)})
         else had.updated = Math.max(updated, had.updated)
       }
       found.push(...series.values())

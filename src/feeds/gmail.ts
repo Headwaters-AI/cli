@@ -425,7 +425,8 @@ export const gmail: FeedType = {
     }
     const upTo = opts.upTo?.position ?? Infinity
     let fresh = minis.filter((m) => m.sent && m.ms > floor && m.ms <= upTo).sort((a, b) => a.ms - b.ms)
-    if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
+    // --apply reads up to where its plan did, whatever that came to
+    if (opts.limit !== undefined && !opts.upTo) fresh = fresh.slice(0, opts.limit)
     const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
     const convs = new Set(fresh.map((m) => m.threadId))
     const want = minis.filter((m) => convs.has(m.threadId) && m.ms > since && m.ms <= boundary)
