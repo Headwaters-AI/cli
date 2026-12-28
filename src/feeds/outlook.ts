@@ -288,7 +288,8 @@ export const outlook: FeedType = {
     const sent = await all<GMessage>(api,`/me/mailFolders/sentitems/messages?${q}`)
     const upTo = opts.upTo?.position ?? Infinity
     let fresh = sent.filter((m) => ms(m) > floor && ms(m) <= upTo).sort((a, b) => ms(a) - ms(b))
-    if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
+    // --apply reads up to where its plan did, whatever that came to
+    if (opts.limit !== undefined && !opts.upTo) fresh = fresh.slice(0, opts.limit)
     const convs = [...new Set(fresh.map((m) => m.conversationId))]
     // nothing newer than the newest sent message read, so the limit is on the sent ones alone
     const boundary = fresh.length ? ms(fresh.at(-1)!) : 0

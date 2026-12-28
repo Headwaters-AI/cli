@@ -53,6 +53,12 @@ const SKIP = new Set(('junk,junk mail,junk e-mail,junk email,spam,trash,bin,dele
   // Swedish, Danish, Norwegian, Finnish
   'papperskorgen,skräppost,borttaget,borttagna objekt,utkast,utkorgen,papirkurv,søppelpost,uønsket post,slettede elementer,slettet post,kladder,udbakke,utboks,' +
   'roskakori,roskaposti,poistetut,luonnokset,' +
+  // Japanese, Chinese, Korean
+  '下書き,ゴミ箱,迷惑メール,削除済みアイテム,削除済みメール,送信トレイ,草稿,草稿箱,草稿匣,废纸篓,垃圾箱,已删除邮件,已删除,垃圾邮件,发件箱,垃圾桶,刪除的郵件,已刪除的郵件,垃圾郵件,寄件匣,' +
+  '임시 보관함,임시보관함,휴지통,스팸함,정크 메일,지운 편지함,보낼 편지함,' +
+  // Hebrew, Arabic, Greek, Ukrainian, Hungarian, Romanian
+  'טיוטות,אשפה,דואר זבל,פריטים שנמחקו,المسودات,المهملات,البريد المزعج,العناصر المحذوفة,πρόχειρα,κάδος,ανεπιθύμητα,διαγραμμένα,' +
+  'чернетки,кошик,видалені,piszkozatok,kuka,levélszemét,törölt elemek,ciorne,coș de gunoi,elemente șterse,' +
   // Polish, Czech, Russian, Turkish
   'kosz,wiadomości-śmieci,elementy usunięte,wersje robocze,robocze,koš,nevyžádaná pošta,koncepty,' +
   'корзина,спам,черновики,удаленные,çöp kutusu,taslaklar,gereksiz').split(','))
@@ -61,8 +67,12 @@ const SENT = new Set(('sent,sent messages,sent items,sent mail,' +
   'enviados,elementos enviados,mensajes enviados,inviati,inviata,posta inviata,elementi inviati,' +
   'itens enviados,mensagens enviadas,e-mails enviados,correio enviado,' +
   'verzonden,verzonden items,verzonden berichten,verzonden e-mail,' +
+  '送信済み,送信済みメール,送信済みアイテム,已发送,已发送邮件,寄件備份,已傳送,已寄出,보낸 메일함,보낸편지함,보낸 편지함,' +
+  'נשלח,פריטים שנשלחו,المرسلة,العناصر المرسلة,απεσταλμένα,надіслані,elküldött,elküldött elemek,trimise,elemente trimise,' +
   'skickat,skickade,skickade objekt,sendt,sendt post,sendt e-post,sendte elementer,lähetetyt,' +
   'wysłane,elementy wysłane,odeslané,odeslaná pošta,отправленные,отправленные письма,gönderilenler,gönderilmiş öğeler,gönderilmiş postalar').split(','))
+
+const ROOTS = new Set(['[gmail]', '[google mail]', 'inbox'])
 
 /** A mailbox url as its path parts: imap://account/Shared%20Folders/x/INBOX -> [account, Shared Folders, x, INBOX]. */
 export function mailboxParts(url: string): string[] {
@@ -75,8 +85,12 @@ export function mailboxParts(url: string): string[] {
   })
 }
 export const mailboxKind = (url: string): 'skip' | 'sent' | 'other' => {
-  const last = (mailboxParts(url).at(-1) ?? '').normalize('NFC').toLowerCase()
-  return SKIP.has(last) ? 'skip' : SENT.has(last) ? 'sent' : 'other'
+  const parts = mailboxParts(url).slice(1).map((p) => p.normalize('NFC').toLowerCase())
+  const last = parts.at(-1) ?? ''
+  if (SKIP.has(last)) return 'skip'
+  // the person's own Sent is at the top of its account, or in Gmail's or the inbox's folder. One deeper down is a shared
+  // mailbox's, or a folder of the same name: what it holds may be someone else's writing
+  return SENT.has(last) && parts.slice(0, -1).every((p) => ROOTS.has(p)) ? 'sent' : 'other'
 }
 
 /** message number -> .emlx path, for one mailbox folder (its own messages, not its sub-mailboxes') */
@@ -332,7 +346,7 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
       join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject where ${where}`)
     const now = rows(`m.ROWID in (${list(found.map((m) => m.id))})`)
     const keys = new Map(now.map((r) => [Number(r.id), key(r)]))
-    const had = new Set(rows(`m.ROWID <= ${after} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
+    const had = new Set(rows(`m.ROWID <= ${after} and m.deleted = 0 and ${skipped(boxes)} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
     found = found.filter((m) => !had.has(keys.get(m.id)!))
   }
   // --apply stops where its plan did: what came since waits for the next pull
@@ -341,7 +355,7 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
   // --limit takes the oldest newer than what was read through; the late ones always come
   const late = found.filter((m) => m.ms <= t)
   const ahead = found.filter((m) => m.ms > t).sort((a, b) => a.ms - b.ms)
-  const take = opts.limit === undefined ? ahead : ahead.slice(0, Math.max(0, opts.limit - late.length))
+  const take = opts.limit === undefined || top !== undefined ? ahead : ahead.slice(0, Math.max(0, opts.limit - late.length))
   const taken = [...late, ...take]
   const boundary = taken.reduce((n, m) => Math.max(n, m.ms), t)
   // cut by --limit, the cursor is the time it got to; else the newest number of theirs there is

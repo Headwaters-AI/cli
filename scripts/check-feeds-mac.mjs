@@ -412,6 +412,72 @@ if (process.platform === 'darwin') await area('feed:accounts', async () => {
   srv.close()
 })
 
+// the command itself, against a stand-in server: what holds a feed up is said, and holds up nothing else
+if (process.platform === 'darwin') await area('feed:pull', async () => {
+  const MAIL = 'the Apple Mail feed is up to date', SESSIONS = 'the Agent sessions feed is up to date'
+  mailbox([{id: 1, box: 'Sent Messages', from: ME, at: ago(3), conv: 1, subject: 'Fwd: Brochure', body: 'Begin forwarded message:\n\nFrom: x\nSubject: y\n\nstuff'},
+    {id: 2, box: 'Sent Messages', from: ME, at: ago(2), conv: 2, subject: 'Tuesday', body: 'Sure, Tuesday works for me.'}])
+  const premise = (key, value, more = {}) => ({type: 'premise', key, status: 'verified', ttl_seconds: 86_400, value, ...more})
+  let state = {[MAIL]: premise(MAIL, {feed: 'mail', window: '365d'})}
+  let refuse = () => undefined
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (d) => { body += d })
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x'), p = decodeURIComponent(u.pathname)
+      const send = (x, status = 200) => { res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(x)) }
+      const no = refuse(req.method, p)
+      if (no) return send({object: 'state.reply', error: no[1], text: no[1]}, no[0])
+      if (p === '/v1/faces/me') return send({alias: 'me', name: 'Ada', state: 'fs_1'})
+      if (p === '/v1/faces/other') return send({alias: 'other', name: 'Other', state: 'fs_2'})
+      if (p.startsWith('/v1/faces/')) return send({detail: 'no face'}, 404)
+      if (p === '/v1/states/fs_2/items') return send({data: []})
+      if (p === '/v1/states/fs_1/items' && req.method === 'GET') {
+        const key = u.searchParams.get('key')
+        return send({data: key ? (state[key] ? [state[key]] : []) : Object.values(state)})
+      }
+      const m = /^\/v1\/states\/fs_1\/items\/(.+)$/.exec(p)
+      if (m && req.method === 'PATCH') { const b = JSON.parse(body); state[m[1]] = {...(state[m[1]] ?? premise(m[1])), ...(b.value ? {value: b.value} : {})}; return send({object: 'state.reply'}) }
+      if (p.startsWith('/v1/compile/')) return send([])
+      return send({object: 'state.reply'})
+    })
+  })
+  await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok) })
+  const run = (...args) => new Promise((ok) => {
+    execFile(process.execPath, [path.resolve('bin/run.js'), ...args, '--json', '--token', 't', '--base-url', `http://127.0.0.1:${srv.address().port}`], {env: process.env}, (_e, out) => { try { ok(JSON.parse(out)) } catch { ok(String(out)) } })
+  })
+  const plan = await run('feed:pull', 'mail', '--plan')
+  const file = at('mail-answers.json')
+  fs.writeFileSync(file, JSON.stringify({plan: plan.plan, batches: plan.batches.map((b) => ({route: {routes: b.extract.map((x) => ({key: x.key, style: false, compile: false, state: false, why: 'w'}))}, separate: {changes: []}}))}))
+  // the forward has no words of the person's: it is their message, and no item of the plan
+  const done = (await run('feed:pull', 'mail', '--apply', file)).feeds?.[0]
+  eq('mail: a forward with no words of its own does not make the plan stale', [done?.ok, done?.error ?? null, state[MAIL].value.position], [true, null, 2])
+
+  const until = {verified_until: new Date(Date.now() + 3_600_000).toISOString()}
+  state = {[MAIL]: premise(MAIL, {feed: 'mail', window: '365d', position: 2, imported_through: ago(2)}, until)}
+  const held = `Not written: "${MAIL}" is tasked to feed:mail@studio until 10:42, and this write is by feed:mail@laptop`
+  refuse = (method, p) => method === 'PATCH' && p.endsWith(MAIL) ? [409, held] : undefined
+  const idle = (await run('feed:pull', 'mail')).feeds?.[0]
+  eq('an idle feed another computer is reading is still idle', [idle?.ok, idle?.idle, idle?.renewed], [true, true, false])
+  const off = (await run('feed:disable', 'mail')).error
+  eq('a setting changed while the feed is read: said in plain words, with a reason', [off?.message, off?.reason], ['This feed is being read right now until 10:42. Try again after it.', 'held'])
+
+  state = {[MAIL]: premise(MAIL, {feed: 'mail', window: '365d'}), [SESSIONS]: premise(SESSIONS, {feed: 'sessions', window: '365d', disabled: true})}
+  refuse = (method, p) => p.endsWith('/task') ? [409, 'Not tasked: "all feeds up to date" is tasked to claude-7f3 until 11:15'] : undefined
+  const all = (await run('feed:pull', '--all', '--stage', '--model', 'x')).feeds
+  eq('every feed answers for itself, and who holds one is said', all?.map((f) => [f.feed, f.ok, f.reason, f.summary]).sort(), [
+    ['mail', false, 'held', 'Apple Mail: claude-7f3 is working on this until 11:15. Try again after it.'],
+    ['sessions', true, 'disabled', 'Agent sessions is disabled on me, so it was not pulled: hwai feed:enable sessions --face me']])
+  refuse = (method, p) => p.endsWith('/task') ? [422, 'ttl_seconds is too long'] : undefined
+  const bad = (await run('feed:pull', 'mail', '--stage', '--model', 'x')).feeds?.[0]
+  eq('a refusal that is not a pull is not called one', [bad?.ok, bad?.error, bad?.reason ?? null], [false, 'ttl_seconds is too long', null])
+
+  refuse = () => undefined
+  const asked = async (face) => { const r = await run('feed:search', 'mail', 'Tuesday', '--face', face); return r.error ? r.error.reason ?? r.error.message : r.matches?.length }
+  eq('a search for a face without the feed looks in no account', [await asked('me'), await asked('other')], [1, 'not_connected'])
+  srv.close()
+})
+
 fs.rmSync(tmp, {recursive: true, force: true})
 console.log(`${ran - failed}/${ran} Mac feed checks passed`)
 if (failed > 0) process.exit(1)

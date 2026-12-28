@@ -172,10 +172,23 @@ export function heldAt(r: Ref & {kind: 'outbox'}): Held {
   }
 }
 
-export function drop(id: string): void {
+/** Take a held draft to send it: from here on nobody else can, and a send that is cut off is never made twice. */
+export function claim(id: string): void {
   try {
-    fs.unlinkSync(file(id))
+    fs.renameSync(file(id), `${file(id)}.sending`)
   } catch {
-    // already gone
+    throw new Error('That draft is being sent already, or was sent or dropped.')
   }
+}
+/** The send did not go out: the draft is held again. */
+export function unclaim(id: string): void {
+  try {
+    fs.renameSync(`${file(id)}.sending`, file(id))
+  } catch {
+    // gone
+  }
+}
+
+export function drop(id: string): void {
+  for (const f of [file(id), `${file(id)}.sending`]) fs.rmSync(f, {force: true})
 }

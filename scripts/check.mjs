@@ -3508,7 +3508,7 @@ async function feedPlanApply() {
     const two = await Promise.all([0, 1].map(() => run(['feed:pull', 'sessions', '--apply', file, '--stage', '--json'])))
     const lost = two.find((x) => x.code)
     eq('two pulls at once: one is done, the other says why not', [two.filter((x) => !x.code).length,
-      /another pull is running|moved since --plan/.test(json(lost ?? two[0])?.feeds?.[0]?.summary ?? '')], [1, true])
+      /another pull of this feed is running|moved since --plan/i.test(json(lost ?? two[0])?.feeds?.[0]?.summary ?? '')], [1, true])
     eq('two pulls at once: everything is sent once', writes.filter(([, p]) => p.includes('/upload')).length, pulled.writes.filter(([, p]) => p.includes('/upload')).length)
     const locks = path.join(home, '.headwaters', 'locks')
     eq('the lock goes when the pull ends', fs.readdirSync(locks), [])
@@ -3520,9 +3520,9 @@ async function feedPlanApply() {
     const fake = {stateReply: async () => ({ok: true})}
     try {
       fs.writeFileSync(lockAt, String(process.ppid))
-      eq('a lock of a live process holds', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), false)
+      eq('a lock of a live process holds', (await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600))?.reason, 'held')
       fs.writeFileSync(lockAt, '99999999')
-      eq('a lock of a process that is gone does not', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), true)
+      eq('a lock of a process that is gone does not', await lease(fake, 'st_check', typeOf('sessions'), 'w', 3600), undefined)
     } finally { fs.rmSync(lockAt, {force: true}) }
     // a pull that stopped after its upload is sent again: messages all there already are no failure, anything else is
     const {uploadStyle} = await import('../dist/feeds/send.js')
@@ -3726,7 +3726,9 @@ await feedPlanApply()
     [bulkOf(['List-Unsubscribe: <mailto:u@example.com>'], undefined), bulkOf(['Precedence: bulk'], undefined), bulkOf(['Auto-Submitted: auto-replied'], undefined),
       bulkOf([], {name: '', address: 'no-reply@example.com'}), bulkOf(['Auto-Submitted: no'], {name: '', address: 'sam@example.com'})], [true, true, true, true, false])
 
-  eq('mail: Mail.app mailboxes are told apart', ['imap://acct/Junk%20Mail', 'imap://acct/Deleted%20Items', 'imap://acct/Sent%20Messages', 'imap://acct/INBOX', 'imap://acct/Shared%20Folders/x@example.com/Sent%20Items'].map(mailboxKind), ['skip', 'skip', 'sent', 'other', 'sent'])
+  eq('mail: Mail.app mailboxes are told apart', ['imap://acct/Junk%20Mail', 'imap://acct/Deleted%20Items', 'imap://acct/Sent%20Messages', 'imap://acct/INBOX', 'imap://acct/Shared%20Folders/x@example.com/Sent%20Items', 'imap://acct/%5BGmail%5D/%E3%82%B4%E3%83%9F%E7%AE%B1', 'imap://acct/%5BGmail%5D/Sent%20Mail', 'imap://acct/INBOX/Sent'].map(mailboxKind),
+    // a shared mailbox's Sent holds what a colleague wrote
+    ['skip', 'skip', 'sent', 'other', 'other', 'skip', 'sent', 'sent'])
   eq('mail: a mailbox url is its parts', mailboxParts('imap://acct/Shared%20Folders/x@example.com/INBOX'), ['acct', 'Shared Folders', 'x@example.com', 'INBOX'])
   eq('mail: an emlx is its counted bytes, not the plist after', emlxMessage(Buffer.from('12\nSubject: hi\n<plist/>')).toString(), 'Subject: hi\n')
 
@@ -3755,7 +3757,7 @@ await feedPlanApply()
   r = assemble('mail', 'email', items, opts({since: new Date(T(2) - 1000).toISOString()}), label)
   eq('mail: the first pull\'s window drops older mail', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'c', 'f'])
   r = assemble('mail', 'email', items, opts({exclude: ['sam@example.com']}), label)
-  eq('mail: an excluded sender is left out', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), ['b', 'f'])
+  eq('mail: an excluded sender is left out, and what the person wrote to them', r.chunks.flatMap((c) => c.messages.map((m) => m.id)), [])
 
   // the person's own writing: a document when nobody answered, whole, and only its last version
   const long = (n, from = 0) => Array.from({length: n}, (_, i) => `word${from + i}`).join(' ')
