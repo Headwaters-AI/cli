@@ -116,12 +116,13 @@ export async function premise(client: HwClient, stateId: string, key: string): P
   return data.find((p) => p.key === key)
 }
 
-/** A refusal because someone holds the feed, in words for a person, or undefined when it is another refusal. */
+/** A refusal because someone holds the feed, in words for a person, or undefined when it is another refusal.
+ * 3rdI before 0.25.1 knows it by "another pull is running", in small letters: keep those words. */
 function heldWords(status: number, text: string): Error | undefined {
   const m = status === 409 ? /is tasked to (.+?)(?: until ([^,]+?))?(?:, and this write|\s+already|$)/.exec(text) : null
   if (!m) return undefined
   const until = m[2] ? ` until ${m[2].trim()}` : ''
-  return failure(m[1]!.startsWith('feed:') ? `This feed is being read right now${until}. Try again after it.`
+  return failure(m[1]!.startsWith('feed:') ? `Not now: another pull is running on this feed${until}. Try again after it.`
     : `${m[1]} is working on this${until}. Try again after it.`, 'held', {statusCode: 409})
 }
 const textOf = (d: Record<string, unknown>) => String(d.text ?? d.error ?? JSON.stringify(d)).slice(0, 400)
@@ -255,7 +256,7 @@ function heldHere(file: string, seconds: number): boolean {
 /** Take the feed for one pull: undefined when it is ours, or why it is not. */
 export async function lease(client: HwClient, stateId: string, t: FeedType, who: string, seconds: number): Promise<Error | undefined> {
   const file = lockFile(stateId, t)
-  if (!lockHere(file, seconds)) return failure('Another pull of this feed is running on this computer. Try again after it.', 'held')
+  if (!lockHere(file, seconds)) return failure('Not now: another pull is running on this feed, on this computer. Try again after it.', 'held')
   let ok = false
   try {
     const r = await client.stateReply('POST', path(stateId, '/task'), {body: {key: feedKey(t), author: who, ttl_seconds: seconds,

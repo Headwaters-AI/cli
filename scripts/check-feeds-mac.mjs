@@ -460,7 +460,7 @@ if (process.platform === 'darwin') await area('feed:pull', async () => {
   const idle = (await run('feed:pull', 'mail')).feeds?.[0]
   eq('an idle feed another computer is reading is still idle', [idle?.ok, idle?.idle, idle?.renewed], [true, true, false])
   const off = (await run('feed:disable', 'mail')).error
-  eq('a setting changed while the feed is read: said in plain words, with a reason', [off?.message, off?.reason], ['This feed is being read right now until 10:42. Try again after it.', 'held'])
+  eq('a setting changed while the feed is read: said in plain words, with a reason', [off?.message, off?.reason], ['Not now: another pull is running on this feed until 10:42. Try again after it.', 'held'])
 
   state = {[MAIL]: premise(MAIL, {feed: 'mail', window: '365d'}), [SESSIONS]: premise(SESSIONS, {feed: 'sessions', window: '365d', disabled: true})}
   refuse = (method, p) => p.endsWith('/task') ? [409, 'Not tasked: "all feeds up to date" is tasked to claude-7f3 until 11:15'] : undefined

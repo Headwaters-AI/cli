@@ -3508,7 +3508,7 @@ async function feedPlanApply() {
     const two = await Promise.all([0, 1].map(() => run(['feed:pull', 'sessions', '--apply', file, '--stage', '--json'])))
     const lost = two.find((x) => x.code)
     eq('two pulls at once: one is done, the other says why not', [two.filter((x) => !x.code).length,
-      /another pull of this feed is running|moved since --plan/i.test(json(lost ?? two[0])?.feeds?.[0]?.summary ?? '')], [1, true])
+      /another pull is running|moved since --plan/.test(json(lost ?? two[0])?.feeds?.[0]?.summary ?? '')], [1, true])
     eq('two pulls at once: everything is sent once', writes.filter(([, p]) => p.includes('/upload')).length, pulled.writes.filter(([, p]) => p.includes('/upload')).length)
     const locks = path.join(home, '.headwaters', 'locks')
     eq('the lock goes when the pull ends', fs.readdirSync(locks), [])
