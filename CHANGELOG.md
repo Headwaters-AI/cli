@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.34
+
+- Fixed: a Google Calendar or Gmail feed could fail now and then with "EAGAIN: resource temporarily unavailable". Commands that read their input from another program (`feed:pull --given` and `--apply`, `feed:mark --evidence`, `state:add --jsonl`, `state:propose --ops`) now wait until all of it is there.
+
 ## 0.3.33
 
 - Mail feeds: a conversation nobody else wrote in is now stored on the face as a document, not a thread. When somebody answers later, the next part is a thread that opens with a summary of what you wrote.
