@@ -8,6 +8,7 @@ import {HwAPIError, HwClient} from '../../client.js'
 import {batches, BUDGET, type CircuitOptions, emptyState, planOf, pullCircuit, recorded, summarize, summarizeSystem, summaryInput} from '../../feeds/circuit.js'
 import {connected, faceWithState, feedKey, finish, lease, needsRenewal, premise, release, settingsOf, writeEvidence} from '../../feeds/ledger.js'
 import {type Given, NeedCalls} from '../../feeds/connectors.js'
+import {readGiven} from '../../feeds/given.js'
 import {CONNECTOR_RE, feedType} from '../../feeds/registry.js'
 import {reportVersions} from '../../feeds/sources.js'
 import {compileChunk, newPart, partsOf, type Segment, segmentOf, sourceText, startCompile, tokensOf, uploadStyle, withinCeiling} from '../../feeds/send.js'
@@ -136,17 +137,7 @@ export default class FeedPull extends BaseCommand {
       if (typeof summaries !== 'object' || Array.isArray(summaries)) this.error('--apply: "summaries" must be an object, by conversation key.')
       mode = {kind: 'apply', token, answers: answers.batches, summaries: summaries as Record<string, unknown>, given: answers.given}
     }
-    let given: unknown = []
-    if (flags.given !== undefined) {
-      try {
-        given = JSON.parse(await readInput(flags.given))
-      } catch (err) {
-        this.error(`--given: could not read the connector's answers: ${(err as Error).message}`)
-      }
-    } else if (mode.kind === 'apply') given = mode.given ?? []
-    if (!Array.isArray(given) || given.some((g) => typeof g?.tool !== 'string' || !g.args || typeof g.args !== 'object')) {
-      this.error('The connector\'s answers are a list of {"tool", "args", "result"}.')
-    }
+    const given = await readGiven(this, flags.given, mode.kind === 'apply' ? mode.given : undefined)
     const client = this.makeClient(flags)
     let face
     try {
@@ -175,13 +166,13 @@ export default class FeedPull extends BaseCommand {
     // asked once, and only when an unattended pull has something to sort
     const linked = () => (link ??= chatgptLinked(client))
     if (mode.kind === 'plan') {
-      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked, given as Given[])
+      const r = await this.pullOne(client, types[0]!, face, self, flags, say, mode, linked, given)
       if (!this.jsonEnabled()) this.log(JSON.stringify(r, null, 2))
       if (!r.ok) process.exitCode = 1
       return r
     }
     const results = []
-    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked, given as Given[]))
+    for (const t of types) results.push(await this.pullOne(client, t, face, self, flags, say, mode, linked, given))
     if (!this.jsonEnabled()) for (const r of results) this.log(r.summary)
     // a feed that stopped fails the command, so a caller never builds on a pull that did not happen
     if (results.some((r) => !r.ok)) process.exitCode = 1

@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connect, faceWithState, feedKey, parseEvery, premise, settingsOf, SYNC_MAX, SYNC_MIN} from '../../feeds/ledger.js'
 import {type Mode, MODES, modeOf, modesFor, setFolderMode, setGoals, setMode, TRUST, type Trust, trustParts} from '../../feeds/outbox.js'
-import {feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
+import {CONNECTOR_RE, feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
 import {GITHUB_RE, repository} from '../../feeds/github.js'
 import {grantPaths, normalPaths} from '../../feeds/files.js'
 import type {FeedSettings} from '../../feeds/types.js'
@@ -101,6 +101,7 @@ export default class FeedConnect extends BaseCommand {
       await grantPaths(client, paths)
     } else if (flags.path?.length) this.error(`${t.title} does not read paths: --path is for files.`)
     if (flags.account?.length && !t.accounts) this.error(`${t.title} has no accounts to choose from.`)
+    if (flags.account?.length && CONNECTOR_RE.test(t.id)) this.error(`Connect ${t.title} first, then choose with hwai feed:accounts ${t.id}.`)
     let accounts = was?.accounts
     if (flags.account?.length) {
       try {

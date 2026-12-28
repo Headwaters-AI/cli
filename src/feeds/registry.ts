@@ -8,7 +8,7 @@ import {github, githubType} from './github.js'
 import {signal} from './signal.js'
 import {asker, readerOf} from './connectors.js'
 import {findHelpers, helperFeed, type Helper} from './helpers.js'
-import type {FeedAccount, FeedType} from './types.js'
+import type {FeedAccount, FeedType, ReadOptions} from './types.js'
 
 /** The feeds this CLI carries in itself. WhatsApp, Telegram and Calendar are its own helpers (dist/helpers). */
 export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions, files, github]
@@ -52,7 +52,8 @@ export function connectorType(id: string): FeedType | undefined {
     // its writing is mail when the connector is a mail service's, else messages
     id, title: `${name} connector`, from: `the ${name} connector`, medium: /mail|outlook/i.test(name) ? 'email' : 'text message',
     problem: () => undefined,
-    ...(r ? {medium: r.medium, ...(r.as ? {replaces: r.as} : {}), ...(r.goalsOnly ? {goalsOnly: true} : {})} : {}),
+    ...(r ? {medium: r.medium, ...(r.as ? {replaces: r.as} : {}), ...(r.goalsOnly ? {goalsOnly: true} : {}),
+      ...(r.accounts ? {accounts: (given) => r.accounts!(asker(given ?? []))} : {})} : {}),
     async read(opts) {
       if (r) return r.read(asker(opts.given ?? []), opts)
       throw new Error(`${name} is read by your agent through its connector, not by hwai: it records what it read with hwai feed:mark ${id}.`)
@@ -70,8 +71,9 @@ export function accountsHere(t: FeedType): FeedAccount[] {
 }
 
 /** The accounts named, by id: each is given by its address or its name. */
-export function pickAccounts(t: FeedType, names: string[]): string[] {
-  const all = t.accounts?.() ?? []
+export function pickAccounts(t: FeedType, names: string[], given?: ReadOptions['given']): string[] {
+  if (!names.length) return []
+  const all = t.accounts?.(given) ?? []
   return [...new Set(names.map((n) => {
     const want = n.trim().toLowerCase()
     const a = all.find((x) => x.id.toLowerCase() === want) ?? all.find((x) => x.name.toLowerCase() === want)

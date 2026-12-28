@@ -4367,6 +4367,10 @@ exit 0
       const said = k.r.chunks.flatMap((c) => c.messages)
       eq('connector calendar: holidays left out, a series once and by its next occurrence', [k.rounds, said.length, k.r.counts.read, said.find((m) => /Choir/.test(m.text)).at.slice(0, 10)], [[['list_calendars'], ['list_events']], 2, 2, soon(7).slice(0, 10)])
       eq('connector calendar: where, who and the notes', /^Oven fitted: .*\(you have not answered\)\. At Bakery\. With Sam\. Notes: \s*Bring\s+keys$/.test(said.find((m) => /Oven/.test(m.text)).text), true)
+      // two calendars, one chosen: the other is never asked for
+      const two = (c) => c.tool === 'list_calendars' ? {calendars: [{id: 'ada@x.com', summary: 'Ada'}, {id: 'bakery@x.com', summary: 'Bakery'}]} : {events: evs}
+      const picked = await pullIt('connector:claude_ai_Google_Calendar', {since: soon(-30), accounts: ['bakery@x.com']}, two)
+      eq('connector calendar: a calendar left out is not read', [picked.rounds, picked.r.counts.calendars, [...new Set(picked.r.chunks.map((c) => c.key.split(':')[2]))]], [[['list_calendars'], ['list_events']], 1, ['Bakery']])
       eq('connector calendar: only what changed since', (await pullIt('connector:claude_ai_Google_Calendar', {cursor: {imported_through: '2026-12-02T00:00:00.000Z'}}, cal)).r.chunks.flatMap((c) => c.messages).length, 1)
     }
     eq('staleness: twice the interval, at least a day', [300, 3600, 4 * 3600, 12 * 3600, 86400, 7 * 86400].map(L2.staleness),

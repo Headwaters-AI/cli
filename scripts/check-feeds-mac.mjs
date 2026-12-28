@@ -47,7 +47,9 @@ const q = (s) => (s === null || s === undefined ? 'null' : `'${String(s).replace
 const T = (iso) => Date.parse(iso)
 const DAY = 86_400_000
 /** a time some days ago, to the second */
-const ago = (days, secs = 0) => new Date(Math.floor(Date.now() / 1000 - days * 86_400 + secs) * 1000).toISOString()
+// one reading of the clock for the whole run: two calls a moment apart name the same second
+const NOW = Date.now()
+const ago = (days, secs = 0) => new Date(Math.floor(NOW / 1000 - days * 86_400 + secs) * 1000).toISOString()
 const read = (feed, cursor = {}, o = {}) => feed.read({self: 'Me', cursor, exclude: [], since: ago(365), ...o})
 const texts = (r) => r.chunks.flatMap((c) => c.messages.map((m) => m.text))
 /** the cursor after a pull, as the feed's record keeps it */
@@ -333,6 +335,38 @@ await area('sessions', async () => {
   const r1 = await read(sessions, {}, {limit: 2})
   const r2 = await read(sessions, r1.next, {limit: 2})
   eq('sessions: a limit never stops between two turns of one moment', [...texts(r1), ...texts(r2)], ['first', 'second', 'third'])
+})
+
+// a connector's accounts come from the harness that holds it, so this one runs anywhere
+await area('feed:accounts, calendars', async () => {
+  const id = 'connector:claude_ai_Google_Calendar'
+  let value = {feed: id}
+  let asked = 0
+  const srv = http.createServer((req, res) => {
+    let body = ''
+    asked++
+    req.on('data', (d) => { body += d })
+    req.on('end', () => {
+      const send = (x) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(x)) }
+      if (req.method === 'PATCH') { value = JSON.parse(body).value ?? value; return send({ok: true}) }
+      if (req.url.startsWith('/v1/faces/')) return send({alias: 'me', name: 'Ada', state: 'fs_1'})
+      return send({data: [{key: 'the Google Calendar connector feed is up to date', type: 'premise', status: 'verified', ttl_seconds: 86400, value}]})
+    })
+  })
+  await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok) })
+  const run = (given, ...args) => new Promise((ok) => {
+    const p = execFile(process.execPath, [path.resolve('bin/run.js'), 'feed:accounts', id, '--json', '--token', 't', '--base-url', `http://127.0.0.1:${srv.address().port}`, ...(given ? ['--given', '-'] : []), ...args],
+      {env: process.env}, (_e, out, err) => { try { ok(JSON.parse(out)) } catch { ok(String(out + err)) } })
+    p.stdin.end(given ? JSON.stringify(given) : '')
+  })
+  const list = [{tool: 'list_calendars', args: {}, result: {calendars: [{id: 'ada@x.com', summary: 'Ada'}, {id: 'bakery@x.com', summary: 'Bakery'}, {id: 'en.uk#holiday@group.v.calendar.google.com', summary: 'Holidays'}]}}]
+  const seen = (r) => r.accounts?.map((a) => [a.name, a.read]) ?? r
+  eq('calendars: first the call to make, before anything is asked of the server', [(await run()).calls, asked], [[{tool: 'list_calendars', args: {}}], 0])
+  eq('calendars: every one is read until one is left out; those Google keeps are not offered', seen(await run(list)), [['Ada', true], ['Bakery', true]])
+  eq('calendars: one left out by its name', [seen(await run(list, '--remove', 'Bakery')), value.accounts], [[['Ada', true], ['Bakery', false]], ['ada@x.com']])
+  eq('calendars: the last one stays', /at least one account/.test(JSON.stringify(await run(list, '--remove', 'Ada'))), true)
+  eq('calendars: chosen again', [seen(await run(list, '--add', 'bakery@x.com')), value.accounts], [[['Ada', true], ['Bakery', true]], ['ada@x.com', 'bakery@x.com']])
+  srv.close()
 })
 
 // the command itself refuses a Mac's feed off a Mac, so it is run on one only (heldBy is checked above everywhere)
