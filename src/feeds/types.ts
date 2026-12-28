@@ -41,6 +41,8 @@ export interface FeedCursor {
   imported_through?: string
   /** a source position finer than time, when it has one (a database row id) */
   position?: number
+  /** a chat feed: rows up to here were settled by an earlier version and are never read again */
+  from?: number
 }
 
 export interface ReadOptions {

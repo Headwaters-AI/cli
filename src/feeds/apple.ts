@@ -23,29 +23,96 @@ const SQLITE = '/usr/bin/sqlite3'
 export const FDA_HINT = 'Give Full Disk Access to the app that runs hwai (your terminal, or the desktop app): System ' +
   'Settings > Privacy & Security > Full Disk Access. Then open it again.'
 
-export class NoAccess extends Error {}
+/** Why a feed's own data could not be read, for a program to act on. */
+export type Reason = 'no_access' | 'not_set_up' | 'locked' | 'schema' | 'key_changed'
+export class FeedError extends Error {
+  constructor(message: string, readonly reason?: Reason) {
+    super(message)
+  }
+}
+export class NoAccess extends FeedError {
+  constructor(message: string) {
+    super(message, 'no_access')
+  }
+}
+
+/** macOS refusing to let this app see a file */
+export const denied = (err: unknown) => ['EPERM', 'EACCES'].includes((err as {code?: string}).code ?? '')
+
+/** A failed database read as words for a person. Never the query, the command or what sqlite printed. */
+export function dbError(err: unknown, db: string, sealed = false): FeedError {
+  const e = err as {stderr?: string; message?: string; code?: string}
+  const msg = String(e.stderr || e.message || err)
+  const name = path.basename(db)
+  if (denied(err) || /authorization denied|unable to open|not authorized|not permitted/i.test(msg)) return new NoAccess(FDA_HINT)
+  if (e.code === 'ETIMEDOUT' || /database is (locked|busy)/i.test(msg)) return new FeedError(`${name} is busy. Try again in a minute.`, 'locked')
+  if (/file is not a database/i.test(msg) && sealed) {
+    return new FeedError('Signal\'s key has changed. Run hwai feed:disconnect signal, then hwai feed:connect signal.', 'key_changed')
+  }
+  if (/no such (table|column)|file is not a database|malformed/i.test(msg)) {
+    return fs.statSync(db, {throwIfNoEntry: false})?.size === 0
+      ? new FeedError(`${name} is empty. Open its app on this Mac once, then try again.`, 'not_set_up')
+      : new FeedError(`${name} is not laid out as hwai expects. Update hwai; if it is up to date, report this.`, 'schema')
+  }
+  return new FeedError(`Could not read ${name}.`)
+}
 
 export function sql(db: string, query: string): Array<Record<string, unknown>> {
   try {
-    const txt = execFileSync(SQLITE, ['-readonly', '-json', db, query], {maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+    // an app writing to its database holds it for a moment: wait, and never for ever
+    const txt = execFileSync(SQLITE, ['-readonly', '-json', '-cmd', '.timeout 5000', db, query],
+      {maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL'})
     return txt.trim() ? JSON.parse(txt) as Array<Record<string, unknown>> : []
   } catch (err) {
-    const e = err as {stderr?: string; message?: string}
-    const msg = String(e.stderr || e.message || err)
-    if (/authorization denied|unable to open|not authorized/i.test(msg)) throw new NoAccess(FDA_HINT)
-    throw err
+    throw dbError(err, db)
   }
 }
 
 export function readable(db: string): string | undefined {
   if (process.platform !== 'darwin') return 'This feed reads a Mac\'s own data: run it on the Mac.'
-  if (!fs.existsSync(db)) return `Nothing to read: ${path.basename(db)} is not on this Mac.`
   try {
+    fs.statSync(db)
     sql(db, 'select 1')
     return undefined
   } catch (err) {
-    return err instanceof NoAccess ? FDA_HINT : String((err as Error).message)
+    if (denied(err)) return FDA_HINT
+    return (err as {code?: string}).code === 'ENOENT' ? `Nothing to read: ${path.basename(db)} is not on this Mac.` : (err as Error).message
   }
+}
+
+// ---------- chats (Messages, Signal) ----------
+/** A database row of a chat: its number (in the order rows arrived), its chat, and whether it is the person's, with words. */
+export interface ChatRow {id: number; chat: string; own: boolean; at: string}
+
+/** Rows read a page at a time: a long history is more than one answer holds. */
+export const PAGE = 20_000
+export function allRows<T extends ChatRow>(after: number, page: (after: number) => T[]): T[] {
+  const out: T[] = []
+  for (;;) {
+    const rows = page(after)
+    for (const r of rows) out.push(r)
+    if (rows.length < PAGE) return out
+    after = rows[rows.length - 1].id
+  }
+}
+
+/**
+ * What a chat feed sends of the rows past its cursor. A chat is sent up to the person's newest message in it, so
+ * an answer goes with what it answers: what others said after it waits until the person writes there again. The
+ * cursor is that newest message, and `earlier` reads what each chat they now wrote in holds before the cursor,
+ * back to their own message before. `from` is where an older version's cursor stood: nothing there is read again.
+ * `limit` counts rows, and never ends before the person's first one, so a pull always gets further.
+ */
+export function chatBatch<T extends ChatRow>(opts: ReadOptions, rows: T[], earlier: (chats: string[], from: number, to: number) => T[]) {
+  const after = opts.cursor.position ?? 0
+  const from = opts.cursor.from ?? after
+  const fresh = opts.limit === undefined ? rows : rows.slice(0, Math.max(opts.limit, rows.findIndex((r) => r.own) + 1))
+  const last = new Map(fresh.filter((r) => r.own).map((r) => [r.chat, r.id]))
+  const position = [...last.values()].reduce((a, b) => Math.max(a, b), 0) || opts.cursor.position
+  const before = last.size && after > from ? earlier([...last.keys()], from, after) : []
+  const send = [...before, ...fresh].filter((r) => r.id <= (last.get(r.chat) ?? 0))
+  const imported_through = fresh.reduce((t, r) => (r.id <= (position ?? 0) && (!t || r.at > t) ? r.at : t), opts.cursor.imported_through)
+  return {send, read: fresh.length, next: {position, imported_through, from}}
 }
 
 const iso = (appleSecs: number) => new Date((appleSecs + APPLE_EPOCH) * 1000).toISOString()
@@ -240,9 +307,8 @@ export const imessage: FeedType = {
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const contacts = readContacts()
-    const after = opts.cursor.position ?? 0
-    const since = !after && opts.since ? Math.floor(toApple(opts.since) * 1e9) : 0
-    const rows = sql(CHAT_DB, `
+    const since = opts.since ? Math.floor(toApple(opts.since) * 1e9) : 0
+    const messages = (with_: string, where: string, tail: string) => sql(CHAT_DB, `${with_}
       select m.ROWID id, m.is_from_me me, m.date d, m.text t,
         case when (m.text is null or m.text = '') and m.attributedBody is not null then hex(m.attributedBody) end ab,
         c.ROWID chat, c.chat_identifier cid, c.display_name dn, c.style st, h.id hid
@@ -250,28 +316,35 @@ export const imessage: FeedType = {
         join chat_message_join cmj on cmj.message_id = m.ROWID
         join chat c on c.ROWID = cmj.chat_id
         left join handle h on h.ROWID = m.handle_id
-      where m.associated_message_type = 0 and m.item_type = 0 and m.ROWID > ${Number(after)} and m.date > ${since}
-      order by m.ROWID${opts.limit ? ` limit ${Number(opts.limit)}` : ''}`)
+      where m.associated_message_type = 0 and m.item_type = 0 and m.date > ${since} and ${where}
+      order by m.ROWID ${tail}`).map((r) => {
+      const text = (r.t ? String(r.t) : (r.ab ? typedstreamText(Buffer.from(String(r.ab), 'hex')) : '') || '').replace(/\uFFFC/g, '').trim()
+      return {id: Number(r.id), chat: String(r.chat), own: Number(r.me) === 1 && !!text, at: iso(appleSecs(Number(r.d))), text,
+        me: Number(r.me) === 1, group: Number(r.st) === 43, cid: String(r.cid ?? ''), dn: String(r.dn || ''), hid: r.hid}
+    })
+    const rows = allRows(opts.cursor.position ?? 0, (x) => messages('', `m.ROWID > ${Number(x)}`, `limit ${PAGE}`))
+    const batch = chatBatch(opts, rows, (chats, from, to) => {
+      const in_ = chats.map(Number).join(',')
+      // the person's message before, in each chat: one with words, or one whose words are only in attributedBody
+      const prev = `with prev as (select j.chat_id chat, max(o.ROWID) id from message o join chat_message_join j on j.message_id = o.ROWID
+        where j.chat_id in (${in_}) and o.ROWID <= ${to} and o.is_from_me = 1 and o.associated_message_type = 0 and o.item_type = 0
+          and case when ifnull(o.text, '') <> '' then replace(o.text, char(65532), '') <> '' else o.attributedBody is not null end
+        group by j.chat_id)`
+      return messages(prev, `c.ROWID in (${in_}) and m.ROWID > ${from} and m.ROWID <= ${to}
+        and m.ROWID > ifnull((select id from prev where prev.chat = c.ROWID), 0)`, '')
+    })
     const chunks = new Map<string, FeedChunk>()
-    let maxId = after
-    let last = opts.cursor.imported_through
     let mine = 0
     let theirs = 0
-    for (const r of rows) {
-      const id = Number(r.id)
-      maxId = Math.max(maxId, id)
-      const at = iso(appleSecs(Number(r.d)))
-      if (!last || at > last) last = at
-      const text = (r.t ? String(r.t) : (r.ab ? typedstreamText(Buffer.from(String(r.ab), 'hex')) : '') || '').replace(/￼/g, '').trim()
+    for (const r of batch.send) {
+      const {id, at, text, me, group} = r
       if (!text) continue
-      const group = Number(r.st) === 43
       const other = group ? null : nameFor(r.cid, contacts)
-      const title = String(r.dn || '') || (group ? 'group chat' : other || String(r.cid || 'someone'))
-      if (excluded(opts, title, String(r.cid ?? ''), other)) continue
+      const title = r.dn || (group ? 'group chat' : other || r.cid || 'someone')
+      if (excluded(opts, title, r.cid, other)) continue
       const key = `imessage:${r.chat}:${at.slice(0, 7)}`
       let c = chunks.get(key)
       if (!c) chunks.set(key, c = {feed: 'imessage', key, title: group ? `group chat: ${title}` : title, medium: 'text message', solo: false, messages: []})
-      const me = Number(r.me) === 1
       if (me) mine++
       else theirs++
       const who = me ? opts.self : speakerLabel(group ? nameFor(r.hid, contacts) : other, group ? 'Someone' : 'Them', opts.self)
@@ -279,7 +352,7 @@ export const imessage: FeedType = {
     }
     // a conversation with nothing of the person's own in this window says nothing about them
     const kept = [...chunks.values()].filter((c) => c.messages.some((m) => m.self))
-    return {chunks: kept, next: {position: maxId, imported_through: last}, counts: {read: rows.length, mine, theirs, conversations: kept.length}}
+    return {chunks: kept, next: batch.next, counts: {read: batch.read, mine, theirs, conversations: kept.length}}
   },
 }
 
@@ -331,11 +404,12 @@ export const notes: FeedType = {
   medium: 'journal entry',
   problem: () => readable(NOTES_DB),
   async read(opts: ReadOptions): Promise<ReadResult> {
-    const after = opts.cursor.imported_through ?? opts.since
-    const since = after ? toApple(after) : 0
+    // the cursor is the newest note's own number, an older one its time cut to a millisecond: the note itself is just past either
+    const cut = opts.cursor.imported_through
+    const since = opts.cursor.position !== undefined ? opts.cursor.position + 1e-6 : cut ? toApple(cut) + 0.001 : opts.since ? toApple(opts.since) : 0
     // locked, shared and deleted notes are never read
     const rows = sql(NOTES_DB, `
-      select n.ZIDENTIFIER uid, n.ZTITLE1 title, n.ZMODIFICATIONDATE1 mod, hex(d.ZDATA) data
+      select n.ZIDENTIFIER uid, n.ZTITLE1 title, printf('%!.20g', n.ZMODIFICATIONDATE1) mod, hex(d.ZDATA) data
       from ZICCLOUDSYNCINGOBJECT n
         join ZICNOTEDATA d on d.Z_PK = n.ZNOTEDATA
         left join ZICCLOUDSYNCINGOBJECT fo on fo.Z_PK = n.ZFOLDER
@@ -345,8 +419,10 @@ export const notes: FeedType = {
       order by n.ZMODIFICATIONDATE1${opts.limit ? ` limit ${Number(opts.limit)}` : ''}`)
     const chunks = new Map<string, FeedChunk>()
     let last = opts.cursor.imported_through
+    let position = opts.cursor.position
     let kept = 0
     for (const r of rows) {
+      position = Math.max(position ?? 0, Number(r.mod))
       const at = iso(Number(r.mod ?? 0))
       if (!last || at > last) last = at
       const text = (noteText(String(r.data)) ?? '').replace(/￼/g, '').replace(/\n{3,}/g, '\n\n').trim()
@@ -359,6 +435,6 @@ export const notes: FeedType = {
       // a note edited again comes back under its own id with its new time: the latest wins downstream
       c.messages.push({id: `notes:${r.uid}:${Math.floor(Number(r.mod ?? 0))}`, at, self: true, who: opts.self, text})
     }
-    return {chunks: [...chunks.values()], next: {imported_through: last}, counts: {read: rows.length, mine: kept, months: chunks.size}}
+    return {chunks: [...chunks.values()], next: {position, imported_through: last}, counts: {read: rows.length, mine: kept, months: chunks.size}}
   },
 }
