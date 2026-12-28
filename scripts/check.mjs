@@ -634,6 +634,33 @@ eq('decision model match ignores case', /decision model/.test(decisionModelError
 eq('chat model passes', decisionModelError('gpt-5.4'), undefined)
 eq('no model passes', decisionModelError(undefined), undefined)
 
+// --- a dropped connection: a read is asked again twice, a write never ----------
+{
+  let drops = 0
+  let calls = 0
+  const srv = http.createServer((req, res) => {
+    calls++
+    if (drops-- > 0) return req.socket.destroy()
+    res.writeHead(200, {'content-type': 'application/json'})
+    res.end('{"ok":true}')
+  })
+  await new Promise((r) => srv.listen(0, r))
+  const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
+  const said = async (fn, n) => {
+    drops = n
+    calls = 0
+    const r = await fn().catch((e) => e.message.slice(0, 15))
+    return [r, calls]
+  }
+  try {
+    eq('dropped read: asked again', await said(() => client.get('/v1/x'), 2), [{ok: true}, 3])
+    eq('dropped three times: said, not a loop', await said(() => client.get('/v1/x'), 9), ['Could not reach', 3])
+    eq('dropped write: never sent twice', await said(() => client.post('/v1/x', {body: {}}), 9), ['Could not reach', 1])
+  } finally {
+    srv.close()
+  }
+}
+
 // --- the per-minute rate limit: one retry after Retry-After, never a loop -----
 const RL = 'Rate limit: 60 requests per minute on the connect plan. Retry in 15s.'
 eq('rate limit: waits the header', rateLimitWait(15, JSON.stringify({detail: RL})), 15)
