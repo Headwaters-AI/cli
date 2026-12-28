@@ -262,6 +262,14 @@ export interface ResponseWithHeaders<T = unknown> {
   headers: Record<string, string>
 }
 
+/** How long to wait before each new try of a read whose connection dropped. */
+const DROP_WAITS_MS = [500, 2000]
+/** Did the connection drop, or never open? Not a name that is wrong, a port that refuses, or a slow answer. */
+export function connectionDropped(err: unknown): boolean {
+  const code = (err as {cause?: {code?: string}})?.cause?.code
+  return ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN'].includes(code ?? '')
+}
+
 export class HwClient {
   private baseUrl: string
   /**
@@ -345,13 +353,21 @@ export class HwClient {
    * gives the caller whatever the second answer is. A 429 for a used
    * allowance is not a rate limit: it lasts until the allowance resets, and is
    * passed straight back.
+   *
+   * A read whose connection dropped is asked again too, twice, after a moment: a
+   * long command (a feed's first sync) makes hundreds, and one drop ended it. A
+   * write is not, since the server may have done it before the connection went.
    */
   private async send(path: string, url: string, init: RequestInit): Promise<Response> {
+    const reads = !init.method || init.method === 'GET'
     const once = async (): Promise<Response> => {
-      try {
-        return await fetch(url, init)
-      } catch (err) {
-        this.wrapNetworkError(err, path)
+      for (let n = 0; ; n++) {
+        try {
+          return await fetch(url, init)
+        } catch (err) {
+          if (!reads || n >= DROP_WAITS_MS.length || !connectionDropped(err)) this.wrapNetworkError(err, path)
+          await new Promise((r) => setTimeout(r, DROP_WAITS_MS[n]))
+        }
       }
     }
 
