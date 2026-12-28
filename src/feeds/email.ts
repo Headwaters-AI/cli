@@ -189,6 +189,8 @@ export interface MailItem {
   address: string
   subject: string
   text: string
+  /** the person's own and new although it is older than what was read through: it reached this computer late */
+  late?: boolean
 }
 
 export const subjectOf = (s: string) => s.replace(/^\s*(?:(?:re|fwd?|aw|sv)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim()
@@ -230,9 +232,9 @@ export function assemble(feed: string, medium: string, items: MailItem[], opts: 
   const byThread = new Map<string, MailItem[]>()
   for (const it of items) byThread.set(it.thread, [...(byThread.get(it.thread) ?? []), it])
   // the person's own new messages across all conversations, oldest first, cut at the limit
-  let fresh = items.filter((it) => it.self && it.ms > floor).sort((a, b) => a.ms - b.ms)
+  let fresh = items.filter((it) => it.self && (it.late || it.ms > floor)).sort((a, b) => a.ms - b.ms)
   if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
-  const boundary = fresh.length ? fresh[fresh.length - 1].ms : after
+  const boundary = Math.max(after, fresh.at(-1)?.ms ?? 0)
   const threads = new Set(fresh.map((it) => it.thread))
   const chunks = new Map<string, FeedChunk>()
   let mine = 0
@@ -240,10 +242,10 @@ export function assemble(feed: string, medium: string, items: MailItem[], opts: 
   let read = 0
   for (const t of threads) {
     const all = (byThread.get(t) ?? []).sort((a, b) => a.ms - b.ms)
-    const wroteBefore = after > 0 && all.some((it) => it.self && it.ms <= after)
+    const wroteBefore = after > 0 && all.some((it) => it.self && !it.late && it.ms <= after)
     const lo = wroteBefore ? after : since
     for (const it of all) {
-      if (it.ms <= lo || it.ms > boundary || !it.text) continue
+      if ((!it.late && it.ms <= lo) || it.ms > boundary || !it.text) continue
       if (opts.exclude.includes(it.address) || opts.exclude.includes(it.sender.toLowerCase()) || opts.exclude.includes(subjectOf(it.subject).toLowerCase())) continue
       read++
       const at = new Date(it.ms).toISOString()

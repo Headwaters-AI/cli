@@ -17,6 +17,8 @@ export interface SearchQuery {
   budgetMs?: number
   /** set by a search that ran out of that time: every message newer than this one was looked at */
   cutAt?: number
+  /** set by a search that met messages with no text on this computer: only their subject was searched */
+  unreadable?: number
 }
 
 export interface SearchHit {

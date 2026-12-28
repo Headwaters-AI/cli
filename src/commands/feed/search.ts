@@ -63,7 +63,8 @@ export default class FeedSearch extends BaseCommand {
     try {
       hits = await t.search(q, 'me')
     } catch (err) {
-      this.error(`${t.title}: ${(err as Error).message}`)
+      // the same error, so its reason goes with it
+      this.error(Object.assign(err as Error, {message: `${t.title}: ${(err as Error).message}`}))
     }
     const conversations = new Set(hits.map((h) => h.conversation.id)).size
     const back = q.cutAt === undefined ? null : new Date(q.cutAt).toISOString()
@@ -76,10 +77,12 @@ export default class FeedSearch extends BaseCommand {
       }
       this.log(`${hits.length} message${hits.length === 1 ? '' : 's'} in ${conversations} conversation${conversations === 1 ? '' : 's'}` +
         `${hits.length >= q.limit ? ` (stopped at --limit ${q.limit})` : ''}.`)
+      if (q.unreadable) this.log(`${q.unreadable} message${q.unreadable === 1 ? ' is' : 's are'} not downloaded on this computer: only the subject was searched.`)
       if (back) this.log(`Looked back to ${localTime(back)}, then stopped after ${BUDGET_MS / 1000} seconds. --until ${day} looks further back.`)
     }
     return {feed: t.id, words, limit: q.limit, since: flags.since ?? null, until: flags.until ?? null, from: q.from ?? null,
       count: hits.length, conversations, more: hits.length >= q.limit || back !== null, searched_back_to: back,
+      ...(q.unreadable ? {unreadable: q.unreadable} : {}),
       ...(back ? {next: `Not every message was looked at. --until ${day} looks further back.`} : {}), matches: hits}
   }
 }

@@ -2,12 +2,13 @@
  * The Apple Mail feed: the mail Mail.app keeps on this Mac (its Envelope Index database and the .emlx
  * files next to it), read where it is and never copied. Needs Full Disk Access, like Messages and Notes.
  * Junk, trash, drafts and bulk mail (lists, notices, no-reply senders) are left out; a conversation is
- * read when the person wrote in it, and a message is theirs when it came from an address they sent from.
+ * read when the person wrote in it, and a message is theirs when it came from one of their addresses: those of
+ * Mail's accounts, and whatever their Sent mailboxes hold.
  */
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import {contactName, readable, sql, speakerLabel} from './apple.js'
+import {contactName, denied, FDA_HINT, FeedError, readable, sql, speakerLabel} from './apple.js'
 import {assemble, parseMessage, shorten, shortId, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
@@ -25,13 +26,42 @@ export function mailRoot(dir = MAIL_DIR): string | undefined {
     return undefined
   }
 }
-const envelope = () => {
-  const r = mailRoot()
-  return r ? path.join(r, 'MailData', 'Envelope Index') : path.join(MAIL_DIR, 'V10', 'MailData', 'Envelope Index')
+const envelope = () => path.join(mailRoot() ?? MAIL_DIR, 'MailData', 'Envelope Index')
+
+/** Why Mail cannot be read, or undefined. A folder macOS keeps from this app is not a missing one. */
+function problem(): string | undefined {
+  try {
+    fs.readdirSync(MAIL_DIR)
+  } catch (err) {
+    if (process.platform === 'darwin' && denied(err)) return FDA_HINT
+  }
+  return readable(envelope())
 }
 
-const SKIP = /^(?:junk(?: mail| e-?mail)?|spam|trash|bin|deleted(?: messages| items)?|drafts?|outbox|sendlater|send later)$/i
-const SENT = /^(?:sent(?: messages| items| mail)?)$/i
+// Mail names these mailboxes in its own language, and Gmail and Exchange in theirs
+const SKIP = new Set(('junk,junk mail,junk e-mail,junk email,spam,trash,bin,deleted,deleted messages,deleted items,draft,drafts,outbox,sendlater,send later,' +
+  // German
+  'papierkorb,gelöscht,gelöschte elemente,gelöschte objekte,entwürfe,werbung,junk-e-mail,spamverdacht,postausgang,' +
+  // French
+  'corbeille,éléments supprimés,messages supprimés,courrier indésirable,indésirables,pourriel,brouillons,boîte d’envoi,' +
+  // Spanish, Italian, Portuguese
+  'papelera,elementos eliminados,mensajes eliminados,correo no deseado,borradores,bandeja de salida,cestino,posta indesiderata,elementi eliminati,bozze,posta in uscita,' +
+  'lixo,lixeira,itens excluídos,itens eliminados,lixo eletrónico,lixo eletrônico,rascunhos,caixa de saída,' +
+  // Dutch
+  'prullenmand,prullenbak,verwijderde items,ongewenste e-mail,ongewenste reclame,reclame,concepten,postvak uit,' +
+  // Swedish, Danish, Norwegian, Finnish
+  'papperskorgen,skräppost,borttaget,borttagna objekt,utkast,utkorgen,papirkurv,søppelpost,uønsket post,slettede elementer,slettet post,kladder,udbakke,utboks,' +
+  'roskakori,roskaposti,poistetut,luonnokset,' +
+  // Polish, Czech, Russian, Turkish
+  'kosz,wiadomości-śmieci,elementy usunięte,wersje robocze,robocze,koš,nevyžádaná pošta,koncepty,' +
+  'корзина,спам,черновики,удаленные,çöp kutusu,taslaklar,gereksiz').split(','))
+const SENT = new Set(('sent,sent messages,sent items,sent mail,' +
+  'gesendet,gesendete elemente,gesendete objekte,envoyés,messages envoyés,éléments envoyés,' +
+  'enviados,elementos enviados,mensajes enviados,inviati,inviata,posta inviata,elementi inviati,' +
+  'itens enviados,mensagens enviadas,e-mails enviados,correio enviado,' +
+  'verzonden,verzonden items,verzonden berichten,verzonden e-mail,' +
+  'skickat,skickade,skickade objekt,sendt,sendt post,sendt e-post,sendte elementer,lähetetyt,' +
+  'wysłane,elementy wysłane,odeslané,odeslaná pošta,отправленные,отправленные письма,gönderilenler,gönderilmiş öğeler,gönderilmiş postalar').split(','))
 
 /** A mailbox url as its path parts: imap://account/Shared%20Folders/x/INBOX -> [account, Shared Folders, x, INBOX]. */
 export function mailboxParts(url: string): string[] {
@@ -44,8 +74,8 @@ export function mailboxParts(url: string): string[] {
   })
 }
 export const mailboxKind = (url: string): 'skip' | 'sent' | 'other' => {
-  const last = mailboxParts(url).at(-1) ?? ''
-  return SKIP.test(last) ? 'skip' : SENT.test(last) ? 'sent' : 'other'
+  const last = (mailboxParts(url).at(-1) ?? '').normalize('NFC').toLowerCase()
+  return SKIP.has(last) ? 'skip' : SENT.has(last) ? 'sent' : 'other'
 }
 
 /** message number -> .emlx path, for one mailbox folder (its own messages, not its sub-mailboxes') */
@@ -91,15 +121,13 @@ function finder(root: string | undefined): (m: Meta) => string | undefined {
       const shelves = names.filter((n) => !n.endsWith('.mbox')).map((n) => path.join(dir, n, 'Data')).filter((d) => fs.existsSync(d))
       boxes.set(dir, box = {shelves, listed: shelves.length ? undefined : emlxIn(dir)})
     }
-    for (const id of [m.id, m.rid]) {
-      if (id == null) continue
-      const listed = box.listed?.get(id)
-      if (listed) return listed
-      for (const name of [`${id}.emlx`, `${id}.partial.emlx`]) {
-        for (const d of box.shelves) {
-          const file = path.join(d, shelfOf(id), name)
-          if (fs.existsSync(file)) return file
-        }
+    // a file is named by the row's own number, never the server's: another message can have that one
+    const listed = box.listed?.get(m.id)
+    if (listed) return listed
+    for (const name of [`${m.id}.emlx`, `${m.id}.partial.emlx`]) {
+      for (const d of box.shelves) {
+        const file = path.join(d, shelfOf(m.id), name)
+        if (fs.existsSync(file)) return file
       }
     }
     return undefined
@@ -113,60 +141,156 @@ export function emlxMessage(buf: Buffer): Buffer {
   return Number.isInteger(n) && n > 0 ? buf.subarray(nl + 1, nl + 1 + n) : buf.subarray(nl + 1)
 }
 
-interface Meta {id: number; conv: number; url: string; addr: string | null; name: string | null; subj: string | null; ms: number; rid: number | null}
+interface Meta {id: number; conv: number; url: string; addr: string | null; name: string | null; subj: string | null; ms: number}
 
-/** Every message the Envelope Index lists that is not deleted. */
-function metasOf(): Meta[] {
+/** Messages the Envelope Index lists and has not deleted, only those `where` holds for: a mailbox can hold hundreds of thousands. */
+function metas(where: string): Meta[] {
   const rows = sql(envelope(), `
     select m.ROWID id, m.conversation_id conv, mb.url url, a.address addr, a.comment name, s.subject subj,
-      coalesce(m.date_received, m.date_sent) d, m.remote_id rid
+      coalesce(m.date_received, m.date_sent) d
     from messages m join mailboxes mb on mb.ROWID = m.mailbox
       left join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject
-    where m.deleted = 0`)
+    where m.deleted = 0 and coalesce(m.date_received, m.date_sent) > 0 and ${where}`)
   return rows.map((r) => ({id: Number(r.id), conv: Number(r.conv), url: String(r.url), addr: r.addr ? String(r.addr).toLowerCase() : null,
-    name: r.name ? String(r.name) : null, subj: r.subj ? String(r.subj) : null, ms: Number(r.d) * 1000, rid: r.rid == null ? null : Number(r.rid)}))
+    name: r.name ? String(r.name) : null, subj: r.subj ? String(r.subj) : null, ms: Number(r.d) * 1000}))
+}
+
+interface Box {id: number; url: string; kind: ReturnType<typeof mailboxKind>}
+const mailboxes = (): Box[] => sql(envelope(), 'select ROWID id, url from mailboxes')
+  .map((r) => ({id: Number(r.id), url: String(r.url), kind: mailboxKind(String(r.url))}))
+
+/**
+ * The accounts Mail has mailboxes for, as macOS keeps them: the first part of a mailbox's url is the account's
+ * identifier. An account may leave its name and address to the one above it. Empty when they cannot be read.
+ */
+export function mailAccounts(boxes: Array<{url: string}> = mailboxes()): Array<{id: string; name: string; address: string}> {
+  const db = process.env.HWAI_ACCOUNTS_DB || path.join(os.homedir(), 'Library/Accounts/Accounts4.sqlite')
+  const ids = new Set(boxes.map((b) => mailboxParts(b.url)[0]))
+  let rows: Array<Record<string, unknown>>
+  try {
+    if (!fs.existsSync(db)) return []
+    rows = sql(db, `select a.ZIDENTIFIER id, a.ZACCOUNTDESCRIPTION name, a.ZUSERNAME user, p.ZACCOUNTDESCRIPTION pname, p.ZUSERNAME puser
+      from ZACCOUNT a left join ZACCOUNT p on p.Z_PK = a.ZPARENTACCOUNT`)
+  } catch {
+    return []
+  }
+  return rows.filter((r) => ids.has(String(r.id))).map((r) => ({id: String(r.id), name: String(r.name || r.pname || ''),
+    address: String([r.user, r.puser].find((u) => String(u ?? '').includes('@')) ?? '').toLowerCase()}))
+}
+
+const list = (ids: number[]) => ids.map(Number).join(',')
+const quoted = (ss: Iterable<string>) => [...ss].map((s) => `'${s.replace(/'/g, "''")}'`).join(',')
+
+/** The person's addresses: their accounts', and whatever their Sent mailboxes hold (an alias). */
+function ownAddresses(boxes: Box[]): Set<string> {
+  const sent = sql(envelope(), `select distinct a.address addr from messages m join addresses a on a.ROWID = m.sender
+    where m.deleted = 0 and m.mailbox in (${list(boxes.filter((b) => b.kind === 'sent').map((b) => b.id))})`)
+  return new Set([...mailAccounts(boxes).map((a) => a.address), ...sent.map((r) => String(r.addr ?? '').toLowerCase())].filter(Boolean))
+}
+
+const skipped = (boxes: Box[]) => `m.mailbox not in (${list(boxes.filter((b) => b.kind === 'skip').map((b) => b.id))})`
+const from = (mine: Set<string>) => `m.sender in (select ROWID from addresses where lower(address) in (${quoted(mine)}))`
+
+/** The message in a file, or undefined when it is not on this Mac or cannot be read. */
+function open(file: string | undefined) {
+  if (!file) return undefined
+  try {
+    return parseMessage(emlxMessage(fs.readFileSync(file)))
+  } catch {
+    return undefined
+  }
 }
 
 /** Messages that match, newest first: the newest are opened first and opening stops at the limit. */
 async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
+  // the clock covers reading the index too
+  const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   const root = mailRoot()
-  const metas = metasOf()
-  const mine = new Set(metas.filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
+  const boxes = mailboxes()
+  const mine = ownAddresses(boxes)
   const f = q.from?.toLowerCase()
-  const wanted = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0 && inRange(q, m.ms) &&
-    (!f || f === 'me' ? true : `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f)) &&
-    (f !== 'me' || (!!m.addr && mine.has(m.addr)))).sort((a, b) => b.ms - a.ms)
+  const date = 'coalesce(m.date_received, m.date_sent)'
+  const where = [skipped(boxes), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
+    ...(q.until === undefined ? [] : [`${date} <= ${Math.floor(q.until / 1000)}`])]
+  const wanted = metas(where.join(' and ')).filter((m) => inRange(q, m.ms) &&
+    (!f || f === 'me' || `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f))).sort((a, b) => b.ms - a.ms)
   const fileOf = finder(root)
   const seen = new Set<string>()
   const hits: SearchHit[] = []
-  const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
+  // a message with no file here is tried by its subject, and is not a second hit beside a copy that has one
+  const whole = new Set<string>()
+  const bare = new Map<SearchHit, string>()
+  let unreadable = 0
   for (const m of wanted) {
     if (Date.now() > stopAt) {
       q.cutAt = m.ms
       break
     }
-    const file = fileOf(m)
-    if (!file) continue
-    let p
-    try {
-      p = parseMessage(emlxMessage(fs.readFileSync(file)))
-    } catch {
-      continue
-    }
-    const subject = p.subject || m.subj || ''
-    if (!hasWords(q.words, subject, p.text)) continue
+    const p = open(fileOf(m))
+    if (!p) unreadable++
+    const subject = p?.subject || m.subj || ''
+    if (!hasWords(q.words, subject, p?.text ?? '')) continue
     // the same message filed in two mailboxes (Archive and Inbox) is one message
-    const uid = p.messageId || `${m.url}:${m.id}`
+    const same = `${m.addr}|${m.ms}|${subject}`
+    const uid = p ? p.messageId || `${m.url}:${m.id}` : same
     if (seen.has(uid)) continue
     seen.add(uid)
     const me = !!m.addr && mine.has(m.addr)
-    const who = me ? self : p.from?.name || m.name || m.addr || 'someone'
-    if (!fromMatches(q.from, me, p.from?.name, p.from?.address, m.name, m.addr)) continue
-    hits.push({feed: 'mail', conversation: {id: String(m.conv), label: subjectOf(subject) || 'email'}, from: who, self: me,
-      at: new Date(m.ms).toISOString(), text: shorten(p.text)})
+    const who = me ? self : p?.from?.name || m.name || m.addr || 'someone'
+    if (!fromMatches(q.from, me, p?.from?.name, p?.from?.address, m.name, m.addr)) continue
+    const hit = {feed: 'mail', conversation: {id: String(m.conv), label: subjectOf(subject) || 'email'}, from: who, self: me,
+      at: new Date(m.ms).toISOString(), text: p ? shorten(p.text) : `${subject} (not downloaded on this Mac)`}
+    if (p) whole.add(same)
+    else bare.set(hit, same)
+    hits.push(hit)
     if (hits.length >= q.limit) break
   }
-  return hits
+  if (unreadable) q.unreadable = unreadable
+  return hits.filter((h) => !whole.has(bare.get(h) ?? ''))
+}
+
+/** A cursor past this is a time (an earlier version's, or a pull that --limit cut); below it, a message's number. */
+const TIME = 1e11
+/** How long after it was written a message of the person's may still reach this Mac and be read. */
+const LATE = 30 * 86_400_000
+
+/**
+ * The person's messages not read yet, by their number in the index: it grows as mail arrives, so one sent from
+ * another device is found however old its date. A copy of a message already read (moved, archived, filed twice)
+ * is not new. `through` is the time of the newest one read.
+ */
+function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
+  const stored = opts.cursor.position
+  const through = opts.cursor.imported_through ? Date.parse(opts.cursor.imported_through) : 0
+  const since = opts.since ? Date.parse(opts.since) : 0
+  const max = (where: string) => Number(sql(envelope(), `select max(m.ROWID) id from messages m where ${where}`)[0]?.id ?? 0)
+  // Mail can rebuild its index and number it afresh: a number past every row is then read as a time
+  const byTime = stored !== undefined && (stored >= TIME || stored > max('1'))
+  const after = byTime ? 0 : stored ?? 0
+  const t = stored !== undefined && stored >= TIME ? stored : through
+  const floor = Math.max(since, byTime ? t : t - LATE)
+  const own = `${skipped(boxes)} and ${from(mine)}`
+  let found = metas(`m.ROWID > ${after} and coalesce(m.date_received, m.date_sent) > ${Math.floor(floor / 1000)} and ${own}`)
+  if (after && found.length) {
+    const sent = 'coalesce(m.date_sent, m.date_received)'
+    const key = (r: Record<string, unknown>) => `${String(r.addr).toLowerCase()}|${r.d}|${r.subj}`
+    const rows = (where: string) => sql(envelope(), `select m.ROWID id, a.address addr, ${sent} d, s.subject subj from messages m
+      join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject where ${where}`)
+    const now = rows(`m.ROWID in (${list(found.map((m) => m.id))})`)
+    const keys = new Map(now.map((r) => [Number(r.id), key(r)]))
+    const had = new Set(rows(`m.ROWID <= ${after} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
+    found = found.filter((m) => !had.has(keys.get(m.id)!))
+  }
+  // --limit takes the oldest newer than what was read through; the late ones always come
+  const late = found.filter((m) => m.ms <= t)
+  const ahead = found.filter((m) => m.ms > t).sort((a, b) => a.ms - b.ms)
+  const take = opts.limit === undefined ? ahead : ahead.slice(0, Math.max(0, opts.limit - late.length))
+  const taken = [...late, ...take]
+  const boundary = taken.reduce((n, m) => Math.max(n, m.ms), t)
+  // cut by --limit, the cursor is the time it got to; else the newest number of theirs there is
+  const newest = max(`m.deleted = 0 and ${own}`)
+  const position = take.length < ahead.length ? boundary : (byTime ? newest : Math.max(newest, after)) || stored
+  return {taken, through: t, boundary, position}
 }
 
 export const mail: FeedType = {
@@ -174,17 +298,17 @@ export const mail: FeedType = {
   title: 'Apple Mail',
   from: 'Mail on this Mac (Apple Mail)',
   medium: 'email',
-  problem: () => readable(envelope()),
+  problem,
   search: searchMail,
   async send(o: Outgoing) {
     let to = o.to
     let subject = o.subject
     if (o.thread) {
-      const metas = metasOf().filter((m) => String(m.conv) === o.thread).sort((a, b) => b.ms - a.ms)
-      if (!metas.length) throw new Error(`No conversation ${o.thread} in Mail.`)
-      const mine = new Set(metasOf().filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
-      to ||= metas.find((m) => m.addr && !mine.has(m.addr))?.addr ?? undefined
-      const s = metas[0].subj ?? ''
+      const thread = /^\d+$/.test(o.thread) ? metas(`m.conversation_id = ${o.thread}`).sort((a, b) => b.ms - a.ms) : []
+      if (!thread.length) throw new Error(`No conversation ${o.thread} in Mail.`)
+      const mine = ownAddresses(mailboxes())
+      to ||= thread.find((m) => m.addr && !mine.has(m.addr))?.addr ?? undefined
+      const s = thread[0].subj ?? ''
       subject ||= /^re:/i.test(s) ? s : `Re: ${s}`
     }
     if (!to) throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
@@ -194,28 +318,29 @@ export const mail: FeedType = {
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const root = mailRoot()
-    const metas = metasOf()
-    // their addresses: whatever they sent from
-    const mine = new Set(metas.filter((m) => mailboxKind(m.url) === 'sent' && m.addr).map((m) => m.addr as string))
-    const usable = metas.filter((m) => mailboxKind(m.url) !== 'skip' && m.ms > 0)
-    const after = opts.cursor.position ?? 0
+    const boxes = mailboxes()
+    const mine = ownAddresses(boxes)
+    if (!mine.size && !boxes.some((b) => b.kind === 'sent')) {
+      throw new FeedError('No Sent mailbox was found in Mail, so your own messages cannot be told apart. Open Mail, check that your ' +
+        'account shows a Sent mailbox, then try again.', 'not_set_up')
+    }
+    const own = newOwn(opts, boxes, mine)
+    const taken = new Map(own.taken.map((m) => [m.id, m]))
     const since = opts.since ? Date.parse(opts.since) : 0
-    let fresh = usable.filter((m) => m.addr && mine.has(m.addr) && m.ms > (after || since)).sort((a, b) => a.ms - b.ms)
-    if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
-    const boundary = fresh.length ? fresh[fresh.length - 1].ms : 0
-    const convs = new Set(fresh.map((m) => m.conv))
     // only the conversations that will be read are opened
+    const convs = list([...new Set(own.taken.map((m) => m.conv))])
+    const thread = metas(`${skipped(boxes)} and m.conversation_id in (${convs})
+      and coalesce(m.date_received, m.date_sent) > ${Math.floor(since / 1000)}
+      and coalesce(m.date_received, m.date_sent) <= ${Math.floor(own.boundary / 1000)}`).filter((m) => m.ms > since).sort((a, b) => a.ms - b.ms)
     const fileOf = finder(root)
     const seen = new Set<string>()
     const items: MailItem[] = []
     let bulk = 0
-    for (const m of usable.filter((x) => convs.has(x.conv) && x.ms > since && x.ms <= boundary).sort((a, b) => a.ms - b.ms)) {
-      const file = fileOf(m)
-      if (!file) continue
-      let p
-      try {
-        p = parseMessage(emlxMessage(fs.readFileSync(file)))
-      } catch {
+    let unreadable = 0
+    for (const m of thread) {
+      const p = open(fileOf(m))
+      if (!p) {
+        if (taken.has(m.id)) unreadable++
         continue
       }
       // the same message filed in two mailboxes (Archive and Inbox) is one message
@@ -227,10 +352,12 @@ export const mail: FeedType = {
         bulk++
         continue
       }
-      items.push({id: `mail:${shortId(uid)}`, thread: String(m.conv), ms: m.ms, self, sender: p.from?.name || m.name || m.addr || '', address: m.addr ?? '',
-        subject: p.subject || m.subj || '', text: p.text})
+      items.push({id: `mail:${shortId(uid)}`, thread: String(m.conv), ms: m.ms, self, late: taken.has(m.id) && m.ms <= own.through,
+        sender: p.from?.name || m.name || m.addr || '', address: m.addr ?? '', subject: p.subject || m.subj || '', text: p.text})
     }
-    const r = assemble('mail', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
-    return {...r, counts: {...r.counts, bulk}}
+    const r = assemble('mail', 'email', items, {...opts, limit: undefined, cursor: {position: own.through || undefined, imported_through: opts.cursor.imported_through}},
+      (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
+    const imported_through = own.boundary ? new Date(own.boundary).toISOString() : opts.cursor.imported_through
+    return {...r, next: {position: own.position, imported_through}, counts: {...r.counts, bulk, unreadable}}
   },
 }
