@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.36
+
+- Fixed: one dropped connection could end a long command, such as a feed's first sync. A read that drops is now asked again, up to twice. A write is never sent twice.
+- Fixed: `feed:search mail` could take minutes on a Mac with a very large mailbox. It now looks for up to 30 seconds, newest first, and says how far back it got (`searched_back_to`). `--from` and `--since` make it quicker, and `--until` looks further back.
+
 ## 0.3.35
 
 - Fixed: two syncs of the same feed at once on one computer both went ahead, and the second failed with "no valid messages: ... already uploaded". Now one runs at a time, and the other says so.
