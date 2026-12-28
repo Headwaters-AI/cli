@@ -12,7 +12,7 @@ import {contactName, denied, FDA_HINT, FeedError, readable, sql, speakerLabel} f
 import {assemble, parseMessage, shorten, shortId, subjectOf, type MailItem} from './email.js'
 import {fromMatches, hasWords, inRange, type SearchHit, type SearchQuery} from './search.js'
 import {MAIL_SEND, osascript} from './osa.js'
-import {sourceUri} from './send.js'
+import {labelOf, sourceUri} from './send.js'
 import type {Outgoing} from './outbox.js'
 import type {FeedAccount, FeedType, ReadOptions, ReadResult} from './types.js'
 
@@ -204,8 +204,12 @@ function chosen(boxes: Box[], accounts: string[] | undefined): Box[] {
   return boxes.map((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id) ? b : {...b, kind: 'skip'})
 }
 
-/** A conversation with a message in any other account is that one's too, and is not among these. */
-function heldBy(accounts: string[]): string[] {
+/**
+ * A conversation with a message in any other account is that one's too, and is not theirs alone. Mail numbers its
+ * conversations itself, on each Mac and again when it rebuilds its index, so the number alone proves nothing: the
+ * part's label must also name the subject and the exact time of a message that is in the conversation now.
+ */
+function heldBy(accounts: string[]): (uri: string, label: string) => boolean | undefined {
   const boxes = mailboxes()
   const of = accountsByPart(boxes)
   const theirs = new Set(boxes.filter((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id)).map((b) => b.id))
@@ -213,7 +217,18 @@ function heldBy(accounts: string[]): string[] {
   for (const r of sql(envelope(), `select distinct m.conversation_id conv, m.mailbox box from messages m where m.deleted = 0 and ${skipped(boxes)}`)) {
     only.set(String(r.conv), (only.get(String(r.conv)) ?? true) && theirs.has(Number(r.box)))
   }
-  return [...only].filter(([, yes]) => yes).map(([conv]) => sourceUri({feed: 'mail', key: `mail:${conv}`}))
+  const convs = new Map([...only].filter(([, yes]) => yes).map(([conv]) => [sourceUri({feed: 'mail', key: `mail:${conv}`}), conv]))
+  const labels = new Map<string, Set<string>>()
+  return (uri, label) => {
+    const conv = convs.get(uri)
+    if (conv === undefined) return false
+    if (!labels.has(conv)) {
+      const ms = metas(`m.conversation_id = ${Number(conv)}`)
+      const titles = new Set(ms.map((m) => subjectOf(m.subj ?? '') || 'email'))
+      labels.set(conv, new Set(ms.flatMap((m) => [...titles].map((t) => labelOf(t, new Date(m.ms).toISOString())))))
+    }
+    return labels.get(conv)!.has(label.replace(/\.txt$/, '')) || undefined
+  }
 }
 
 const list = (ids: number[]) => ids.map(Number).join(',')

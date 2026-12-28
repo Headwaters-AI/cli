@@ -94,8 +94,11 @@ export interface FeedType {
   takesPaths?: boolean
   /** the accounts it can read on this machine, for one that holds several (hwai feed:accounts) */
   accounts?(): FeedAccount[]
-  /** the conversations held only in these of its accounts, as the source_uri their parts are filed under */
-  heldBy?(accounts: string[]): string[]
+  /**
+   * Whether a part filed under `source_uri` with `label` came from a conversation held only in these of its accounts.
+   * `undefined`: its number is one of theirs, and its title or time is not, so it may be another conversation.
+   */
+  heldBy?(accounts: string[]): (sourceUri: string, label: string) => boolean | undefined
   /** it informs goals only: nothing of it is taken as the person's writing (no style, no compile) */
   goalsOnly?: boolean
   /** not a feed itself: one is connected for each of these (GitHub: each repository, github:<owner>/<repo>) */

@@ -121,7 +121,7 @@ await area('mail', async () => {
     db(second, `update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%INBOX%'`)
     db(at('Accounts4.sqlite'), "insert into ZACCOUNT values (4, 'acct2', 'home@example.com', 'Home', null)")
     eq('mail: a second account', mail.accounts().map((a) => a.id), ['home@example.com', ME])
-    eq('mail: a conversation two accounts hold belongs to neither alone', [mail.heldBy([ME]).length, mail.heldBy([ME, 'home@example.com']).length > 0], [0, true])
+    eq('mail: a conversation two accounts hold belongs to neither alone', [mail.heldBy([ME])('mail://1', 'x'), mail.heldBy([ME, 'home@example.com'])('mail://1', 'x')], [false, undefined])
     eq('mail: the one left out is not read', texts(await read(mail, {}, {accounts: [ME]})), ['Yes.'])
   }
   fs.rmSync(at('Accounts4.sqlite'))
@@ -239,12 +239,13 @@ await area('Messages pages', async () => {
 
 await area('Signal search', async () => {
   const {signal} = await dist('feeds/signal.js')
+  const newest = ago(100)
   signalDb([[1, 1, 0, ago(200), 'déjà vu']])
   db(at('Signal', 'sql', 'db.sqlite'), `with recursive n(i) as (select 2 union all select i + 1 from n where i < 7000)
-    insert into messages (rowid, conversationId, type, body, sent_at) select i, '1', 'incoming', 'filler', ${T(ago(100))} from n;`)
+    insert into messages (rowid, conversationId, type, body, sent_at) select i, '1', 'incoming', 'filler', ${T(newest)} from n;`)
   eq('Signal search: past the newest five thousand', (await signal.search({words: ['déjà'], limit: 9}, 'Me')).length, 1)
   const cut = {words: ['déjà'], limit: 9, budgetMs: -1}
-  eq('Signal search: out of time, it says how far back it looked', [(await signal.search(cut, 'Me')).length, cut.cutAt], [0, T(ago(100))])
+  eq('Signal search: out of time, it says how far back it looked', [(await signal.search(cut, 'Me')).length, cut.cutAt], [0, T(newest)])
 })
 
 // ---------- errors ----------
@@ -330,13 +331,18 @@ await area('sessions', async () => {
 })
 
 await area('feed:accounts', async () => {
-  mailbox([{id: 1, box: 'Sent Messages', from: ME, at: ago(3), body: 'One', conv: 7}, {id: 2, box: 'Archive', from: ME, at: ago(2), body: 'Two', conv: 8}])
+  const D = ago(2)
+  mailbox([{id: 1, box: 'Sent Messages', from: ME, at: ago(3), body: 'One', conv: 7}, {id: 2, box: 'Archive', from: ME, at: D, body: 'Two', conv: 8}])
   db(path.join(root, 'MailData', 'Envelope Index'), "update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%Archive%'")
   db(at('Accounts4.sqlite'), `create table ZACCOUNT (Z_PK integer primary key, ZIDENTIFIER text, ZUSERNAME text, ZACCOUNTDESCRIPTION text, ZPARENTACCOUNT int);
     insert into ZACCOUNT values (1, 'acct1', '${ME}', 'Work', null), (2, 'acct2', 'home@example.com', 'Home', null);`)
   let value = {feed: 'mail'}
   const gone = []
-  const docs = [{document_id: 'd7', source_uri: 'mail://7/0001'}, {document_id: 'd8', source_uri: 'mail://8/0001'}, {document_id: 'other', source_uri: 'notes://8/0001'}]
+  const iso = (d) => new Date(T(d)).toISOString()
+  const docs = [{document_id: 'd7', source_uri: 'mail://7/0001', label: `Plans to ${iso(ago(3))}.txt`}, {document_id: 'd8', source_uri: 'mail://8/0001', label: `Plans to ${iso(D)}.txt`},
+    {document_id: 'other', source_uri: 'notes://8/0001', label: `Plans to ${iso(D)}.txt`},
+    // Mail gave the number 8 to another conversation since: another subject, or another time
+    {document_id: 'subject', source_uri: 'mail://8/0003', label: `Holidays to ${iso(D)}.txt`}, {document_id: 'time', source_uri: 'mail://8/0004', label: `Plans to ${iso(ago(9))}.txt`}]
   const srv = http.createServer((req, res) => {
     let body = ''
     req.on('data', (d) => { body += d })
@@ -347,7 +353,7 @@ await area('feed:accounts', async () => {
       if (req.method === 'PATCH') { value = JSON.parse(body).value ?? value; return send({ok: true}) }
       if (url.startsWith('/v1/faces/')) return send({alias: 'me', name: 'Ada', state: 'fs_1'})
       if (url.startsWith('/v1/compile/documents')) return send({data: docs, has_more: false})
-      if (url.startsWith('/v1/compile/threads')) return send({data: [{thread_id: 't8', source_uri: 'mail://8/0002'}], has_more: false})
+      if (url.startsWith('/v1/compile/threads')) return send({data: [{thread_id: 't8', source_uri: 'mail://8/0002', label: `Plans to ${iso(D)}.txt`}], has_more: false})
       return send({data: [{key: 'the Apple Mail feed is up to date', type: 'premise', status: 'verified', ttl_seconds: 86400, value}]})
     })
   })
@@ -362,7 +368,7 @@ await area('feed:accounts', async () => {
   eq('feed:accounts: one left out, and what it had brought', [seen(await run('--remove', 'home@example.com', '--texts')), value.accounts, gone], [[['home@example.com', false, 2], [ME, true, null]], [ME], []])
   eq('feed:accounts: the last one stays', /at least one account/.test(JSON.stringify(await run('--remove', ME))), true)
   const f = await run('--forget', 'home@example.com')
-  eq('feed:accounts: --forget deletes only its own texts', [f.forgot, gone.sort()], [2, ['/v1/compile/documents/d8', '/v1/compile/threads/t8']])
+  eq('feed:accounts: --forget deletes only its own texts, and keeps what it cannot be sure of', [f.forgot, f.unsure, gone.sort()], [2, 2, ['/v1/compile/documents/d8', '/v1/compile/threads/t8']])
   srv.close()
 })
 

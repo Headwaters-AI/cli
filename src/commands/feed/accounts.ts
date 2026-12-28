@@ -61,12 +61,16 @@ export default class FeedAccounts extends BaseCommand {
       // the texts on the face that came only from this account
       const parts = partsOf(client, face.alias)
       const textsOf = async (x: string) => {
-        const held = new Set(t.heldBy?.([x]) ?? [])
-        return (await parts()).filter((p) => held.has(String(p.x.source_uri ?? '').replace(/\/\d+$/, '')))
+        const held = t.heldBy?.([x]) ?? (() => false)
+        const is = (await parts()).map((p) => ({p, yes: held(String(p.x.source_uri ?? '').replace(/\/\d+$/, ''), String(p.x.label ?? ''))}))
+        return {sure: is.filter((y) => y.yes).map((y) => y.p), unsure: is.filter((y) => y.yes === undefined).length}
       }
       let forgot = 0
+      let kept = 0
       for (const x of forget) {
-        for (const p of await textsOf(x)) {
+        const {sure, unsure} = await textsOf(x)
+        kept += unsure
+        for (const p of sure) {
           const id = String((p.solo ? p.x.document_id : p.x.thread_id) ?? p.x.id ?? '')
           await client.delete(`/v1/compile/${p.solo ? 'documents' : 'threads'}/${seg(id)}`)
           forgot++
@@ -74,10 +78,11 @@ export default class FeedAccounts extends BaseCommand {
       }
       const accounts = []
       for (const x of all) {
-        accounts.push({...x, read: reads(x.id), ...(flags.texts && !reads(x.id) ? {texts: forget.includes(x.id) ? 0 : (await textsOf(x.id)).length} : {})})
+        accounts.push({...x, read: reads(x.id), ...(flags.texts && !reads(x.id) ? {texts: forget.includes(x.id) ? 0 : (await textsOf(x.id)).sure.length} : {})})
       }
       if (!this.jsonEnabled()) this.log(accounts.map((x) => `${x.read ? '✓' : ' '} ${x.name}`).join('\n') || `${t.title} has no accounts here.`)
-      return {feed: t.id, face: face.alias, connected: !!s, accounts, added: add, removed: drop, ...(forget.length ? {forgot} : {})}
+      if (kept && !this.jsonEnabled()) this.log(`${kept} text${kept === 1 ? '' : 's'} kept: Mail has renumbered its conversations since, so whose they are is not certain.`)
+      return {feed: t.id, face: face.alias, connected: !!s, accounts, added: add, removed: drop, ...(forget.length ? {forgot, unsure: kept} : {})}
     } catch (err) {
       this.error(err as Error)
     }
