@@ -3,6 +3,7 @@ import {createInterface} from 'node:readline'
 import {Command, Flags, Interfaces, ux} from '@oclif/core'
 import {encode as encodeToon} from '@toon-format/toon'
 import {HwAPIError, HwClient} from './client.js'
+import {reasonOf} from './net.js'
 import {resolveBaseUrl, resolveCredentials} from './config.js'
 import {myUsername} from './me.js'
 import {compileFieldLine, faceArgOwner, serverFaceArg} from './utils.js'
@@ -149,6 +150,9 @@ export abstract class BaseCommand extends Command {
         if (typeof api.details?.estimated_usd === 'number') error.estimated_usd = api.details.estimated_usd
         if (typeof api.details?.balance_usd === 'number') error.balance_usd = api.details.balance_usd
       }
+
+      // a stable `reason` to branch on: the error's own, else what the refused request says
+      Object.assign(error, reasonOf(api), reasonOf(err))
 
       const payload = {error}
       process.stdout.write(

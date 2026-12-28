@@ -1,7 +1,10 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {connectionDropped, reach, whyOf} from './net.js'
 import {ACCESS_PREFIX, refreshSaved, savedTokenStale} from './oauth.js'
+
+export {connectionDropped}
 
 /** This CLI's version, from its own package.json, or undefined when that cannot be read. */
 export const CLI_VERSION: string | undefined = (() => {
@@ -123,11 +126,13 @@ export class HwAPIError extends Error {
   retryAfter?: number
   /** The server's `retryable`, when it said: false means the same request will fail again. */
   retryable?: boolean
+  /** Why it failed, when the status does not say (`network`, `timeout`). */
+  reason?: string
 
   constructor(
     statusCode: number,
     message: string,
-    opts?: {errorCode?: string; fallbackAvailable?: boolean; details?: Record<string, unknown>; retryAfter?: number; retryable?: boolean},
+    opts?: {errorCode?: string; fallbackAvailable?: boolean; details?: Record<string, unknown>; retryAfter?: number; retryable?: boolean; reason?: string},
   ) {
     super(message)
     this.statusCode = statusCode
@@ -136,6 +141,7 @@ export class HwAPIError extends Error {
     this.fallbackAvailable = opts?.fallbackAvailable
     this.details = opts?.details
     this.retryAfter = opts?.retryAfter
+    this.reason = opts?.reason
     this.retryable = opts?.retryable ?? (typeof opts?.details?.retryable === 'boolean' ? opts.details.retryable : undefined)
   }
 }
@@ -262,14 +268,6 @@ export interface ResponseWithHeaders<T = unknown> {
   headers: Record<string, string>
 }
 
-/** How long to wait before each new try of a read whose connection dropped. */
-const DROP_WAITS_MS = [500, 2000]
-/** Did the connection drop, or never open? Not a name that is wrong, a port that refuses, or a slow answer. */
-export function connectionDropped(err: unknown): boolean {
-  const code = (err as {cause?: {code?: string}})?.cause?.code
-  return ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN'].includes(code ?? '')
-}
-
 export class HwClient {
   private baseUrl: string
   /**
@@ -333,14 +331,23 @@ export class HwClient {
   }
 
   private wrapNetworkError(err: unknown, path: string): never {
-    // fetch says only "fetch failed"; the cause says whether the name did not
-    // resolve, the port refused, or the connection timed out.
-    const cause = (err as {cause?: {code?: string; message?: string}})?.cause
-    const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err))
+    const {why, reason} = whyOf(err)
     throw new HwAPIError(
       0,
       `Could not reach ${this.baseUrl} (${why}) for ${path}. Check your network connection, and the base URL in: hwai config:show`,
+      {reason},
     )
+  }
+
+  /** An answer's JSON. A network's sign-in page answers 200 with a web page, and a connection can drop mid-body. */
+  private async json(resp: Response, path: string): Promise<unknown> {
+    try {
+      return await resp.json()
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) this.wrapNetworkError(err, path)
+      throw new HwAPIError(0, `Something other than Headwaters answered for ${path}, such as this network's sign-in page. ` +
+        'Open a web page to sign in to the network, or check the base URL in: hwai config:show', {reason: 'network'})
+    }
   }
 
   /**
@@ -354,22 +361,14 @@ export class HwClient {
    * allowance is not a rate limit: it lasts until the allowance resets, and is
    * passed straight back.
    *
-   * A read whose connection dropped is asked again too, twice, after a moment: a
-   * long command (a feed's first sync) makes hundreds, and one drop ended it. A
-   * write is not, since the server may have done it before the connection went.
+   * A read whose connection dropped, or that a deploy answered 502, 503 or 504, is asked again too, twice,
+   * after a moment: a long command (a feed's first sync) makes hundreds, and one drop ended it. A write is
+   * not, since the server may have done it before the connection went.
    */
-  private async send(path: string, url: string, init: RequestInit): Promise<Response> {
+  private async send(path: string, url: string, init: RequestInit, stream = false): Promise<Response> {
     const reads = !init.method || init.method === 'GET'
-    const once = async (): Promise<Response> => {
-      for (let n = 0; ; n++) {
-        try {
-          return await fetch(url, init)
-        } catch (err) {
-          if (!reads || n >= DROP_WAITS_MS.length || !connectionDropped(err)) this.wrapNetworkError(err, path)
-          await new Promise((r) => setTimeout(r, DROP_WAITS_MS[n]))
-        }
-      }
-    }
+    const once = (): Promise<Response> => reach(url, init, reads ? {statuses: [502, 503, 504], stream} : {again: false, ms: 0})
+      .catch((err: unknown) => this.wrapNetworkError(err, path))
 
     // A device sign-in's access token lasts an hour. Refresh it just before it
     // runs out, and once more if the server refuses it, then ask again.
@@ -458,6 +457,12 @@ export class HwClient {
     // some other server, and an "update the CLI" hint would send people the
     // wrong way.
     const type = resp.headers.get('content-type') ?? ''
+    if (!type.includes('json') && [502, 503, 504].includes(resp.status)) {
+      const error = new HwAPIError(resp.status, `Headwaters is temporarily unavailable (HTTP ${resp.status}). Try again in a moment.`)
+      this.lastError = error
+      return error
+    }
+
     if (!type.includes('json')) {
       const origin = new URL(this.baseUrl).origin
       const error = new HwAPIError(
@@ -513,7 +518,7 @@ export class HwClient {
     const resp = await this.send(path, url, {headers: {...auth}})
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   /**
@@ -531,7 +536,7 @@ export class HwClient {
   /** A streaming GET (server-sent events): the response, its body not yet read. */
   async watch(path: string): Promise<Response> {
     const resp = await this.send(path, this.url(path),
-      {headers: {...this.authHeader(), Accept: 'text/event-stream'}})
+      {headers: {...this.authHeader(), Accept: 'text/event-stream'}}, true)
     if (!resp.ok) throw await this.parseError(resp)
     return resp
   }
@@ -597,7 +602,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   /**
@@ -630,7 +635,7 @@ export class HwClient {
       body: withBody ? JSON.stringify(opts.body ?? {}) : undefined,
     })
     if (resp.ok) {
-      const body = (await resp.json()) as Record<string, unknown>
+      const body = (await this.json(resp, path)) as Record<string, unknown>
       // a model route held open past ~40s has already sent its 200, so a refusal after
       // that arrives as `held_error` ({detail, error: {message, status, ...}}), with
       // X-Headwaters-Held: 1. It is the refusal, with its real status.
@@ -663,7 +668,7 @@ export class HwClient {
     if (!resp.ok) throw await this.parseError(resp)
     const headers: Record<string, string> = {}
     for (const [k, v] of resp.headers.entries()) headers[k] = v
-    const data = await resp.json()
+    const data = await this.json(resp, path)
     return {data, headers}
   }
 
@@ -675,7 +680,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   async put(path: string, opts: {requireJwt?: boolean; body?: unknown} = {}): Promise<unknown> {
@@ -686,7 +691,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   async patch(path: string, opts: {requireJwt?: boolean; body?: unknown} = {}): Promise<unknown> {
@@ -697,7 +702,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   async delete(path: string, opts: {requireJwt?: boolean} = {}): Promise<unknown> {
@@ -749,7 +754,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   async postForm(path: string, formData: FormData, opts: {requireJwt?: boolean} = {}): Promise<unknown> {
@@ -760,7 +765,7 @@ export class HwClient {
     })
 
     if (!resp.ok) throw await this.parseError(resp)
-    return resp.json()
+    return this.json(resp, path)
   }
 
   /**
