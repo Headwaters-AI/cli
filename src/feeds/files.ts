@@ -5,12 +5,12 @@
  * only its new paragraphs and a file that did not change is not read at all (its hash says so).
  *
  * What was seen is kept on this machine, in ~/.headwaters/files/<state>.json (mode 0600): each file's
- * hash and each paragraph's first-seen time. A pull writes it as pending under a new generation, and
- * the next read keeps it only if the feed's cursor reached that generation, so a pull that failed is
- * read again in full. Each changed file is returned as a version to report, which reopens the premises
+ * hash and each paragraph's first-seen time. The feed's cursor is a digest of that. A read that finds
+ * something else writes it as pending under its own digest, and it is kept only once the cursor holds
+ * that digest, so a pull that failed is read again in full. Each changed file is returned as a version to report, which reopens the premises
  * that ref it (POST /v1/sources/report).
  */
-import {execFileSync} from 'node:child_process'
+import {execFileSync, type ExecFileSyncOptionsWithStringEncoding} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -61,8 +61,18 @@ export async function ungrantPaths(client: HwClient, paths: string[]): Promise<v
   for (const p of paths) await dropGrant(client, grantPrefix(p))
 }
 
-/** A file's version: the SHA-256 of its bytes. */
-export const hashOf = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+/** A file's version: the SHA-256 of its bytes, read a piece at a time. */
+export function hashOf(file: string): string {
+  const h = createHash('sha256')
+  const fd = fs.openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(1 << 20)
+    for (let n = fs.readSync(fd, buf); n; n = fs.readSync(fd, buf)) h.update(buf.subarray(0, n))
+  } finally {
+    fs.closeSync(fd)
+  }
+  return h.digest('hex')
+}
 
 const PLAIN = new Set(['.md', '.markdown', '.txt', '.text', '.org', '.rst', '.tex', '.csv'])
 const TEXTUTIL = new Set(['.doc', '.docx', '.rtf', '.rtfd', '.html', '.htm', '.odt', '.webarchive'])
@@ -71,6 +81,10 @@ const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'target', 'vendor', 
 export const MAX_FILES = Number(process.env.HWAI_FILES_MAX || 2000)
 /** text past this many characters of a file is left out */
 const MAX_CHARS = 1_000_000
+/** a larger file is not read at all: it would be held whole in memory */
+const MAX_BYTES = 100 * 1024 * 1024
+/** a converter that has not answered by now is stuck on its file */
+const CONVERT: ExecFileSyncOptionsWithStringEncoding = {encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, killSignal: 'SIGKILL'}
 
 const readable = (f: string) => {
   const e = path.extname(f).toLowerCase()
@@ -83,8 +97,8 @@ export function textOf(file: string): string | undefined {
   const e = path.extname(file).toLowerCase()
   let t: string
   if (PLAIN.has(e)) t = fs.readFileSync(file, 'utf8')
-  else if (TEXTUTIL.has(e)) t = execFileSync('/usr/bin/textutil', ['-convert', 'txt', '-stdout', file], {encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore']})
-  else if (e === '.pdf' && pdftotext()) t = execFileSync(pdftotext()!, ['-q', '-enc', 'UTF-8', file, '-'], {encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore']})
+  else if (TEXTUTIL.has(e)) t = execFileSync('/usr/bin/textutil', ['-convert', 'txt', '-stdout', file], CONVERT)
+  else if (e === '.pdf' && pdftotext()) t = execFileSync(pdftotext()!, ['-q', '-enc', 'UTF-8', file, '-'], CONVERT)
   else return undefined
   return t.slice(0, MAX_CHARS)
 }
@@ -140,12 +154,13 @@ export function filesUnder(p: string): {files: string[]; over: number} {
   return {files, over}
 }
 
-/** What was seen of one file: its hash, and each paragraph's first-seen time by the paragraph's own hash. */
-interface Seen {hash: string; paras: Record<string, string>}
-interface Manifest {generation: number; files: Record<string, Seen>}
+/** What was seen of one file: its hash, each paragraph's first-seen time by the paragraph's own hash, and its size and change time. */
+interface Seen {hash: string; paras: Record<string, string>; size?: number; mtime?: number}
+/** generation: what an earlier version's cursor held instead of a digest */
+interface Manifest {generation?: number; files: Record<string, Seen>}
 // read each time, so a test's HOME is honoured
 const dir = () => path.join(os.homedir(), '.headwaters', 'files')
-const manifestPath = (key: string, pending = false) => path.join(dir(), `${key.replace(/[^\w.-]/g, '_')}${pending ? '.pending' : ''}.json`)
+const safe = (key: string) => key.replace(/[^\w.-]/g, '_')
 function load(file: string): Manifest | undefined {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8')) as Manifest
@@ -159,17 +174,25 @@ function save(file: string, m: Manifest) {
   fs.chmodSync(file, 0o600)
 }
 
-/** The manifest the feed's cursor says was reached: a pending one whose generation the cursor holds is kept. */
-function current(key: string, generation: number): Manifest {
-  const done = load(manifestPath(key))
-  const pending = load(manifestPath(key, true))
-  if (pending && pending.generation === generation) {
-    save(manifestPath(key), pending)
-    fs.rmSync(manifestPath(key, true), {force: true})
-    return pending
-  }
-  if (pending) fs.rmSync(manifestPath(key, true), {force: true})
-  return done && done.generation <= generation ? done : {generation, files: {}}
+/** What a manifest says was sent, as a number the feed's cursor holds: the same files and paragraphs give the same one. */
+function digestOf(m: Manifest): number {
+  const seen = Object.keys(m.files).sort().map((uri) => [uri, m.files[uri]!.hash, Object.entries(m.files[uri]!.paras).sort()])
+  return parseInt(createHash('sha256').update(JSON.stringify(seen)).digest('hex').slice(0, 12), 16)
+}
+
+/** The manifest the feed's cursor says was reached: a pending one the cursor holds is kept, and the others are dropped. */
+function current(key: string, cursor: number | undefined): Manifest {
+  const done = load(path.join(dir(), `${safe(key)}.json`))
+  if (cursor === undefined) return {files: {}}
+  const holds = (m: Manifest | undefined) => !!m && (m.generation === cursor || digestOf(m) === cursor)
+  if (holds(done)) return done!
+  // by digest; an earlier version kept one pending, under no digest
+  const pendings = [`${safe(key)}.${cursor}.pending.json`, `${safe(key)}.pending.json`].map((n) => path.join(dir(), n))
+  const pending = pendings.map(load).find(holds)
+  if (!pending) return done && (done.generation ?? 0) <= cursor ? done : {files: {}}
+  save(path.join(dir(), `${safe(key)}.json`), pending)
+  for (const n of fs.readdirSync(dir())) if (n.startsWith(`${safe(key)}.`) && n.endsWith('pending.json')) fs.rmSync(path.join(dir(), n), {force: true})
+  return pending
 }
 
 const paraHash = (p: string) => createHash('sha256').update(p).digest('hex').slice(0, 16)
@@ -178,10 +201,8 @@ const paraHash = (p: string) => createHash('sha256').update(p).digest('hex').sli
 export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
   const paths = opts.paths ?? []
   const key = opts.key ?? 'files'
-  const generation = opts.cursor.position ?? 0
-  const was = current(key, generation)
-  const now = new Date().toISOString()
-  const next: Manifest = {generation: generation + 1, files: {}}
+  const was = current(key, opts.cursor.position)
+  const next: Manifest = {files: {}}
   const chunks: FeedChunk[] = []
   const versions: Array<{uri: string; version: string}> = []
   let files = 0
@@ -198,16 +219,33 @@ export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
       const uri = fileUri(f)
       if (opts.exclude.some((x) => f.toLowerCase().includes(x))) continue
       files++
+      const old = was.files[uri]
+      // a file that cannot be read now keeps what was seen of it, so it is not sent again when it can
+      const skip = () => {
+        unreadable++
+        if (old) next.files[uri] = old
+      }
+      let st: fs.Stats
       let hash: string
       try {
+        st = fs.statSync(f)
+        // the same size and change time: not opened
+        if (old && old.size === st.size && old.mtime === st.mtimeMs) {
+          next.files[uri] = old
+          continue
+        }
+        if (st.size > MAX_BYTES) {
+          skip()
+          continue
+        }
         hash = hashOf(f)
       } catch {
-        unreadable++
+        skip()
         continue
       }
-      const old = was.files[uri]
+      const stat = {size: st.size, mtime: st.mtimeMs}
       if (old && old.hash === hash) {
-        next.files[uri] = old
+        next.files[uri] = {...old, ...stat}
         continue
       }
       let text: string | undefined
@@ -217,12 +255,12 @@ export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
         text = undefined
       }
       if (text === undefined) {
-        unreadable++
+        skip()
         continue
       }
       changed++
       versions.push({uri, version: hash})
-      const mtime = fs.statSync(f).mtime.toISOString()
+      const mtime = st.mtime.toISOString()
       // a short key the sorting repeats exactly (it drops a "files:" prefix); the file's URI goes with it
       const key = `file-${createHash('sha256').update(uri).digest('hex').slice(0, 12)}`
       const paras: Record<string, string> = {}
@@ -236,15 +274,18 @@ export async function readFiles(opts: ReadOptions): Promise<ReadResult> {
         // only what is new: a paragraph sent before is never sorted, compiled or cited again
         if (!old?.paras[h]) messages.push({id: `${key}.${h.slice(0, 8)}`, at: paras[h]!, self: true, who: opts.self, text: para})
       }
-      next.files[uri] = {hash, paras}
+      next.files[uri] = {hash, paras, ...stat}
       if (messages.length) {
         chunks.push({feed: 'files', key, uri, title: path.basename(f), medium: 'other', solo: true,
           messages: messages.sort((a, b) => a.at.localeCompare(b.at))})
       }
     }
   }
-  save(manifestPath(key, true), next)
-  return {chunks, next: {position: next.generation, imported_through: now}, versions,
+  const position = digestOf(next)
+  // nothing to send: only the sizes and times are new, so it is kept as it is
+  const same = position === opts.cursor.position
+  save(path.join(dir(), same ? `${safe(key)}.json` : `${safe(key)}.${position}.pending.json`), next)
+  return {chunks, next: {position, imported_through: same ? opts.cursor.imported_through : new Date().toISOString()}, versions,
     counts: {read: chunks.reduce((n, c) => n + c.messages.length, 0), mine: chunks.reduce((n, c) => n + c.messages.length, 0), files, changed, unreadable, ...(over ? {over_limit: over} : {})}}
 }
 

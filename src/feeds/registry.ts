@@ -8,7 +8,7 @@ import {github, githubType} from './github.js'
 import {signal} from './signal.js'
 import {asker, readerOf} from './connectors.js'
 import {findHelpers, helperFeed, type Helper} from './helpers.js'
-import type {FeedType} from './types.js'
+import type {FeedAccount, FeedType} from './types.js'
 
 /** The feeds this CLI carries in itself. WhatsApp, Telegram and Calendar are its own helpers (dist/helpers). */
 export const BUILT_IN: FeedType[] = [imessage, notes, mail, gmail, outlook, signal, sessions, files, github]
@@ -58,6 +58,26 @@ export function connectorType(id: string): FeedType | undefined {
       throw new Error(`${name} is read by your agent through its connector, not by hwai: it records what it read with hwai feed:mark ${id}.`)
     },
   }
+}
+
+/** A feed's accounts on this machine, for a listing: none when it holds only one or cannot be read. */
+export function accountsHere(t: FeedType): FeedAccount[] {
+  try {
+    return t.accounts && !t.problem() ? t.accounts() : []
+  } catch {
+    return []
+  }
+}
+
+/** The accounts named, by id: each is given by its address or its name. */
+export function pickAccounts(t: FeedType, names: string[]): string[] {
+  const all = t.accounts?.() ?? []
+  return [...new Set(names.map((n) => {
+    const want = n.trim().toLowerCase()
+    const a = all.find((x) => x.id.toLowerCase() === want) ?? all.find((x) => x.name.toLowerCase() === want)
+    if (!a) throw new Error(`${t.title} has no account "${n}" here. It has: ${all.map((x) => x.id).join(', ') || 'none'}.`)
+    return a.id
+  }))]
 }
 
 export function feedType(id: string): FeedType | undefined {

@@ -115,7 +115,7 @@ const s = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 
 /** Its answer to describe, run once a process. A helper that cannot describe itself shows as a problem. */
 function describe(id: string, cmd: Helper): Described {
-  const r = spawnSync(cmd[0]!, [...cmd.slice(1), 'describe'], {input: '{}', encoding: 'utf8', timeout: 10_000, stdio: ['pipe', 'pipe', 'inherit']})
+  const r = spawnSync(cmd[0]!, [...cmd.slice(1), 'describe'], {input: '{}', encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'inherit']})
   const fallback = {title: id, from: `the helper ${cmd.at(-1)}`, medium: 'text message', can: []}
   if (r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') return {...fallback, problem: `The ${id} feed helper took more than 10s to describe itself.`}
   if (r.error || r.status !== 0) return {...fallback, problem: failure(id, 'describe itself', r.stdout ?? '', r.status).message}
@@ -129,18 +129,26 @@ function describe(id: string, cmd: Helper): Described {
   }
 }
 
+/** an answer past this is not one: it is stopped before it fills the memory */
+const MAX_ANSWER = 256 * 1024 * 1024
+
 /** Run one verb: the request on stdin, the answer parsed from stdout. */
 export function call<T>(id: string, cmd: Helper, verb: string, request: unknown, timeoutMs = 600_000): Promise<T> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd[0]!, [...cmd.slice(1), verb], {stdio: ['pipe', 'pipe', 'inherit']})
     let out = ''
     const timer = setTimeout(() => {
-      child.kill()
+      // one that ignores a polite stop would hold this run open
+      child.kill('SIGKILL')
       reject(new Error(`The ${id} feed helper took more than ${Math.round(timeoutMs / 1000)}s to ${verb}.`))
     }, timeoutMs)
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (d: string) => {
       out += d
+      if (out.length <= MAX_ANSWER) return
+      clearTimeout(timer)
+      child.kill('SIGKILL')
+      reject(new Error(`The ${id} feed helper's answer to ${verb} is too large.`))
     })
     child.on('error', (e) => {
       clearTimeout(timer)

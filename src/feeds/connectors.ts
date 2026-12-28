@@ -130,7 +130,7 @@ const calendarReader: Reader = {
   goalsOnly: true,
   read(ask, opts) {
     const after = opts.cursor.imported_through ? Date.parse(opts.cursor.imported_through) : 0
-    const now = Date.now()
+    const now = opts.now ?? Date.now()
     // whole days, so a read asks for the same calls until the day turns
     const from = `${(opts.since ?? new Date(now - 30 * DAY).toISOString()).slice(0, 10)}T00:00:00`
     const to = `${new Date(now + 365 * DAY).toISOString().slice(0, 10)}T00:00:00`

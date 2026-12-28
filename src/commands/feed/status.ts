@@ -2,7 +2,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connected, faceWithState, GOAL, REFLECTS} from '../../feeds/ledger.js'
 import {folderModeOf, goalsOf, modeOf, trustOf} from '../../feeds/outbox.js'
-import {feedType} from '../../feeds/registry.js'
+import {accountsHere, feedType} from '../../feeds/registry.js'
 
 export default class FeedStatus extends BaseCommand {
   static description = 'The feeds connected to a face: how far each has read, when it last pulled, whether it is up to date, and whether it is disabled. Free.'
@@ -29,6 +29,7 @@ export default class FeedStatus extends BaseCommand {
         counts: f.settings.counts ?? {}, readable_here: t ? !t.problem() : false,
         mode: modeOf(f.settings.feed), goals: goalsOf(f.settings.feed), every_seconds: f.every ?? null,
         trust: t ? trustOf(t) : null, goal: f.settings.goal ?? null,
+        ...(t?.accounts ? {accounts: accountsHere(t).map((x) => ({...x, read: f.settings.accounts?.includes(x.id) ?? true}))} : {}),
         ...(t?.takesPaths ? {folders: (f.settings.paths ?? []).map((p) => ({path: p, mode: folderModeOf(f.settings.feed, p), goals: goalsOf(f.settings.feed, p), trust: trustOf(t, p)}))} : {})}
     })
     const r = await client.stateReply('GET', `/v1/states/${face.stateId}/items`, {params: {key: REFLECTS, format: 'json'}})

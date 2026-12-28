@@ -1,5 +1,6 @@
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
+import {accountsOf} from '../../feeds/ledger.js'
 import {feedIds, feedType} from '../../feeds/registry.js'
 import {type SearchHit, type SearchQuery, wordsOf} from '../../feeds/search.js'
 import {isCalendarDate, localTime} from '../../utils.js'
@@ -33,6 +34,7 @@ export default class FeedSearch extends BaseCommand {
 
   static flags = {
     ...BaseCommand.baseFlags,
+    face: Flags.string({description: 'The face the feed is connected to: only the accounts chosen for it are searched (default: me).', default: 'me'}),
     limit: Flags.integer({description: 'The most messages to return.', default: 20, min: 1}),
     since: Flags.string({description: 'Only messages on or after this date (YYYY-MM-DD, this computer\'s clock).'}),
     until: Flags.string({description: 'Only messages on or before this date (YYYY-MM-DD, this computer\'s clock).'}),
@@ -61,9 +63,11 @@ export default class FeedSearch extends BaseCommand {
     if (problem) this.error(`${t.title}: not readable here. ${problem}`)
     let hits: SearchHit[]
     try {
+      q.accounts = await accountsOf(this.makeClient(flags), flags.face, t)
       hits = await t.search(q, 'me')
     } catch (err) {
-      this.error(`${t.title}: ${(err as Error).message}`)
+      // the same error, so its reason goes with it
+      this.error(Object.assign(err as Error, {message: `${t.title}: ${(err as Error).message}`}))
     }
     const conversations = new Set(hits.map((h) => h.conversation.id)).size
     const back = q.cutAt === undefined ? null : new Date(q.cutAt).toISOString()
@@ -76,10 +80,12 @@ export default class FeedSearch extends BaseCommand {
       }
       this.log(`${hits.length} message${hits.length === 1 ? '' : 's'} in ${conversations} conversation${conversations === 1 ? '' : 's'}` +
         `${hits.length >= q.limit ? ` (stopped at --limit ${q.limit})` : ''}.`)
+      if (q.unreadable) this.log(`${q.unreadable} message${q.unreadable === 1 ? ' is' : 's are'} not downloaded on this computer: only the subject was searched.`)
       if (back) this.log(`Looked back to ${localTime(back)}, then stopped after ${BUDGET_MS / 1000} seconds. --until ${day} looks further back.`)
     }
     return {feed: t.id, words, limit: q.limit, since: flags.since ?? null, until: flags.until ?? null, from: q.from ?? null,
       count: hits.length, conversations, more: hits.length >= q.limit || back !== null, searched_back_to: back,
+      ...(q.unreadable ? {unreadable: q.unreadable} : {}),
       ...(back ? {next: `Not every message was looked at. --until ${day} looks further back.`} : {}), matches: hits}
   }
 }

@@ -2987,6 +2987,22 @@ await decideWithoutTerminal()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- the feeds read on a Mac, each on made-up databases in a temporary HOME ----
+{
+  const r = spawnSync(process.execPath, [new URL('./check-feeds-mac.mjs', import.meta.url).pathname], {encoding: 'utf8'})
+  process.stdout.write(r.stdout)
+  process.stderr.write(r.stderr)
+  eq('Mac feed checks', r.status, 0)
+}
+
+// --- the shared pull and the feeds read online: its own process, so its HOME is its own
+{
+  const r = spawnSync(process.execPath, [new URL('./check-pull.mjs', import.meta.url).pathname], {encoding: 'utf8'})
+  process.stdout.write(r.stdout)
+  process.stderr.write(r.stderr)
+  eq('pull checks', r.status, 0)
+}
+
 // --- #2515: a premise's TTL --------------------------------------------------
 eq('ttl: seconds, none, unset', [ttlOf('3600'), ttlOf('none'), ttlOf(' None '), ttlOf(undefined)], [3600, null, null, undefined])
 eq('ttl: anything else is refused', [() => ttlOf('1h'), () => ttlOf('-5'), () => ttlOf('')].map((f) => { try { f(); return 'ok' } catch { return 'refused' } }), ['refused', 'refused', 'refused'])
@@ -3202,8 +3218,8 @@ async function feedSeries() {
     calls.length = 0
     asked.length = 0
     const next = await sync(chunk(['Ada', 'Old plan.', 0], ['Sam', 'Ok.', 1], ['Ada', 'New plan.', 2]))
-    eq('legacy: found by its exact URI, after an empty ?series=', calls.filter((c) => c.startsWith('GET /v1/compile/threads?')),
-      ['GET /v1/compile/threads?alias=me&series=imessage%3A%2F%2F7%2F2026-12', 'GET /v1/compile/threads?alias=me&source_uri=imessage%3A%2F%2F7%2F2026-12'])
+    eq('legacy: found by its exact URI, in the one list of the face\'s threads', calls.filter((c) => c.startsWith('GET /v1/compile/threads?')),
+      ['GET /v1/compile/threads?alias=me'])
     eq('legacy: the next part is 0001, with a summary of the old thread, and only the new message', [next.source_uri, asked[0]?.input.includes('SELF: Old plan.'),
       rows.at(-1).messages.map((m) => [m.name, m.content])], ['imessage://7/2026-12/0001', true, [[SUMMARY_SPEAKER, 'S1: Ada and Sam planned the trip.'], ['Ada', 'New plan.']]])
     eq('legacy: the old thread is left as it was', rows[0].messages.length, 2)
@@ -3311,7 +3327,7 @@ async function feedDisconnectKeeps() {
 
     r = await run(['feed:connect', 'sessions', '--json'])
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
-    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 172800])  // a premise from before #2581: its TTL of a day was its interval
+    eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 86400])  // the interval the premise holds stays, though the settings given to finish named none
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
   } finally {
     srv.close()

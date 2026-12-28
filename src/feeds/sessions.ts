@@ -149,12 +149,12 @@ export const sessions: FeedType = {
       }
     }
     if (opts.limit && read > opts.limit) {
-      const all = [...chunks.values()].flatMap((c) => c.messages.map((m) => ({c, m}))).sort((a, b) => a.m.at.localeCompare(b.m.at))
-      const keep = new Set(all.slice(0, opts.limit).map((x) => x.m))
-      for (const c of chunks.values()) c.messages = c.messages.filter((m) => keep.has(m))
+      const all = [...chunks.values()].flatMap((c) => c.messages).sort((a, b) => a.at.localeCompare(b.at))
+      // the cursor is a time: every turn of the last moment comes, or the rest of it would be passed over
+      last = all[opts.limit - 1].at
+      for (const c of chunks.values()) c.messages = c.messages.filter((m) => m.at <= last!)
       for (const [k, c] of [...chunks]) if (!c.messages.length) chunks.delete(k)
-      last = all[opts.limit - 1].m.at
-      read = opts.limit
+      read = all.filter((m) => m.at <= last!).length
     }
     return {chunks: [...chunks.values()], next: {imported_through: last}, counts: {read, mine: read, sessions: chunks.size}}
   },

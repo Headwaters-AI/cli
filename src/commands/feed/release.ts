@@ -40,7 +40,8 @@ export default class FeedRelease extends BaseCommand {
       if (!this.jsonEnabled()) this.log(`Sent through ${t.title}.`)
       return {ref: args.ref, feed: t.id, sent: true, id}
     } catch (err) {
-      this.error((err as Error).message)
+      // the error itself, so --json keeps its reason
+      this.error(err as Error)
     }
   }
 }

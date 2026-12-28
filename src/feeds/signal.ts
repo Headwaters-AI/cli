@@ -17,7 +17,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
-import {nameFor, readContacts, speakerLabel} from './apple.js'
+import {failure, MAYBE_SENT} from '../net.js'
+import {allRows, chatBatch, dbError, FeedError, nameFor, PAGE, readContacts, speakerLabel} from './apple.js'
 import {fromMatches, hasWords, type SearchHit, type SearchQuery} from './search.js'
 import type {Outgoing} from './outbox.js'
 import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './types.js'
@@ -25,9 +26,10 @@ import type {FeedChunk, FeedMessage, FeedType, ReadOptions, ReadResult} from './
 const DIR = process.env.HWAI_SIGNAL_DIR || path.join(os.homedir(), 'Library/Application Support/Signal')
 const DB = path.join(DIR, 'sql', 'db.sqlite')
 export const KEY_PATH = path.join(path.dirname(CONFIG_PATH), 'signal.json')
-const SQLCIPHER = ['/opt/homebrew/bin/sqlcipher', '/usr/local/bin/sqlcipher'].find((p) => fs.existsSync(p))
 const brew = (tool: string) => [process.env[`HWAI_${tool.toUpperCase().replace(/-/g, '_')}`], `/opt/homebrew/bin/${tool}`, `/usr/local/bin/${tool}`]
   .find((p): p is string => !!p && fs.existsSync(p))
+
+const SQLCIPHER = brew('sqlcipher')
 
 /** The Signal account signal-cli is linked to on this Mac, or undefined. */
 function linkedAccount(cli: string): string | undefined {
@@ -101,10 +103,15 @@ function storedKey(): string | undefined {
 }
 
 function sql(query: string, key = storedKey()): Array<Record<string, unknown>> {
-  if (!SQLCIPHER) throw new Error('Reading Signal needs sqlcipher: brew install sqlcipher.')
-  if (!key) throw new Error('Signal is not connected: run hwai feed:connect signal.')
-  const out = execFileSync(SQLCIPHER, ['-readonly', DB], {input: `PRAGMA key = "x'${key}'";\n.mode json\n${query};\n`,
-    maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']})
+  if (!SQLCIPHER) throw new FeedError('Reading Signal needs sqlcipher: brew install sqlcipher.', 'not_set_up')
+  if (!key) throw new FeedError('Signal is not connected: run hwai feed:connect signal.', 'not_set_up')
+  let out: string
+  try {
+    out = execFileSync(SQLCIPHER, ['-readonly', DB], {input: `.timeout 5000\nPRAGMA key = "x'${key}'";\n.mode json\n${query};\n`,
+      maxBuffer: 1 << 30, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL'})
+  } catch (err) {
+    throw dbError(err, DB, true)
+  }
   // the key pragma answers "ok" before the rows
   const json = out.slice(out.indexOf('['))
   return out.includes('[') ? JSON.parse(json) as Array<Record<string, unknown>> : []
@@ -153,24 +160,36 @@ function people(): {convs: Map<string, Conv>; byService: Map<string, string>} {
 
 const KINDS = `type in ('incoming', 'outgoing') and body is not null and body <> '' and isViewOnce is not 1`
 
+const SEARCH_PAGE = 5000
 async function searchSignal(q: SearchQuery, self: string): Promise<SearchHit[]> {
   const {convs, byService} = people()
   const like = q.words.filter((w) => /^[\x20-\x7e]+$/.test(w)).map((w) => `body like '%${w.replace(/'/g, "''").replace(/[\\%_]/g, '\\$&')}%' escape '\\'`)
-  const rows = sql(`select conversationId c, type, body, sent_at at, sourceServiceId src from messages where ${KINDS}
-    ${q.since === undefined ? '' : `and sent_at >= ${Math.floor(q.since)}`} ${q.until === undefined ? '' : `and sent_at <= ${Math.floor(q.until)}`}
-    ${like.length ? `and ${like.join(' and ')}` : ''} order by sent_at desc limit 5000`)
+  // newest first, a page at a time, until enough are found or the time is up
+  const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   const hits: SearchHit[] = []
-  for (const r of rows) {
-    const text = String(r.body)
-    if (!hasWords(q.words, text)) continue
-    const c = convs.get(String(r.c))
-    const me = r.type === 'outgoing'
-    const who = me ? self : (c?.group ? byService.get(String(r.src)) : c?.title) || 'someone'
-    if (!fromMatches(q.from, me, who, c?.handle, c?.title)) continue
-    hits.push({feed: 'signal', conversation: {id: String(r.c), label: c?.title ?? 'Signal'}, from: who, self: me, at: new Date(Number(r.at)).toISOString(), text})
-    if (hits.length >= q.limit) break
+  let older = ''
+  for (;;) {
+    const rows = sql(`select rowid id, conversationId c, type, body, sent_at at, sourceServiceId src from messages where ${KINDS} ${older}
+      ${q.since === undefined ? '' : `and sent_at >= ${Math.floor(q.since)}`} ${q.until === undefined ? '' : `and sent_at <= ${Math.floor(q.until)}`}
+      ${like.length ? `and ${like.join(' and ')}` : ''} order by sent_at desc, rowid desc limit ${SEARCH_PAGE}`)
+    for (const r of rows) {
+      const text = String(r.body)
+      if (!hasWords(q.words, text)) continue
+      const c = convs.get(String(r.c))
+      const me = r.type === 'outgoing'
+      const who = me ? self : (c?.group ? byService.get(String(r.src)) : c?.title) || 'someone'
+      if (!fromMatches(q.from, me, who, c?.handle, c?.title)) continue
+      hits.push({feed: 'signal', conversation: {id: String(r.c), label: c?.title ?? 'Signal'}, from: who, self: me, at: new Date(Number(r.at)).toISOString(), text})
+      if (hits.length >= q.limit) return hits
+    }
+    if (rows.length < SEARCH_PAGE) return hits
+    const last = rows[rows.length - 1]
+    if (Date.now() > stopAt) {
+      q.cutAt = Number(last.at)
+      return hits
+    }
+    older = `and (sent_at < ${Number(last.at)} or (sent_at = ${Number(last.at)} and rowid < ${Number(last.id)}))`
   }
-  return hits
 }
 
 /** Open Signal's database key once, with the Keychain (macOS asks), and keep it for later syncs. */
@@ -196,32 +215,36 @@ async function openSignal(): Promise<void> {
 
 async function readSignal(opts: ReadOptions): Promise<ReadResult> {
   const {convs, byService} = people()
-  const after = opts.cursor.position ?? 0
-  const since = !after && opts.since ? Date.parse(opts.since) : 0
-  const rows = sql(`select rowid id, conversationId c, type, body, sent_at at, sourceServiceId src from messages
-    where ${KINDS} and rowid > ${Number(after)} and sent_at > ${since} order by rowid${opts.limit ? ` limit ${Number(opts.limit)}` : ''}`)
+  const since = opts.since ? Date.parse(opts.since) : 0
+  const messages = (with_: string, where: string, tail: string) => sql(`${with_}
+    select rowid id, conversationId c, type, body, sent_at at, sourceServiceId src from messages m
+    where ${KINDS} and sent_at > ${since} and ${where} order by rowid ${tail}`).map((r) => ({id: Number(r.id), chat: String(r.c),
+    own: r.type === 'outgoing', at: new Date(Number(r.at)).toISOString(), body: String(r.body).trim(), src: String(r.src)}))
+  const rows = allRows(opts.cursor.position ?? 0, (x) => messages('', `rowid > ${Number(x)}`, `limit ${PAGE}`))
+  const batch = chatBatch(opts, rows, (chats, from, to) => {
+    const in_ = chats.map((c) => `'${c.replace(/'/g, "''")}'`).join(',')
+    const prev = `with prev as (select conversationId c, max(rowid) id from messages
+      where conversationId in (${in_}) and rowid <= ${to} and type = 'outgoing' and ${KINDS} group by conversationId)`
+    return messages(prev, `conversationId in (${in_}) and rowid > ${from} and rowid <= ${to}
+      and rowid > ifnull((select id from prev where prev.c = m.conversationId), 0)`, '')
+  })
   const chunks = new Map<string, FeedChunk>()
-  let maxId = after
-  let last = opts.cursor.imported_through
   let mine = 0
   let theirs = 0
-  for (const r of rows) {
-    maxId = Math.max(maxId, Number(r.id))
-    const at = new Date(Number(r.at)).toISOString()
-    if (!last || at > last) last = at
-    const c = convs.get(String(r.c)) ?? {title: 'someone', group: false, handle: ''}
+  for (const r of batch.send) {
+    const {at, own: me} = r
+    const c = convs.get(r.chat) ?? {title: 'someone', group: false, handle: ''}
     if ([c.title, c.title.replace(/^group chat: /, ''), c.handle].some((n) => n && opts.exclude.includes(n.toLowerCase()))) continue
-    const key = `signal:${String(r.c)}:${at.slice(0, 7)}`
+    const key = `signal:${r.chat}:${at.slice(0, 7)}`
     let ch = chunks.get(key)
     if (!ch) chunks.set(key, ch = {feed: 'signal', key, title: c.title, medium: 'text message', solo: false, messages: []})
-    const me = r.type === 'outgoing'
     if (me) mine++
     else theirs++
-    const who = me ? opts.self : speakerLabel(c.group ? byService.get(String(r.src)) ?? null : c.title, c.group ? 'Someone' : 'Them', opts.self)
-    ch.messages.push({id: `signal:${String(r.id)}`, at, self: me, who, text: String(r.body).trim()} satisfies FeedMessage)
+    const who = me ? opts.self : speakerLabel(c.group ? byService.get(r.src) ?? null : c.title, c.group ? 'Someone' : 'Them', opts.self)
+    ch.messages.push({id: `signal:${r.id}`, at, self: me, who, text: r.body} satisfies FeedMessage)
   }
   const kept = [...chunks.values()].filter((c) => c.messages.some((m) => m.self))
-  return {chunks: kept, next: {position: maxId, imported_through: last}, counts: {read: rows.length, mine, theirs, conversations: kept.length}}
+  return {chunks: kept, next: batch.next, counts: {read: batch.read, mine, theirs, conversations: kept.length}}
 }
 
 export const signal: FeedType = {
@@ -256,9 +279,14 @@ export const signal: FeedType = {
   // sending goes through signal-cli, run as hwai's own linked device
   async send(o: Outgoing) {
     const {cli, account} = sender()
-    const out = execFileSync(cli, ['-a', account, 'send', '--message-from-stdin', ...recipient(o)],
-      {input: o.body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000})
-    return out.trim().split('\n').pop() || 'sent'
+    try {
+      const out = execFileSync(cli, ['-a', account, 'send', '--message-from-stdin', ...recipient(o)],
+        {input: o.body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 120_000})
+      return out.trim().split('\n').pop() || 'sent'
+    } catch (err) {
+      if ((err as {code?: string}).code === 'ETIMEDOUT') throw failure(MAYBE_SENT, 'timeout')
+      throw err
+    }
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     return readSignal(opts)

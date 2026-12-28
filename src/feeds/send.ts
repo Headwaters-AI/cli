@@ -107,6 +107,8 @@ export interface Previous {
   id: string
   /** it is a document: all of it was the person's own */
   solo: boolean
+  /** uploaded, and its compile never started (staged, or the start failed) */
+  unmade: boolean
   source_uri: string
   /** the summary it opened with, or '' */
   summary: string
@@ -138,40 +140,57 @@ export const entryOf = (solo: boolean, m: {who: string; text: string}) => (solo 
 const lineEntry = (m: ThreadLine) => `${m.name ?? ''}: ${m.content}`
 const lastSegment = (uri: unknown) => String(uri ?? '').slice(String(uri ?? '').lastIndexOf('/') + 1)
 
+export type Part = {x: Record<string, unknown>; solo: boolean}
+
 /**
- * The next segment of a conversation, from the server alone: list the series (`?series=<conversation uri>`)
- * and take the highest number. With none, a thread made by an older CLI under the bare conversation URI
- * (`?source_uri=<conversation uri>`, an exact match: its own series is the URI's parent) counts as segment 0.
- * Both kinds are looked at: a conversation only the person wrote in is a document until somebody answers.
+ * Every part the face holds, listed once for a pull (two calls, made when first needed) and matched by
+ * series here: asking per conversation took four calls each, hundreds on a first sync. A list that says
+ * it is cut short stops the pull, since a part left out could be sent again.
  */
-export async function segmentOf(client: HwClient, alias: string, c: FeedChunk): Promise<Segment> {
+export function partsOf(client: HwClient, alias: string): () => Promise<Part[]> {
+  let all: Promise<Part[]> | undefined
+  return () => (all ??= Promise.all([true, false].map(async (solo) => {
+    const kind = solo ? 'documents' : 'threads'
+    const r = await client.getAll(`/v1/compile/${kind}?${new URLSearchParams({alias})}`)
+    if (r.truncated) throw new Error(`The list of this face's ${kind} came back incomplete, so nothing was sent. Try again later.`)
+    return r.data.map((x) => ({x, solo}))
+  })).then((a) => a.flat()))
+}
+
+/**
+ * The next segment of a conversation, from the server alone: the parts of its series (the URI up to the
+ * last `/`), and the highest number among them. With none, a thread made by an older CLI under the bare
+ * conversation URI (an exact match: its own series is the URI's parent) counts as segment 0. Documents
+ * and threads both count: a conversation only the person wrote in is a document until somebody answers.
+ */
+export async function segmentOf(client: HwClient, alias: string, c: FeedChunk, parts = partsOf(client, alias)): Promise<Segment> {
   const conversation = sourceUri(c)
-  const list = async (params: Record<string, string>) => (await Promise.all([true, false].map(async (solo) =>
-    [await client.get(`/v1/compile/${solo ? 'documents' : 'threads'}`, {params: {alias, ...params}})].flat()
-      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object').map((x) => ({x, solo}))))).flat()
+  const all = await parts()
   let n = 0
-  let last: {x: Record<string, unknown>; solo: boolean} | undefined
-  for (const y of await list({series: conversation})) {
-    const tail = lastSegment(y.x.source_uri)
-    if (/^\d+$/.test(tail) && Number(tail) >= n) [n, last] = [Number(tail), y]
+  let last: Part | undefined
+  for (const y of all) {
+    const uri = String(y.x.source_uri ?? '')
+    const tail = lastSegment(uri)
+    if (uri === `${conversation}/${tail}` && /^\d+$/.test(tail) && Number(tail) >= n) [n, last] = [Number(tail), y]
   }
-  if (!last) last = (await list({source_uri: conversation})).find((y) => y.x.source_uri === conversation)
+  if (!last) last = all.find((y) => y.x.source_uri === conversation)
   const uri = segmentUri(conversation, n + 1)
   if (!last) return {conversation, uri}
   const {x: prev, solo} = last
   const id = String((solo ? prev.document_id : prev.thread_id) ?? prev.id ?? '')
+  const unmade = prev.synced === false && !prev.prepare_status && prev.compilable !== false
   if (solo) {
     const content = typeof prev.content === 'string' ? prev.content
       : String((await client.get(`/v1/compile/documents/${seg(id)}`) as {content?: string}).content ?? '')
     const entries = content.split(DOC_SEPARATOR).map((t) => t.trim()).filter(Boolean)
-    return {conversation, uri, previous: {id, solo, source_uri: String(prev.source_uri), summary: '', through: throughOf(prev.label), entries,
+    return {conversation, uri, previous: {id, solo, unmade, source_uri: String(prev.source_uri), summary: '', through: throughOf(prev.label), entries,
       lines: entries.map((content) => ({role: 'user' as const, content}))}}
   }
   const had = await client.get(`/v1/compile/threads/${seg(id)}`) as {messages?: ThreadLine[]}
-  const all = had.messages ?? []
-  const opens = all[0]?.name === SUMMARY_SPEAKER && all[0]?.role !== 'user'
-  const lines = opens ? all.slice(1) : all
-  return {conversation, uri, previous: {id, solo, source_uri: String(prev.source_uri), summary: opens ? all[0]!.content : '',
+  const held = had.messages ?? []
+  const opens = held[0]?.name === SUMMARY_SPEAKER && held[0]?.role !== 'user'
+  const lines = opens ? held.slice(1) : held
+  return {conversation, uri, previous: {id, solo, unmade, source_uri: String(prev.source_uri), summary: opens ? held[0]!.content : '',
     through: throughOf(prev.label), entries: lines.map(lineEntry), lines}}
 }
 
@@ -249,9 +268,13 @@ export async function compileChunk(client: HwClient, alias: string, self: string
   }
   const id = String((c.solo ? up.document_id : up.thread_id) ?? '')
   if (!id) throw new Error(`the upload of ${name} returned no id`)
-  if (start) await client.post(`/v1/compile/${c.solo ? 'documents' : 'threads'}/${seg(id)}/make`, {})
+  if (start) await startCompile(client, c.solo, id)
   return {key: c.key, title: c.title, id, type: c.solo ? 'document' : 'thread', tokens: tokensOf(text.length), started: start,
     source_uri: segment.uri}
+}
+
+export async function startCompile(client: HwClient, solo: boolean, id: string): Promise<void> {
+  await client.post(`/v1/compile/${solo ? 'documents' : 'threads'}/${seg(id)}/make`, {})
 }
 
 /** The chunks to compile, richest in the person's own words first, within a token ceiling. */

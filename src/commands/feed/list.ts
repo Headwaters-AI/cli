@@ -2,7 +2,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {modeOf, modesFor} from '../../feeds/outbox.js'
 import {connected, faceWithState} from '../../feeds/ledger.js'
-import {COMING, feedTypes} from '../../feeds/registry.js'
+import {accountsHere, COMING, feedTypes} from '../../feeds/registry.js'
 
 export default class FeedList extends BaseCommand {
   static description = 'The kinds of feed this machine can connect to a face, and whether each can be read here now. With --face, also whether each is connected to that face and whether it is disabled.'
@@ -26,7 +26,7 @@ export default class FeedList extends BaseCommand {
       on = new Map((await connected(client, face.stateId)).map((f) => [f.settings.feed, f.disabled]))
     }
     const feeds = feedTypes().map((t) => ({feed: t.id, title: t.title, from: t.from, medium: t.medium, problem: t.problem() ?? null, mode: modeOf(t.id), modes: modesFor(t),
-      ...(t.each ? {each: t.each} : {}),
+      ...(t.each ? {each: t.each} : {}), ...(t.accounts ? {accounts: accountsHere(t)} : {}),
       ...(on ? {connected: on.has(t.id), disabled: on.get(t.id) === true} : {})}))
     const coming = COMING.map((c) => ({feed: c.id, title: c.title, why: c.why}))
     if (!this.jsonEnabled()) {

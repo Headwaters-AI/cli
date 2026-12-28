@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import {CONFIG_PATH} from '../config.js'
+import {answered, type Api, failure, reach, sendOnce, signedIn, whyOf} from '../net.js'
 import {contactName, speakerLabel} from './apple.js'
 import {assemble, subjectOf, type MailItem} from './email.js'
 import {openBrowser, pkce} from './gmail.js'
@@ -52,12 +53,17 @@ export function authUrl(redirect: string, challenge: string, state: string, scop
 }
 
 async function tokenCall(body: Record<string, string>): Promise<Record<string, unknown>> {
-  const res = await fetch(`${LOGIN}/token`, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
-    body: new URLSearchParams({client_id: clientId(), ...body})})
+  const res = await reach(`${LOGIN}/token`, {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({client_id: clientId(), ...body})}, {again: body.grant_type === 'refresh_token'})
+    .catch((err: unknown) => {
+      const {why, reason} = whyOf(err)
+      throw failure(`Could not reach Microsoft (${why}). Check your network connection and try again.`, reason)
+    })
   const j = await res.json().catch(() => ({})) as Record<string, unknown>
   if (!res.ok) {
-    if (j.error === 'invalid_grant' || j.error === 'interaction_required') throw new Error(AGAIN)
-    throw new Error(`Microsoft refused the sign-in (${String(j.error ?? res.status)}).`)
+    if (j.error === 'invalid_grant' || j.error === 'interaction_required') throw failure(AGAIN, 'auth')
+    if (res.status >= 500) throw failure(`Microsoft is temporarily unavailable (${res.status}). Try again in a moment.`, 'upstream')
+    throw failure(`Microsoft refused the sign-in (${String(j.error ?? res.status)}).`, 'auth')
   }
   return j
 }
@@ -104,7 +110,7 @@ async function signInWithBrowser(say: (l: string) => void, write = false): Promi
 /** A fresh access token. Microsoft may hand back a new refresh token each time: it replaces the stored one. */
 async function accessToken(): Promise<string> {
   const s = stored()
-  if (!s) throw new Error('Outlook is not signed in: run hwai feed:connect outlook.')
+  if (!s) throw failure('Outlook is not signed in: run hwai feed:connect outlook.', 'auth')
   const scopes = canWrite(s) ? WRITE_SCOPES : READ_SCOPES
   const t = await tokenCall({grant_type: 'refresh_token', refresh_token: s.refresh_token, scope: scopes.join(' ')})
   if (typeof t.refresh_token === 'string' && t.refresh_token !== s.refresh_token) store({refresh_token: t.refresh_token, scope: String(t.scope ?? s.scope ?? '')})
@@ -114,31 +120,34 @@ async function accessToken(): Promise<string> {
 // ---------- the API, with the backoff Graph asks for ----------
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const RETRY = new Set([429, 500, 502, 503, 504])
+/** the longest wait Graph asks for that is sat out: a longer one is the caller's to keep */
+const MAX_WAIT_S = 60
+const outlookApi = () => signedIn(accessToken, AGAIN)
 
-async function call(token: string, method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Promise<Record<string, unknown>> {
+/** A read is asked again when Graph fails or says wait; a write only when it said wait; a send never. */
+async function call(api: Api, method: string, url: string, body?: unknown, headers: Record<string, string> = {}, send = false): Promise<Record<string, unknown>> {
   for (let a = 0; ; a++) {
-    const res = await fetch(url.startsWith('http') ? url : API + url, {method,
-      headers: {authorization: `Bearer ${token}`, ...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers},
+    const res = await api(url.startsWith('http') ? url : API + url, {method,
+      headers: {...(body === undefined ? {} : {'content-type': 'application/json'}), ...headers},
       ...(body === undefined ? {} : {body: JSON.stringify(body)})})
     if (res.ok) return res.status === 202 || res.status === 204 ? {} : res.json() as Promise<Record<string, unknown>>
-    if (RETRY.has(res.status) && a < 6) {
-      const wait = Number(res.headers.get('retry-after'))
-      await sleep((Number.isFinite(wait) && wait > 0 ? Math.min(wait, 30) : Math.min(2 ** (a + 1), 16)) * 1000)
+    const wait = Number(res.headers.get('retry-after'))
+    const again = !send && RETRY.has(res.status) && (method === 'GET' || res.status === 429)
+    if (again && a < 6 && !(wait > MAX_WAIT_S)) {
+      await sleep((wait > 0 ? wait : Math.min(2 ** (a + 1), 16)) * 1000)
       continue
     }
-    if (res.status === 401) throw new Error(AGAIN)
-    if (res.status === 403) throw new Error('Outlook refused: this sign-in may only read. Run hwai feed:mode outlook drafts to sign in again with drafting.')
-    const why = await res.json().then((b: {error?: {message?: string}}) => b.error?.message, () => undefined)
-    throw new Error(`Outlook answered ${res.status}${why ? `: ${why}` : '.'}`)
+    if (res.status === 403) throw failure('Outlook refused: this sign-in may only read. Run hwai feed:mode outlook drafts to sign in again with drafting.', 'auth', {statusCode: 403})
+    throw await answered('Outlook', res)
   }
 }
 
 /** Every page of a list, following Graph's next links. */
-async function all<T>(token: string, url: string, max = 100_000): Promise<T[]> {
+async function all<T>(api: Api, url: string, max = 100_000): Promise<T[]> {
   const out: T[] = []
   let next: string | undefined = url
   while (next && out.length < max) {
-    const r = await call(token, 'GET', next, undefined, TEXT) as {value?: T[]; '@odata.nextLink'?: string}
+    const r = await call(api, 'GET', next,undefined, TEXT) as {value?: T[]; '@odata.nextLink'?: string}
     out.push(...(r.value ?? []))
     next = r['@odata.nextLink']
   }
@@ -162,48 +171,48 @@ const ms = (m: GMessage) => Date.parse(m.sentDateTime ?? m.receivedDateTime ?? '
 // a notice nobody answers: Outlook has no list header to read here, so the sender tells
 const bulkSender = (a: string) => /(^|[._-])(no-?reply|do-?not-?reply|notifications?|newsletter|mailer-daemon|bounce)[^@]*@/i.test(a)
 
-async function myAddresses(token: string): Promise<Set<string>> {
-  const me = await call(token, 'GET', '/me?$select=mail,userPrincipalName,otherMails') as {mail?: string; userPrincipalName?: string; otherMails?: string[]}
+async function myAddresses(api: Api): Promise<Set<string>> {
+  const me = await call(api, 'GET', '/me?$select=mail,userPrincipalName,otherMails') as {mail?: string; userPrincipalName?: string; otherMails?: string[]}
   return new Set([me.mail, me.userPrincipalName, ...(me.otherMails ?? [])].filter(Boolean).map((a) => String(a).toLowerCase()))
 }
 
-async function conversation(token: string, id: string): Promise<GMessage[]> {
+async function conversation(api: Api, id: string): Promise<GMessage[]> {
   const q = new URLSearchParams({$filter: `conversationId eq '${id.replace(/'/g, "''")}'`, $select: SELECT, $top: '100'})
-  return all<GMessage>(token, `/me/messages?${q}`, 500)
+  return all<GMessage>(api, `/me/messages?${q}`, 500)
 }
 
 // ---------- writing ----------
 const textBody = (content: string) => ({contentType: 'Text', content})
 
 /** A draft in Outlook: a reply in the conversation when it has one, else a new message. Its id. */
-async function makeDraft(token: string, o: Outgoing): Promise<string> {
+async function makeDraft(api: Api, o: Outgoing): Promise<string> {
   if (o.thread) {
-    const me = await myAddresses(token)
-    const msgs = (await conversation(token, o.thread)).filter((m) => !m.isDraft).sort((a, b) => ms(a) - ms(b))
+    const me = await myAddresses(api)
+    const msgs = (await conversation(api, o.thread)).filter((m) => !m.isDraft).sort((a, b) => ms(a) - ms(b))
     const theirs = [...msgs].reverse().find((m) => !me.has(String(m.from?.emailAddress?.address ?? '').toLowerCase())) ?? msgs.at(-1)
     if (!theirs) throw new Error('No such conversation in Outlook.')
-    const d = await call(token, 'POST', `/me/messages/${encodeURIComponent(theirs.id)}/createReply`, {})
+    const d = await call(api, 'POST', `/me/messages/${encodeURIComponent(theirs.id)}/createReply`, {})
     const patch: Record<string, unknown> = {body: textBody(o.body)}
     if (o.to) patch.toRecipients = [{emailAddress: {address: o.to}}]
     if (o.subject) patch.subject = o.subject
-    await call(token, 'PATCH', `/me/messages/${encodeURIComponent(String(d.id))}`, patch)
+    await call(api, 'PATCH', `/me/messages/${encodeURIComponent(String(d.id))}`, patch)
     return String(d.id)
   }
   if (!o.to) throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
   if (!o.to.includes('@')) throw new Error(`Outlook needs an email address, not "${o.to}".`)
-  const d = await call(token, 'POST', '/me/messages', {subject: o.subject ?? '', body: textBody(o.body), toRecipients: [{emailAddress: {address: o.to}}]})
+  const d = await call(api, 'POST', '/me/messages', {subject: o.subject ?? '', body: textBody(o.body), toRecipients: [{emailAddress: {address: o.to}}]})
   return String(d.id)
 }
 
 // ---------- search ----------
 async function searchOutlook(q: SearchQuery, self: string): Promise<SearchHit[]> {
-  const token = await accessToken()
-  const me = await myAddresses(token)
+  const api = await outlookApi()
+  const me = await myAddresses(api)
   const terms = q.words.map((w) => w.replace(/"/g, '')).join(' ')
   const params = new URLSearchParams({$select: SELECT, $top: '50'})
   if (terms) params.set('$search', `"${terms}"`)
   const hits: SearchHit[] = []
-  const msgs = await all<GMessage>(token, `/me/messages?${params}`, 1000)
+  const msgs = await all<GMessage>(api,`/me/messages?${params}`, 1000)
   for (const m of msgs) {
     if (m.isDraft) continue
     const at = ms(m)
@@ -239,24 +248,23 @@ export const outlook: FeedType = {
     await signInWithBrowser((l) => process.stderr.write(`${l}\n`), write === true)
   },
   async send(o: Outgoing) {
-    const token = await accessToken()
-    const id = await makeDraft(token, o)
-    await call(token, 'POST', `/me/messages/${encodeURIComponent(id)}/send`)
+    const api = await outlookApi()
+    const id = await makeDraft(api, o)
+    await sendOnce(() => call(api, 'POST', `/me/messages/${encodeURIComponent(id)}/send`, undefined, {}, true))
     return id
   },
   async draft(o: Outgoing) {
-    const token = await accessToken()
-    return `outlook-draft:${await makeDraft(token, o)}`
+    return `outlook-draft:${await makeDraft(await outlookApi(), o)}`
   },
   async readDraft(id: string) {
-    const token = await accessToken()
-    const d = await call(token, 'GET', `/me/messages/${encodeURIComponent(id)}?$select=subject,body,toRecipients,conversationId,isDraft`, undefined, TEXT) as unknown as GMessage
+    const api = await outlookApi()
+    const d = await call(api,'GET', `/me/messages/${encodeURIComponent(id)}?$select=subject,body,toRecipients,conversationId,isDraft`, undefined, TEXT) as unknown as GMessage
     if (!d.isDraft) throw new Error('No such draft in Outlook: it was sent or deleted.')
     return {to: d.toRecipients?.map((r) => r.emailAddress?.address).filter(Boolean).join(', '), subject: d.subject ?? '', body: d.body?.content ?? '', thread: d.conversationId}
   },
   async sendDraft(id: string) {
-    const token = await accessToken()
-    await call(token, 'POST', `/me/messages/${encodeURIComponent(id)}/send`)
+    const api = await outlookApi()
+    await sendOnce(() => call(api, 'POST', `/me/messages/${encodeURIComponent(id)}/send`, undefined, {}, true))
     return id
   },
   // Microsoft has no call that ends one sign-in: the token is dropped here, and the person can remove the
@@ -269,23 +277,26 @@ export const outlook: FeedType = {
     }
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
-    const token = await accessToken()
-    const me = await myAddresses(token)
+    const api = await outlookApi()
+    const me = await myAddresses(api)
     const after = opts.cursor.position ?? 0
     const since = opts.since ? Date.parse(opts.since) : 0
     const floor = after || since
     // the conversations the person has written in since the floor
     const q = new URLSearchParams({$select: 'id,conversationId,sentDateTime', $top: '200', $orderby: 'sentDateTime asc',
       ...(floor ? {$filter: `sentDateTime gt ${new Date(floor).toISOString()}`} : {})})
-    const sent = await all<GMessage>(token, `/me/mailFolders/sentitems/messages?${q}`)
-    let fresh = sent.filter((m) => ms(m) > floor).sort((a, b) => ms(a) - ms(b))
+    const sent = await all<GMessage>(api,`/me/mailFolders/sentitems/messages?${q}`)
+    const upTo = opts.upTo?.position ?? Infinity
+    let fresh = sent.filter((m) => ms(m) > floor && ms(m) <= upTo).sort((a, b) => ms(a) - ms(b))
     if (opts.limit !== undefined) fresh = fresh.slice(0, opts.limit)
     const convs = [...new Set(fresh.map((m) => m.conversationId))]
+    // nothing newer than the newest sent message read, so the limit is on the sent ones alone
+    const boundary = fresh.length ? ms(fresh.at(-1)!) : 0
     const items: MailItem[] = []
     let bulk = 0
     for (const c of convs) {
-      for (const m of await conversation(token, c)) {
-        if (m.isDraft) continue
+      for (const m of await conversation(api, c)) {
+        if (m.isDraft || ms(m) > boundary) continue
         const addr = String(m.from?.emailAddress?.address ?? '').toLowerCase()
         const self = me.has(addr)
         if (!self && bulkSender(addr)) {
@@ -296,7 +307,7 @@ export const outlook: FeedType = {
           address: addr, subject: m.subject ?? '', text: (m.uniqueBody?.content ?? '').trim()})
       }
     }
-    const res = assemble('outlook', 'email', items, opts, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
+    const res = assemble('outlook', 'email', items, {...opts, limit: undefined}, (it) => it.self ? opts.self : speakerLabel(contactName(it.address) ?? (it.sender.includes('@') ? null : it.sender), 'Someone', opts.self))
     return {...res, counts: {...res.counts, bulk}}
   },
 }
