@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.37
+
+Choose which mail accounts are read, and syncs that lose, repeat or get stuck on nothing.
+
+- New: `feed:accounts mail` lists the accounts Apple Mail has and which are read; `--add` and `--remove` change it, and `feed:connect mail --account <address>` chooses when connecting. An account left out is left out of every sync and of `feed:search`. One added to the Mac after you chose is not read until you add it.
+- New: `feed:accounts mail --texts` counts what an account you left out had already brought in, and `--forget <account>` deletes it from the face.
+- Fixed: a dropped connection, a timeout or a server that is briefly away no longer ends a sync. Reads are asked again; a write is never sent twice.
+- Fixed: Messages and Signal keep a question together with its answer when the two arrive in different syncs, and a long history is read whole.
+- Fixed: Mail could take the text of another message for one that is not downloaded. Mail that reaches the Mac late is now read, and Sent, Trash and Junk are known in more languages.
+- Fixed: Gmail and Outlook skip nothing when they ask us to slow down, and never send a message twice.
+- Fixed: Files loses nothing you change while it is being read, and does not open files that did not change.
+- Fixed: settings you change while a sync runs are kept.
+- Changed: with `--json`, a command that fails says why in `reason`, so a program can tell a sign-in that ended from a connection that dropped.
+
 ## 0.3.36
 
 - Fixed: one dropped connection could end a long command, such as a feed's first sync. A read that drops is now asked again, up to twice. A write is never sent twice.
