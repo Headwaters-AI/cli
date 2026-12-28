@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.38
+
+Choose which calendars are read, and a mail sync that one empty message no longer stops.
+
+- New: `feed:accounts` lists the calendars of Apple Calendar and Google Calendar and which are read; `--add` and `--remove` change it.
+- Fixed: one forwarded or empty message of yours could make every Apple Mail, Gmail or Outlook sync answer "stale" when your agent sorts it.
+- Fixed: `--exclude <contact>` on a mail feed leaves out the whole conversation. Before, what you wrote to them was still read.
+- Fixed: the Sent folder of a shared mailbox is no longer taken for yours, and Drafts, Trash and Junk are known in more languages, among them Japanese, Chinese, Korean, Hebrew and Greek.
+- Fixed: `feed:search` for a face that does not have the feed is refused. Before, it searched every account.
+- Fixed: `feed:pull --all` answers for every feed, also when one of them is held by another computer, and says who holds it and until when.
+- Fixed: `feed:connect` on a connected feed keeps its window.
+- Fixed: `feed:release` never sends a draft a second time when a send is cut off.
+
 ## 0.3.37
 
 Choose which mail accounts are read, and syncs that lose, repeat or get stuck on nothing.
