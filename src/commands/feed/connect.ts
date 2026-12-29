@@ -2,7 +2,7 @@ import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {connect, faceWithState, feedKey, parseEvery, premise, settingsOf, SYNC_MAX, SYNC_MIN} from '../../feeds/ledger.js'
 import {type Mode, MODES, modeOf, modesFor, setFolderMode, setGoals, setMode, TRUST, type Trust, trustParts} from '../../feeds/outbox.js'
-import {CONNECTOR_RE, feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
+import {choose, CONNECTOR_RE, feedIds, feedType, pickAccounts} from '../../feeds/registry.js'
 import {GITHUB_RE, repository} from '../../feeds/github.js'
 import {grantPaths, normalPaths} from '../../feeds/files.js'
 import type {FeedSettings} from '../../feeds/types.js'
@@ -105,7 +105,7 @@ export default class FeedConnect extends BaseCommand {
     let accounts = was?.accounts
     if (flags.account?.length) {
       try {
-        accounts = pickAccounts(t, flags.account)
+        accounts = choose(t.accounts!(), [], pickAccounts(t, flags.account))
       } catch (err) {
         this.error((err as Error).message)
       }

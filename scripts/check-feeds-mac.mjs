@@ -62,12 +62,14 @@ const BOXES = {INBOX: 1, 'Sent Messages': 2, Junk: 3, Archive: 4}
 function mailbox(rows, boxes = BOXES) {
   fs.rmSync(at('Mail'), {recursive: true, force: true})
   fs.mkdirSync(path.join(root, 'MailData'), {recursive: true})
-  const people = [...new Set(rows.map((r) => r.from))]
+  const people = [...new Set(rows.flatMap((r) => [r.from, ...(r.to ?? [])]))]
   db(path.join(root, 'MailData', 'Envelope Index'), `
     create table messages (ROWID integer primary key, conversation_id int, mailbox int, sender int, subject int, date_received int, date_sent int, remote_id int, deleted int default 0);
     create table mailboxes (ROWID integer primary key, url text);
     create table addresses (ROWID integer primary key, address text, comment text);
     create table subjects (ROWID integer primary key, subject text);
+    create table recipients (ROWID integer primary key, message int, address int, type int, position int);
+    ${rows.flatMap((r) => (r.to ?? []).map((t) => `insert into recipients (message, address) values (${r.id}, ${people.indexOf(t) + 1});`)).join('')}
     ${Object.entries(boxes).map(([name, id]) => `insert into mailboxes values (${id}, ${q(`imap://acct1/${encodeURIComponent(name)}`)});`).join('')}
     ${people.map((p, i) => `insert into addresses values (${i + 1}, ${q(p)}, ${q(p.split('@')[0])});`).join('')}
     ${rows.map((r) => `insert or ignore into subjects (subject) select ${q(r.subject ?? 'Plans')} where not exists (select 1 from subjects where subject = ${q(r.subject ?? 'Plans')});
@@ -113,7 +115,7 @@ await area('mail', async () => {
   eq('mail: the accounts Mail has mailboxes for, named by the one above them', mailAccounts(), [{id: 'acct1', name: 'Work', address: ME}])
   eq('mail: their addresses tell their messages apart', texts(await read(mail)), ['Lunch?', 'Yes.'])
   // which accounts are read
-  eq('mail: its accounts, as a person chooses them', mail.accounts(), [{id: ME, name: `Work (${ME})`}])
+  eq('mail: its accounts, as a person chooses them', mail.accounts(), [{id: ME, name: `Work ${ME}`, sole: `${ME}/${ME}`}])
   eq('mail: the account chosen is read, and searched', [texts(await read(mail, {}, {accounts: [ME]})), (await mail.search({words: ['yes'], limit: 9, accounts: [ME]}, 'Me')).length], [['Lunch?', 'Yes.'], 1])
   const none = {accounts: ['gone@example.com']}
   eq('mail: with none of those chosen here, nothing is read, never all', [await read(mail, {}, none).then(texts, (e) => e.reason),
@@ -131,6 +133,70 @@ await area('mail', async () => {
       [held('mail://1', `Plans to ${when}.txt`), held('mail://1', `Holidays to ${when}.txt`), held('mail://1', 'Plans to 2020-01-01T00:00:00.000Z.txt'), held('mail://2', `Plans to ${when}.txt`)], [true, undefined, undefined, false])
     eq('mail: the one left out is not read', texts(await read(mail, {}, {accounts: [ME]})), ['Yes.'])
   }
+  // an account that writes from two addresses
+  const HELP = 'help@example.com'
+  const HELP_ID = `${ME}/${HELP}`
+  const rows = [
+    {id: 1, box: 'INBOX', from: BEN, to: [HELP], at: ago(9), body: 'It broke', conv: 1}, {id: 2, box: 'Sent Messages', from: HELP, to: [BEN], at: ago(8), body: 'Fixed', conv: 1},
+    {id: 3, box: 'INBOX', from: BEN, to: [ME], at: ago(7), body: 'Lunch?', conv: 2}, {id: 4, box: 'Sent Messages', from: ME, to: [BEN], at: ago(6), body: 'Yes.', conv: 2},
+    {id: 5, box: 'INBOX', from: BEN, to: [HELP], at: ago(5), body: 'Are you there?', conv: 3}, {id: 6, box: 'Sent Messages', from: ME, to: [BEN], at: ago(4), body: 'I am.', conv: 3},
+    {id: 7, box: 'INBOX', from: BEN, to: ['list@example.com'], at: ago(3), body: 'To the list', conv: 4}, {id: 8, box: 'INBOX', from: BEN, to: [HELP], at: ago(2), body: 'Broken again', conv: 5}]
+  mailbox(rows)
+  fs.rmSync(at('Accounts4.sqlite'))
+  db(at('Accounts4.sqlite'), `create table ZACCOUNT (Z_PK integer primary key, ZIDENTIFIER text, ZUSERNAME text, ZACCOUNTDESCRIPTION text, ZPARENTACCOUNT int);
+    insert into ZACCOUNT values (1, 'acct1', '${ME}', 'Work', null);`)
+  eq('mail: an account that writes from several addresses is followed by them, its own first', mail.accounts(),
+    [{id: ME, name: 'Work'}, {id: `${ME}/${ME}`, name: ME, in: ME}, {id: HELP_ID, name: HELP, in: ME}])
+  const only = {accounts: [ME, `${ME}/${ME}`]}
+  const found = async (o) => (await mail.search({words: [], limit: 9, ...o}, 'Me')).map((h) => h.conversation.id).filter((x, i, a) => a.indexOf(x) === i).sort()
+  eq('mail: chosen as a whole, all its addresses are read', texts(await read(mail, {}, {accounts: [ME]})).length, 6)
+  eq('mail: a conversation of an address left out is not read, but one answered from another is', texts(await read(mail, {}, only)), ['Lunch?', 'Yes.', 'Are you there?', 'I am.'])
+  eq('mail: ...nor searched; what names none of the addresses still is', [await found(only), await found({accounts: [ME]})], [['2', '3', '4'], ['1', '2', '3', '4', '5']])
+  eq('mail: none of the addresses chosen is here: nothing of the account is theirs to read', texts(await read(mail, {}, {accounts: [ME, `${ME}/gone@example.com`]})), [])
+  // the next pull goes on from there, and a choice made since is read from then on
+  const cur = after({}, await read(mail, {}, only))
+  mailbox([...rows, {id: 9, box: 'Sent Messages', from: HELP, to: [BEN], at: ago(1), body: 'Mended', conv: 5}])
+  eq('mail: written from the one left out: nothing new', [texts(await read(mail, cur, only)), texts(await read(mail, cur, {accounts: [ME]})).includes('Mended')], [[], true])
+  const label = (r, conv) => r.chunks.find((x) => x.messages.some((m) => m.text === conv)).messages.at(-1).at
+  const full = await read(mail, {}, {accounts: [ME]})
+  const part = (id, conv) => mail.heldBy([id])(`mail://${conv[0]}`, `Plans to ${label(full, conv[1])}.txt`)
+  eq('mail: the texts of an address are those of its conversations alone', [part(HELP_ID, [1, 'Fixed']), part(HELP_ID, [2, 'Yes.']), part(HELP_ID, [3, 'I am.']), part(ME, [1, 'Fixed'])], [true, false, false, true])
+  // an earlier Mail's names for who a message went to, and an index without them
+  const index = path.join(root, 'MailData', 'Envelope Index')
+  db(index, 'alter table recipients rename column message to message_id; alter table recipients rename column address to address_id;')
+  eq('mail: the same in an index laid out as earlier', await found(only), ['2', '3', '4'])
+  db(index, 'alter table recipients rename column message_id to other;')
+  eq('mail: with nobody it went to on record, an address left out is refused, never guessed', [await read(mail, {}, only).then(texts, (e) => [e.reason, /whole accounts/.test(e.message)]), await found(only).catch((e) => e.reason)], [['not_set_up', true], 'not_set_up'])
+  eq('mail: ...no address is offered, and whole accounts are read', [mail.accounts(), texts(await read(mail, {}, {accounts: [ME]})).length], [[{id: ME, name: 'Work'}], 8])
+
+  // mail to the address left out that landed in another account that is read
+  const HOME = 'home@example.com'
+  const two = [...rows, {id: 20, box: 'Archive', from: BEN, to: [HELP], at: ago(12), body: 'Forwarded to home', conv: 20}, {id: 21, box: 'Home sent', from: HOME, to: [BEN], at: ago(11), body: 'From home', conv: 21},
+    {id: 22, box: 'Archive', from: BEN, to: [HELP, HOME], at: ago(11), body: 'To both', conv: 22}, {id: 23, box: 'Home sent', from: HOME, to: [BEN], at: ago(10), body: 'Answered from home', conv: 22},
+    {id: 24, box: 'Archive', from: BEN, to: [HELP], at: ago(10), body: 'In no conversation', conv: 0}, {id: 25, box: 'Archive', from: BEN, to: [HOME], at: ago(10), body: 'For home', conv: 0}]
+  const lay = (all) => {
+    mailbox(all, {...BOXES, 'Home sent': 5})
+    db(index, `update mailboxes set url = 'imap://acct2/' || case ROWID when 4 then 'INBOX' else 'Sent%20Messages' end where ROWID in (4, 5)`)
+    fs.mkdirSync(path.join(root, 'acct2'), {recursive: true})
+    fs.renameSync(path.join(root, 'acct1', 'Archive.mbox'), path.join(root, 'acct2', 'INBOX.mbox'))
+    fs.renameSync(path.join(root, 'acct1', 'Home sent.mbox'), path.join(root, 'acct2', 'Sent Messages.mbox'))
+  }
+  lay(two)
+  db(at('Accounts4.sqlite'), `insert into ZACCOUNT values (2, 'acct2', '${HOME}', 'Home', null);`)
+  const both = {accounts: [ME, `${ME}/${ME}`, HOME, `${HOME}/${HOME}`]}
+  const of = async (o) => { const t = JSON.stringify(await mail.search({words: [], limit: 99, ...o}, 'Me')); return ['Forwarded to home', 'From home', 'To both', 'In no conversation', 'For home', 'It broke', 'Lunch?'].filter((x) => t.includes(x)) }
+  eq('mail: mail to an address left out is hidden in every account, but not what was answered from another address', await of(both), ['From home', 'To both', 'For home', 'Lunch?'])
+  lay([...two, {id: 40, box: 'INBOX', from: BEN, to: [HELP], at: ago(9), body: 'Kept out', conv: 40}, {id: 41, box: 'INBOX', from: HOME, to: [HELP], at: ago(8), body: 'From the account left out', conv: 40}])
+  const kept = async (o) => JSON.stringify(await mail.search({words: [], limit: 99, ...o}, 'Me')).includes('Kept out')
+  eq('mail: an answer from an account left out keeps nothing readable', [await kept(only), await kept(both)], [false, true])
+  lay(two)
+  eq('mail: with it ticked again, all of it is there', (await of({accounts: [ME, HOME]})).length, 7)
+  eq('mail: the texts of an address count what landed in another account', [mail.heldBy([HELP_ID])('mail://20', 'x'), mail.heldBy([HELP_ID])('mail://22', 'x'), mail.heldBy([HELP_ID])('mail://1', 'x')], [undefined, false, undefined])
+  // an address both accounts write from, left out of one of them only
+  lay([...two, {id: 30, box: 'Home sent', from: HELP, to: [BEN], at: ago(9), body: 'Helped from home', conv: 30}])
+  const shared = {accounts: [ME, `${ME}/${ME}`, HOME, `${HOME}/${HOME}`, `${HOME}/${HELP}`]}
+  eq('mail: an address read in one account and left out of another is hidden in the other only', await of(shared), ['Forwarded to home', 'From home', 'To both', 'In no conversation', 'For home', 'Lunch?'])
+
   fs.rmSync(at('Accounts4.sqlite'))
   db(at('Accounts4.sqlite'), 'create table ZACCOUNT (Z_PK integer primary key);')
   eq('mail: accounts laid out otherwise are none', mailAccounts(), [])
@@ -337,6 +403,20 @@ await area('sessions', async () => {
   eq('sessions: a limit never stops between two turns of one moment', [...texts(r1), ...texts(r2)], ['first', 'second', 'third'])
 })
 
+// after Signal's: the registry loads every feed, and Signal finds its sqlcipher as it loads
+await area('choosing accounts', async () => {
+  const {choose, isRead} = await dist('feeds/registry.js')
+  const tree = [{id: 'w', name: 'Work'}, {id: 'w/a', name: 'a', in: 'w'}, {id: 'w/b', name: 'b', in: 'w'}, {id: 'h', name: 'Home', sole: 'h/h'}]
+  const reading = (c) => tree.filter((x) => isRead(tree, c, x.id)).map((x) => x.id).join(' ')
+  eq('choosing: one address off, then on again', [choose(tree, undefined, [], ['w/b']), choose(tree, ['w'], [], ['w/b']), choose(tree, ['w', 'w/a'], ['w/b'])], [['w', 'w/a', 'h', 'h/h'], ['w', 'w/a'], ['w', 'w/a', 'w/b']])
+  eq('choosing: the account goes with its last address, and comes back whole or with one', [choose(tree, ['w', 'w/a', 'h'], [], ['w/a']), choose(tree, ['h', 'h/h'], ['w']), choose(tree, ['h', 'h/h'], ['w/b'])], [['h', 'h/h'], ['h', 'h/h', 'w', 'w/a', 'w/b'], ['h', 'h/h', 'w', 'w/b']])
+  eq('choosing: an account named with some of its addresses is those', [choose(tree, [], ['w', 'w/a', 'h']), choose(tree, ['w', 'w/a', 'h', 'h/h'], [], ['w'])], [['w', 'w/a', 'h', 'h/h'], ['h', 'h/h']])
+  eq('choosing: what each choice reads', [reading(undefined), reading(['w']), reading(['w', 'w/b']), reading(['h']), reading(['w/a'])], ['w w/a w/b h', 'w w/a w/b', 'w w/b', 'h', ''])
+  eq('choosing: an account taken back whole forgets an address that is gone', choose([{id: 'w', name: 'Work'}], ['w', 'w/gone'], ['w']), ['w'])
+  const later = [...tree.slice(0, 3), {id: 'h', name: 'Home'}, {id: 'h/h', name: 'h', in: 'h'}, {id: 'h/new', name: 'new', in: 'h'}]
+  eq('choosing: a second address found later is not read by itself', [isRead(later, ['h', 'h/h'], 'h/h'), isRead(later, ['h', 'h/h'], 'h/new')], [true, false])
+})
+
 // a connector's accounts come from the harness that holds it, so this one runs anywhere
 await area('feed:accounts, calendars', async () => {
   const id = 'connector:claude_ai_Google_Calendar'
@@ -404,8 +484,8 @@ if (process.platform === 'darwin') await area('feed:accounts', async () => {
   })
   const seen = (r) => r.accounts?.map((a) => [a.id, a.read, a.texts ?? null]) ?? r
   eq('feed:accounts: every account is read until one is left out', seen(await run()), [['home@example.com', true, null], [ME, true, null]])
-  eq('feed:accounts: the texts of one still read are not deleted', [/still read/.test(JSON.stringify(await run('--forget', 'Home (home@example.com)'))), gone], [true, []])
-  eq('feed:accounts: one left out, and what it had brought', [seen(await run('--remove', 'home@example.com', '--texts')), value.accounts, gone], [[['home@example.com', false, 2], [ME, true, null]], [ME], []])
+  eq('feed:accounts: the texts of one still read are not deleted', [/still read/.test(JSON.stringify(await run('--forget', 'Home home@example.com'))), gone], [true, []])
+  eq('feed:accounts: one left out, and what it had brought', [seen(await run('--remove', 'home@example.com', '--texts')), value.accounts, gone], [[['home@example.com', false, 2], [ME, true, null]], [ME, `${ME}/${ME}`], []])
   eq('feed:accounts: the last one stays', /at least one account/.test(JSON.stringify(await run('--remove', ME))), true)
   const f = await run('--forget', 'home@example.com')
   eq('feed:accounts: --forget deletes only its own texts, and keeps what it cannot be sure of', [f.forgot, f.unsure, gone.sort()], [2, 2, ['/v1/compile/documents/d8', '/v1/compile/threads/t8']])

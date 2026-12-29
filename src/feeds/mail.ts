@@ -198,11 +198,37 @@ const LOCAL = 'On My Mac'
 
 /** Each account's own part of a mailbox url -> the account, as a person chooses it. */
 function accountsByPart(boxes: Box[]): Map<string, FeedAccount> {
-  const known = new Map(mailAccounts(boxes).map((a) => [a.id, {id: a.address || a.name || a.id, name: a.name && a.address ? `${a.name} (${a.address})` : a.name || a.address || a.id}]))
+  const known = new Map(mailAccounts(boxes).map((a) => [a.id, {id: a.address || a.name || a.id, name: a.name || a.address || a.id}]))
   return new Map(boxes.map((b) => {
     const part = mailboxParts(b.url)[0]
     return [part, known.get(part) ?? (/^local:/i.test(b.url) ? {id: LOCAL, name: LOCAL} : {id: part, name: `Another account (${part.slice(0, 8)})`})]
   }))
+}
+
+/** Account id -> the addresses it writes from: its own first, then every other its Sent mailboxes hold (an alias). */
+function addressesOf(boxes: Box[]): Map<string, string[]> {
+  const of = accountsByPart(boxes)
+  const out = new Map<string, Set<string>>([...of.values()].map((a) => [a.id, new Set()]))
+  for (const a of mailAccounts(boxes)) if (a.address) out.get(of.get(a.id)!.id)!.add(a.address)
+  const box = new Map(boxes.map((b) => [b.id, of.get(mailboxParts(b.url)[0])!.id]))
+  for (const r of sql(envelope(), `select distinct m.mailbox box, lower(a.address) addr from messages m join addresses a on a.ROWID = m.sender
+    where m.deleted = 0 and a.address like '%@%' and m.mailbox in (${list(boxes.filter((b) => b.kind === 'sent').map((b) => b.id))}) order by addr`)) {
+    out.get(box.get(Number(r.box))!)!.add(String(r.addr))
+  }
+  return new Map([...out].map(([id, s]) => [id, [...s]]))
+}
+
+/** What a person chooses among: each account with its address, or followed by its addresses when it has several. */
+function accounts(): FeedAccount[] {
+  const boxes = mailboxes()
+  const addresses = addressesOf(boxes)
+  // with nobody it went to on record an address cannot be left out, so none is offered
+  const told = !!sentTo()
+  return [...new Map([...accountsByPart(boxes).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)).flatMap((a) => {
+    const own = addresses.get(a.id)!.map((name) => ({id: `${a.id}/${name}`, name, in: a.id}))
+    if (own.length > 1) return told ? [a, ...own] : [a]
+    return [own.length ? {id: a.id, name: a.name.toLowerCase().includes(own[0].name) ? a.name : `${a.name} ${own[0].name}`, sole: own[0].id} : a]
+  })
 }
 
 /**
@@ -226,10 +252,21 @@ function chosen(boxes: Box[], accounts: string[] | undefined): Box[] {
 function heldBy(accounts: string[]): (uri: string, label: string) => boolean | undefined {
   const boxes = mailboxes()
   const of = accountsByPart(boxes)
-  const theirs = new Set(boxes.filter((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id)).map((b) => b.id))
+  const part = (b: Box) => of.get(mailboxParts(b.url)[0])!.id
+  const theirs = new Set(boxes.filter((b) => accounts.includes(part(b))).map((b) => b.id))
   const only = new Map<string, boolean>()
   for (const r of sql(envelope(), `select distinct m.conversation_id conv, m.mailbox box from messages m where m.deleted = 0 and ${skipped(boxes)}`)) {
     only.set(String(r.conv), (only.get(String(r.conv)) ?? true) && theirs.has(Number(r.box)))
+  }
+  // an address: what is hidden once it is left out. One that two accounts write from holds only what lies in its own alone
+  const addresses = addressesOf(boxes)
+  const open = boxes.filter((b) => b.kind !== 'skip')
+  for (const [id, all] of addresses) for (const a of all.filter((x) => accounts.includes(`${id}/${x}`))) {
+    const shared = [...addresses].some(([o, xs]) => o !== id && xs.includes(a))
+    const own = shared ? open.filter((b) => part(b) === id) : open
+    const elsewhere = list(open.filter((b) => !own.includes(b)).map((b) => b.id))
+    for (const r of sql(envelope(), `select distinct m.conversation_id conv from messages m where m.conversation_id > 0 and ${onlyTo(own, [a], ownAddresses(boxes))}
+      and m.conversation_id not in (select conversation_id from messages where deleted = 0 and conversation_id is not null and mailbox in (${elsewhere}))`)) only.set(String(r.conv), true)
   }
   const convs = new Map([...only].filter(([, yes]) => yes).map(([conv]) => [sourceUri({feed: 'mail', key: `mail:${conv}`}), conv]))
   const labels = new Map<string, Set<string>>()
@@ -258,6 +295,48 @@ function ownAddresses(boxes: Box[]): Set<string> {
 const skipped = (boxes: Box[]) => `m.mailbox not in (${list(boxes.filter((b) => b.kind === 'skip').map((b) => b.id))})`
 const from = (mine: Set<string>) => `m.sender in (select ROWID from addresses where lower(address) in (${quoted(mine)}))`
 
+/** The columns that say who a message was sent to (an earlier Mail names them otherwise), or undefined when Mail does not say. */
+function sentTo(): {message: string; address: string} | undefined {
+  const cols = new Set(sql(envelope(), "select name from pragma_table_info('recipients')").map((r) => String(r.name)))
+  return cols.has('message') && cols.has('address') ? {message: 'message', address: 'address'} :
+    cols.has('message_id') && cols.has('address_id') ? {message: 'message_id', address: 'address_id'} : undefined
+}
+
+/**
+ * A condition: the message is in a conversation, in these mailboxes, sent to or written from these addresses, with
+ * nothing in it the person wrote from another of `mine`. Refused when it cannot be told: a guess would read what was left out.
+ */
+function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
+  const to = sentTo()
+  if (!to) throw new FeedError('Mail does not say here who a message was sent to, so one address cannot be left out. Choose whole accounts: ' +
+    'hwai feed:accounts mail --add <account>, or --remove <account>.', 'not_set_up')
+  const ids = (a: Iterable<string>) => `(select ROWID from addresses where lower(address) in (${quoted(a)}))`
+  const here = (m: string) => `${m}.deleted = 0 and ${m}.mailbox in (${list(boxes.map((b) => b.id))})`
+  const named = (m: string) => `(${m}.sender in ${ids(addresses)} or ${m}.ROWID in (select ${to.message} from recipients where ${to.address} in ${ids(addresses)}))`
+  const convs = `select l.conversation_id from messages l where ${here('l')} and l.conversation_id > 0 and ${named('l')}
+    except select w.conversation_id from messages w where ${here('w')} and w.sender in ${ids([...mine].filter((a) => !addresses.includes(a)))}`
+  // one Mail put in no conversation stands alone
+  return `(${here('m')} and (coalesce(m.conversation_id, 0) in (${convs}) or (coalesce(m.conversation_id, 0) = 0 and ${named('m')})))`
+}
+
+/** What may be read of the mailboxes chosen: nothing of an address left out, in whichever account its mail landed. */
+function mayRead(boxes: Box[], accounts: string[] | undefined): string {
+  const of = accountsByPart(boxes)
+  const open = boxes.filter((b) => b.kind !== 'skip')
+  // an account chosen as a whole names none of its addresses
+  const chosen = !accounts ? [] : [...addressesOf(boxes)].filter(([id]) => accounts.includes(id)).map(([id, all]) => {
+    const whole = !accounts.some((c) => c.startsWith(`${id}/`))
+    return {id, read: all.filter((a) => whole || accounts.includes(`${id}/${a}`)), left: all.filter((a) => !whole && !accounts.includes(`${id}/${a}`))}
+  })
+  // only what they wrote from an address that is read keeps a conversation: an account left out is no exception
+  const read = new Set(chosen.flatMap((c) => c.read))
+  const out = [...new Set(chosen.flatMap((c) => c.left))].filter((a) => !read.has(a))
+  // an address two accounts write from, left out of one and read in the other: only the one's mailboxes are without it
+  const parts = chosen.map((c) => ({c, both: c.left.filter((a) => read.has(a))})).filter((x) => x.both.length)
+    .map(({c, both}) => onlyTo(open.filter((b) => of.get(mailboxParts(b.url)[0])!.id === c.id), both, read))
+  return [skipped(boxes), ...[...(out.length ? [onlyTo(open, out, read)] : []), ...parts].map((x) => `not ${x}`)].join(' and ')
+}
+
 /** The message in a file, or undefined when it is not on this Mac or cannot be read. */
 function open(file: string | undefined) {
   if (!file) return undefined
@@ -278,7 +357,7 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
   const boxes = chosen(all, q.accounts)
   const f = q.from?.toLowerCase()
   const date = 'coalesce(m.date_received, m.date_sent)'
-  const where = [skipped(boxes), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
+  const where = [mayRead(boxes, q.accounts), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
     ...(q.until === undefined ? [] : [`${date} <= ${Math.floor(q.until / 1000)}`])]
   const wanted = metas(where.join(' and ')).filter((m) => inRange(q, m.ms) &&
     (!f || f === 'me' || `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f))).sort((a, b) => b.ms - a.ms)
@@ -327,7 +406,7 @@ const LATE = 30 * 86_400_000
  * another device is found however old its date. A copy of a message already read (moved, archived, filed twice)
  * is not new. `through` is the time of the newest one read.
  */
-function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
+function newOwn(opts: ReadOptions, visible: string, mine: Set<string>) {
   const stored = opts.cursor.position
   const through = opts.cursor.imported_through ? Date.parse(opts.cursor.imported_through) : 0
   const since = opts.since ? Date.parse(opts.since) : 0
@@ -337,7 +416,7 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
   const after = byTime ? 0 : stored ?? 0
   const t = stored !== undefined && stored >= TIME ? stored : through
   const floor = Math.max(since, byTime ? t : t - LATE)
-  const own = `${skipped(boxes)} and ${from(mine)}`
+  const own = `${visible} and ${from(mine)}`
   let found = metas(`m.ROWID > ${after} and coalesce(m.date_received, m.date_sent) > ${Math.floor(floor / 1000)} and ${own}`)
   if (after && found.length) {
     const sent = 'coalesce(m.date_sent, m.date_received)'
@@ -346,7 +425,7 @@ function newOwn(opts: ReadOptions, boxes: Box[], mine: Set<string>) {
       join addresses a on a.ROWID = m.sender left join subjects s on s.ROWID = m.subject where ${where}`)
     const now = rows(`m.ROWID in (${list(found.map((m) => m.id))})`)
     const keys = new Map(now.map((r) => [Number(r.id), key(r)]))
-    const had = new Set(rows(`m.ROWID <= ${after} and m.deleted = 0 and ${skipped(boxes)} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
+    const had = new Set(rows(`m.ROWID <= ${after} and m.deleted = 0 and ${visible} and ${sent} in (${list(now.map((r) => Number(r.d)))})`).map(key))
     found = found.filter((m) => !had.has(keys.get(m.id)!))
   }
   // --apply stops where its plan did: what came since waits for the next pull
@@ -370,7 +449,7 @@ export const mail: FeedType = {
   from: 'Mail on this Mac (Apple Mail)',
   medium: 'email',
   problem,
-  accounts: () => [...new Map([...accountsByPart(mailboxes()).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)),
+  accounts,
   heldBy,
   search: searchMail,
   async send(o: Outgoing) {
@@ -398,13 +477,13 @@ export const mail: FeedType = {
       throw new FeedError('No Sent mailbox was found in Mail, so your own messages cannot be told apart. Open Mail, check that your ' +
         'account shows a Sent mailbox, then try again.', 'not_set_up')
     }
-    const boxes = chosen(all, opts.accounts)
-    const own = newOwn(opts, boxes, mine)
+    const visible = mayRead(chosen(all, opts.accounts), opts.accounts)
+    const own = newOwn(opts, visible, mine)
     const taken = new Map(own.taken.map((m) => [m.id, m]))
     const since = opts.since ? Date.parse(opts.since) : 0
     // only the conversations that will be read are opened
     const convs = list([...new Set(own.taken.map((m) => m.conv))])
-    const thread = metas(`${skipped(boxes)} and m.conversation_id in (${convs})
+    const thread = metas(`${visible} and m.conversation_id in (${convs})
       and coalesce(m.date_received, m.date_sent) > ${Math.floor(since / 1000)}
       and coalesce(m.date_received, m.date_sent) <= ${Math.floor(own.boundary / 1000)}`).filter((m) => m.ms > since).sort((a, b) => a.ms - b.ms)
     const fileOf = finder(root)

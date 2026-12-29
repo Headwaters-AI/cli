@@ -64,7 +64,7 @@ export function connectorType(id: string): FeedType | undefined {
 /** A feed's accounts on this machine, for a listing: none when it holds only one or cannot be read. */
 export function accountsHere(t: FeedType): FeedAccount[] {
   try {
-    return t.accounts && !t.problem() ? t.accounts() : []
+    return t.accounts && !t.problem() ? t.accounts().map(({sole: _, ...x}) => x) : []
   } catch {
     return []
   }
@@ -76,10 +76,41 @@ export function pickAccounts(t: FeedType, names: string[], given?: ReadOptions['
   const all = t.accounts?.(given) ?? []
   return [...new Set(names.map((n) => {
     const want = n.trim().toLowerCase()
-    const a = all.find((x) => x.id.toLowerCase() === want) ?? all.find((x) => x.name.toLowerCase() === want)
+    const named = all.filter((x) => x.name.toLowerCase() === want)
+    const a = all.find((x) => x.id.toLowerCase() === want) ?? named[0]
+    if (a?.in && named.length > 1) throw new Error(`"${n}" is in several accounts. Name one: ${named.map((x) => x.id).join(', ')}.`)
     if (!a) throw new Error(`${t.title} has no account "${n}" here. It has: ${all.map((x) => x.id).join(', ') || 'none'}.`)
     return a.id
   }))]
+}
+
+/** Is this account, or address of one, read? With no choice made all are; an account chosen as a whole reads all its addresses. */
+export function isRead(all: FeedAccount[], chosen: string[] | undefined, id: string): boolean {
+  if (!chosen) return true
+  const up = all.find((x) => x.id === id)?.in
+  return up ? chosen.includes(up) && (chosen.includes(id) || !chosen.some((c) => c.startsWith(`${up}/`))) : chosen.includes(id)
+}
+
+/** The choice once `add` is ticked and `drop` is not. An account goes with its addresses, and goes when its last one does. */
+export function choose(all: FeedAccount[], chosen: string[] | undefined, add: string[], drop: string[] = []): string[] {
+  const tops = new Set(all.filter((x) => !x.in).map((x) => x.id))
+  const under = (id: string) => (c: string) => c.startsWith(`${id}/`) && !tops.has(c)
+  const whole = (id: string) => [id, ...all.filter((x) => x.in === id).map((x) => x.id), ...all.flatMap((x) => x.id === id && x.sole ? [x.sole] : [])]
+  const on = new Set((chosen ?? [...tops]).flatMap((c) => tops.has(c) && !chosen?.some(under(c)) ? whole(c) : [c]))
+  for (const id of add) {
+    const up = all.find((x) => x.id === id)?.in
+    // an account named together with some of its addresses is those
+    const some = !up && add.some(under(id))
+    // taken back whole, an address of it that is gone does not go on narrowing it
+    if (!up && !some) for (const c of [...on]) if (under(id)(c)) on.delete(c)
+    for (const x of up ? [up, id] : some ? [id] : whole(id)) on.add(x)
+  }
+  for (const id of drop) {
+    for (const c of [...on]) if (c === id || under(id)(c)) on.delete(c)
+    const up = [...on].find((c) => !tops.has(id) && id.startsWith(`${c}/`))
+    if (up && ![...on].some(under(up))) on.delete(up)
+  }
+  return [...on]
 }
 
 export function feedType(id: string): FeedType | undefined {
