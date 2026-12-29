@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.43
+
+- Apple Mail lists On My Mac among your accounts only when mail is saved there. Empty, it is left out.
+
 ## 0.3.42
 
 - `feed:send` takes `--from`: the address an Apple Mail message goes from, one of your own. Left out, a reply goes from the address of yours the conversation used. The answer and `feed:outbox` say which address it is.
