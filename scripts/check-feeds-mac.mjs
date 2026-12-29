@@ -125,6 +125,11 @@ await area('mail', async () => {
     db(second, `update mailboxes set url = replace(url, 'acct1', 'acct2') where url like '%INBOX%'`)
     db(at('Accounts4.sqlite'), "insert into ZACCOUNT values (4, 'acct2', 'home@example.com', 'Home', null)")
     eq('mail: a second account', mail.accounts().map((a) => a.id), ['home@example.com', ME])
+    db(second, "insert into mailboxes values (90, 'local://mac/Outbox')")
+    eq('mail: On My Mac with no mail in it is not offered', mail.accounts().map((a) => a.id), ['home@example.com', ME])
+    db(second, 'update messages set mailbox = 90 where ROWID = 1')
+    eq('mail: ...and is once it holds some', mail.accounts().map((a) => a.id).includes('On My Mac'), true)
+    db(second, `update messages set mailbox = ${odd.INBOX} where ROWID = 1; delete from mailboxes where ROWID = 90`)
     eq('mail: a conversation two accounts hold belongs to neither alone', [mail.heldBy([ME])('mail://1', 'x'), mail.heldBy([ME, 'home@example.com'])('mail://1', 'x')], [false, undefined])
     const [sentPart] = (await read(mail)).chunks
     const held = mail.heldBy([ME, 'home@example.com'])
