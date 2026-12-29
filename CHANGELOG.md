@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.39
+
+- `hwai feed:accounts mail` lists the addresses an Apple Mail account writes from, under the account, and each can be read or left out with `--add` and `--remove`. A conversation sent to or written from an address you leave out is not read or searched, in any of your accounts, unless you wrote in it from another address that is read.
+- An account with one address shows it beside its name.
+- A choice made before this keeps reading the whole account. An address found after you choose is not read until you add it.
+- When Mail does not record who a message was sent to, no address is offered and only whole accounts can be chosen.
+
 ## 0.3.38
 
 Choose which calendars are read, and a mail sync that one empty message no longer stops.
