@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.40
+
+- Apple Mail: only the addresses you chose to have read count as you. A message from an address you left out, such as a shared team address, is shown under its sender's name in a conversation you are both in, and is never taken as your own writing.
+
 ## 0.3.39
 
 - `hwai feed:accounts mail` lists the addresses an Apple Mail account writes from, under the account, and each can be read or left out with `--add` and `--remove`. A conversation sent to or written from an address you leave out is not read or searched, in any of your accounts, unless you wrote in it from another address that is read.
