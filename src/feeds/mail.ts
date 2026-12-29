@@ -319,17 +319,23 @@ function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
   return `(${here('m')} and (coalesce(m.conversation_id, 0) in (${convs}) or (coalesce(m.conversation_id, 0) = 0 and ${named('m')})))`
 }
 
+/** The addresses of each account chosen: those read, and those left out. An account chosen as a whole names none of them. */
+const choice = (boxes: Box[], accounts: string[]) => [...addressesOf(boxes)].filter(([id]) => accounts.includes(id)).map(([id, all]) => {
+  const whole = !accounts.some((c) => c.startsWith(`${id}/`))
+  return {id, read: all.filter((a) => whole || accounts.includes(`${id}/${a}`)), left: all.filter((a) => !whole && !accounts.includes(`${id}/${a}`))}
+})
+
+/** The addresses that count as the person: those read. One left out may be a team's, and its words are not credited to them. */
+const theirAddresses = (boxes: Box[], accounts: string[] | undefined) =>
+  accounts ? new Set(choice(boxes, accounts).flatMap((c) => c.read)) : ownAddresses(boxes)
+
 /** What may be read of the mailboxes chosen: nothing of an address left out, in whichever account its mail landed. */
 function mayRead(boxes: Box[], accounts: string[] | undefined): string {
   const of = accountsByPart(boxes)
   const open = boxes.filter((b) => b.kind !== 'skip')
-  // an account chosen as a whole names none of its addresses
-  const chosen = !accounts ? [] : [...addressesOf(boxes)].filter(([id]) => accounts.includes(id)).map(([id, all]) => {
-    const whole = !accounts.some((c) => c.startsWith(`${id}/`))
-    return {id, read: all.filter((a) => whole || accounts.includes(`${id}/${a}`)), left: all.filter((a) => !whole && !accounts.includes(`${id}/${a}`))}
-  })
+  const chosen = accounts ? choice(boxes, accounts) : []
   // only what they wrote from an address that is read keeps a conversation: an account left out is no exception
-  const read = new Set(chosen.flatMap((c) => c.read))
+  const read = theirAddresses(boxes, accounts)
   const out = [...new Set(chosen.flatMap((c) => c.left))].filter((a) => !read.has(a))
   // an address two accounts write from, left out of one and read in the other: only the one's mailboxes are without it
   const parts = chosen.map((c) => ({c, both: c.left.filter((a) => read.has(a))})).filter((x) => x.both.length)
@@ -353,8 +359,8 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
   const stopAt = q.budgetMs === undefined ? Infinity : Date.now() + q.budgetMs
   const root = mailRoot()
   const all = mailboxes()
-  const mine = ownAddresses(all)
   const boxes = chosen(all, q.accounts)
+  const mine = theirAddresses(all, q.accounts)
   const f = q.from?.toLowerCase()
   const date = 'coalesce(m.date_received, m.date_sent)'
   const where = [mayRead(boxes, q.accounts), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
@@ -471,13 +477,12 @@ export const mail: FeedType = {
   async read(opts: ReadOptions): Promise<ReadResult> {
     const root = mailRoot()
     const all = mailboxes()
-    // an address of an account left out is still the person's
-    const mine = ownAddresses(all)
-    if (!mine.size && !all.some((b) => b.kind === 'sent')) {
+    if (!ownAddresses(all).size && !all.some((b) => b.kind === 'sent')) {
       throw new FeedError('No Sent mailbox was found in Mail, so your own messages cannot be told apart. Open Mail, check that your ' +
         'account shows a Sent mailbox, then try again.', 'not_set_up')
     }
     const visible = mayRead(chosen(all, opts.accounts), opts.accounts)
+    const mine = theirAddresses(all, opts.accounts)
     const own = newOwn(opts, visible, mine)
     const taken = new Map(own.taken.map((m) => [m.id, m]))
     const since = opts.since ? Date.parse(opts.since) : 0
