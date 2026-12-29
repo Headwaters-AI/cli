@@ -101,7 +101,7 @@ export default class AuthRegister extends BaseCommand {
           result.amount = '$5 (added as API credits)'
         } else {
           try {
-            const activate = await authedClient.post('/v1/billing/activate') as Record<string, unknown>
+            const activate = await authedClient.post('/v1/billing/activate?source=cli') as Record<string, unknown>
             result.checkout_url = activate.checkout_url
             result.plan = 'free'
             result.amount = '$5 (added as API credits)'

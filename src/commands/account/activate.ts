@@ -32,7 +32,7 @@ export default class BillingSubscriptionActivate extends BaseCommand {
     if (flags.plan === 'direct') {
       let r: Record<string, unknown>
       try {
-        r = await client.post('/v1/billing/activate', {requireJwt: true}) as Record<string, unknown>
+        r = await client.post('/v1/billing/activate?source=cli', {requireJwt: true}) as Record<string, unknown>
       } catch (err) {
         if (err instanceof HwAPIError) this.error(`HTTP ${err.statusCode}: ${err.message}`)
         throw err
