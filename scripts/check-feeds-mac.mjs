@@ -148,6 +148,17 @@ await area('mail', async () => {
   eq('mail: an account that writes from several addresses is followed by them, its own first', mail.accounts(),
     [{id: ME, name: 'Work'}, {id: `${ME}/${ME}`, name: ME, in: ME}, {id: HELP_ID, name: HELP, in: ME}])
   const only = {accounts: [ME, `${ME}/${ME}`]}
+  // a teammate writes from the address left out, in a conversation they are both in
+  mailbox([...rows, {id: 9, box: 'INBOX', from: HELP, to: [BEN, ME], at: ago(4.5), body: 'I will handle it', conv: 3}])
+  const whose = async (o) => (await read(mail, {}, o)).chunks.flatMap((c) => c.messages).filter((m) => ['I am.', 'I will handle it'].includes(m.text)).map((m) => [m.self, m.who === 'Me'])
+  eq('mail: what an address left out wrote is not credited to the person, in a pull', [await whose(only), await whose({accounts: [ME]})], [[[false, false], [true, true]], [[true, true], [true, true]]])
+  const said = async (o) => (await mail.search({words: ['handle'], limit: 9, ...o}, 'Me')).map((h) => [h.self, h.from === 'Me'])
+  eq('mail: ...nor in a search, nor from them', [await said(only), await said({...only, from: 'me'}), await said({accounts: [ME], from: 'me'})], [[[false, false]], [], [[true, true]]])
+  mailbox(rows)
+  const upTo = after({}, await read(mail, {}, only))
+  mailbox([...rows, {id: 9, box: 'Sent Messages', from: HELP, to: [BEN, ME], at: ago(1), body: 'I will handle it', conv: 3}])
+  eq('mail: ...and brings nothing new by itself', [texts(await read(mail, upTo, only)), texts(await read(mail, upTo, {accounts: [ME]})).includes('I will handle it')], [[], true])
+  mailbox(rows)
   const found = async (o) => (await mail.search({words: [], limit: 9, ...o}, 'Me')).map((h) => h.conversation.id).filter((x, i, a) => a.indexOf(x) === i).sort()
   eq('mail: chosen as a whole, all its addresses are read', texts(await read(mail, {}, {accounts: [ME]})).length, 6)
   eq('mail: a conversation of an address left out is not read, but one answered from another is', texts(await read(mail, {}, only)), ['Lunch?', 'Yes.', 'Are you there?', 'I am.'])
