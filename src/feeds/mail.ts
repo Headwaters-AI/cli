@@ -304,7 +304,7 @@ function sentTo(): {message: string; address: string} | undefined {
 
 /**
  * A condition: the message is in a conversation, in these mailboxes, sent to or written from these addresses, with
- * nothing in it the person wrote from another. Refused when it cannot be told: a guess would read what was left out.
+ * nothing in it the person wrote from another of `mine`. Refused when it cannot be told: a guess would read what was left out.
  */
 function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
   const to = sentTo()
@@ -320,7 +320,7 @@ function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
 }
 
 /** What may be read of the mailboxes chosen: nothing of an address left out, in whichever account its mail landed. */
-function mayRead(boxes: Box[], accounts: string[] | undefined, mine: Set<string>): string {
+function mayRead(boxes: Box[], accounts: string[] | undefined): string {
   const of = accountsByPart(boxes)
   const open = boxes.filter((b) => b.kind !== 'skip')
   // an account chosen as a whole names none of its addresses
@@ -328,12 +328,13 @@ function mayRead(boxes: Box[], accounts: string[] | undefined, mine: Set<string>
     const whole = !accounts.some((c) => c.startsWith(`${id}/`))
     return {id, read: all.filter((a) => whole || accounts.includes(`${id}/${a}`)), left: all.filter((a) => !whole && !accounts.includes(`${id}/${a}`))}
   })
+  // only what they wrote from an address that is read keeps a conversation: an account left out is no exception
   const read = new Set(chosen.flatMap((c) => c.read))
   const out = [...new Set(chosen.flatMap((c) => c.left))].filter((a) => !read.has(a))
   // an address two accounts write from, left out of one and read in the other: only the one's mailboxes are without it
   const parts = chosen.map((c) => ({c, both: c.left.filter((a) => read.has(a))})).filter((x) => x.both.length)
-    .map(({c, both}) => onlyTo(open.filter((b) => of.get(mailboxParts(b.url)[0])!.id === c.id), both, mine))
-  return [skipped(boxes), ...[...(out.length ? [onlyTo(open, out, mine)] : []), ...parts].map((x) => `not ${x}`)].join(' and ')
+    .map(({c, both}) => onlyTo(open.filter((b) => of.get(mailboxParts(b.url)[0])!.id === c.id), both, read))
+  return [skipped(boxes), ...[...(out.length ? [onlyTo(open, out, read)] : []), ...parts].map((x) => `not ${x}`)].join(' and ')
 }
 
 /** The message in a file, or undefined when it is not on this Mac or cannot be read. */
@@ -356,7 +357,7 @@ async function searchMail(q: SearchQuery, self: string): Promise<SearchHit[]> {
   const boxes = chosen(all, q.accounts)
   const f = q.from?.toLowerCase()
   const date = 'coalesce(m.date_received, m.date_sent)'
-  const where = [mayRead(boxes, q.accounts, mine), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
+  const where = [mayRead(boxes, q.accounts), ...(f === 'me' ? [from(mine)] : []), ...(q.since === undefined ? [] : [`${date} >= ${Math.floor(q.since / 1000)}`]),
     ...(q.until === undefined ? [] : [`${date} <= ${Math.floor(q.until / 1000)}`])]
   const wanted = metas(where.join(' and ')).filter((m) => inRange(q, m.ms) &&
     (!f || f === 'me' || `${m.addr ?? ''} ${m.name ?? ''}`.toLowerCase().includes(f))).sort((a, b) => b.ms - a.ms)
@@ -476,7 +477,7 @@ export const mail: FeedType = {
       throw new FeedError('No Sent mailbox was found in Mail, so your own messages cannot be told apart. Open Mail, check that your ' +
         'account shows a Sent mailbox, then try again.', 'not_set_up')
     }
-    const visible = mayRead(chosen(all, opts.accounts), opts.accounts, mine)
+    const visible = mayRead(chosen(all, opts.accounts), opts.accounts)
     const own = newOwn(opts, visible, mine)
     const taken = new Map(own.taken.map((m) => [m.id, m]))
     const since = opts.since ? Date.parse(opts.since) : 0

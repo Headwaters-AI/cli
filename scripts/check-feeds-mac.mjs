@@ -186,6 +186,10 @@ await area('mail', async () => {
   const both = {accounts: [ME, `${ME}/${ME}`, HOME, `${HOME}/${HOME}`]}
   const of = async (o) => { const t = JSON.stringify(await mail.search({words: [], limit: 99, ...o}, 'Me')); return ['Forwarded to home', 'From home', 'To both', 'In no conversation', 'For home', 'It broke', 'Lunch?'].filter((x) => t.includes(x)) }
   eq('mail: mail to an address left out is hidden in every account, but not what was answered from another address', await of(both), ['From home', 'To both', 'For home', 'Lunch?'])
+  lay([...two, {id: 40, box: 'INBOX', from: BEN, to: [HELP], at: ago(9), body: 'Kept out', conv: 40}, {id: 41, box: 'INBOX', from: HOME, to: [HELP], at: ago(8), body: 'From the account left out', conv: 40}])
+  const kept = async (o) => JSON.stringify(await mail.search({words: [], limit: 99, ...o}, 'Me')).includes('Kept out')
+  eq('mail: an answer from an account left out keeps nothing readable', [await kept(only), await kept(both)], [false, true])
+  lay(two)
   eq('mail: with it ticked again, all of it is there', (await of({accounts: [ME, HOME]})).length, 7)
   eq('mail: the texts of an address count what landed in another account', [mail.heldBy([HELP_ID])('mail://20', 'x'), mail.heldBy([HELP_ID])('mail://22', 'x'), mail.heldBy([HELP_ID])('mail://1', 'x')], [undefined, false, undefined])
   // an address both accounts write from, left out of one of them only
