@@ -80,8 +80,12 @@ export interface ReadResult {
   versions?: Array<{uri: string; version: string}>
 }
 
-/** One account of a feed that holds several. Its id is its address, or its name: the same on every machine. */
-export interface FeedAccount {id: string; name: string}
+/**
+ * One account of a feed that holds several. Its id is its address, or its name: the same on every machine. An account
+ * that writes from several addresses is followed by them, each with the account's id in `in`; `sole` is the id of the
+ * only one, kept with the choice so that a second one found later is not read by itself.
+ */
+export interface FeedAccount {id: string; name: string; in?: string; sole?: string}
 
 export interface FeedType {
   id: string

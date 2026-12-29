@@ -322,7 +322,7 @@ async function paging() {
     )
   })
 
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
 
   for (const size of [1, 3, 7, 40, 100]) {
@@ -554,7 +554,7 @@ async function streaming() {
       res.end('data: [DONE]\n\n')
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'k')
   try {
     mode = 'ok'
@@ -644,7 +644,7 @@ eq('no model passes', decisionModelError(undefined), undefined)
     res.writeHead(200, {'content-type': 'application/json'})
     res.end('{"ok":true}')
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   const said = async (fn, n) => {
     drops = n
@@ -680,7 +680,7 @@ async function rateLimited() {
     res.writeHead(status, {'content-type': 'application/json', ...headers})
     res.end(typeof body === 'string' ? body : JSON.stringify(body))
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   const err = async (fn) => {
     try {
@@ -750,7 +750,7 @@ async function polling() {
     res.writeHead(200, {'content-type': 'application/json'})
     res.end(JSON.stringify(body))
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   const run = async (steps, opts = {}) => {
     script = steps
@@ -822,7 +822,7 @@ async function pathGuard() {
     res.writeHead(200, {'content-type': 'application/json'})
     res.end('{}')
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   const refused = async (p) => {
     try { await client.delete(p); return false } catch (err) { return /would be rewritten/.test(err.message) }
@@ -881,7 +881,7 @@ async function keyFields() {
       res.end(JSON.stringify({id: 'k1', name: 'n', key: 'sk-x'}))
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, () => r()))
@@ -914,7 +914,7 @@ async function loginOnlyCommands() {
       send({})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check', HEADWATERS_API_KEY: 'sk-faces-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, () => r()))
@@ -978,7 +978,7 @@ async function errorsAndConfirmations() {
     if (req.url.startsWith('/v1/billing/subscription') && req.method === 'GET') return send(200, {plan: 'pro', status: 'active'})
     send(200, {})
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const base = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`}
   const run = (args, env = {...base, HEADWATERS_API_KEY: 'sk-check'}) => new Promise((r) => {
@@ -1082,7 +1082,7 @@ async function notFaces() {
     if (req.url.startsWith('/api/v1/')) { res.writeHead(404, {'content-type': 'application/json'}); return res.end('{"detail":"Not Found"}') }
     res.writeHead(404, {'content-type': 'text/html'}); res.end('<html>nope</html>')
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const origin = `http://127.0.0.1:${srv.address().port}`
   const message = async (base) => { try { await new HwClient(base, undefined, 'sk-check').get('/v1/faces'); return '' } catch (e) { return e.message } }
   try {
@@ -1108,7 +1108,7 @@ async function bareStream() {
     res.writeHead(200, {'content-type': 'text/event-stream; charset=utf-8'})
     res.end(': keep-alive\n\n{\n  "error": {\n    "message": "Invalid \'temperature\'",\n    "type": "invalid_request_error",\n    "code": null\n  }\n}\n')
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   let caught
   try {
@@ -1134,7 +1134,7 @@ async function keyFallback() {
     res.writeHead(ok ? 200 : 401, {'content-type': 'application/json'})
     res.end(ok ? '{"data": []}' : '{"detail": "Invalid or expired credentials"}')
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const base = `http://127.0.0.1:${srv.address().port}`
   const quiet = process.stderr.write.bind(process.stderr)
   process.stderr.write = () => true
@@ -1238,7 +1238,7 @@ async function failedStyleJob() {
     res.writeHead(200, {'content-type': 'application/json'})
     res.end(JSON.stringify(req.url.startsWith('/v1/oauth') ? [] : {job_id: 'j1', status: 'failed', error: 'CHATGPT_AUTH: sign-in expired'}))
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout) => r({code: err ? err.code : 0, stdout})))
@@ -1274,7 +1274,7 @@ async function groupNames() {
       res.end(JSON.stringify({ok: true}))
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err?.code ?? 0, out: stdout, err: stderr})))
@@ -1349,7 +1349,7 @@ async function launchCleanup() {
       send(200, {ok: true, data: []})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err?.code ?? 0, out: stdout + stderr})))
@@ -1425,7 +1425,7 @@ await launchCleanup()
       res.end(JSON.stringify(req.method === 'POST' ? {id: 'ada'} : {detail: 'not here'}))
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const file = path.join(home, 'tools.json')
   fs.writeFileSync(file, JSON.stringify({version: 2, faces: [{alias: 'ada', name: 'Ada', basic_facts: null, default_model: null,
@@ -1508,7 +1508,7 @@ async function duplicateTopup() {
     res.writeHead(409, {'content-type': 'application/json'})
     res.end(JSON.stringify({detail: {error_code: 'duplicate_topup', message: 'You topped up $5.00 a minute ago.', repeat_with: {allow_duplicate: true}}}))
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   try {
     await client.post('/v1/billing/topup', {body: {amount_usd: 5}})
@@ -1550,7 +1550,7 @@ async function faceTestsFlow() {
       send(404, {detail: 'Not Found'})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_TOKEN: 'jwt-check'}
   const run = (args) => new Promise((r) => execFile(process.execPath, ['bin/run.js', ...args], {env}, (err, stdout, stderr) => r({code: err?.code ?? 0, out: stdout + stderr})))
@@ -1652,7 +1652,7 @@ async function heldChatOverHttp() {
       res.end(`  ${reply}`)
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'k')
   try {
     const cases = [
@@ -2178,7 +2178,7 @@ async function conversationsOverHttp() {
       send(404, {detail: 'not here'})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check'}
   const run = (args) => new Promise((r) => {
@@ -2888,7 +2888,7 @@ await cleanStart()
       }
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'k')
   try {
     const L = new Loop(client, 'fs_t', '@u~f')
@@ -2937,7 +2937,7 @@ async function decideWithoutTerminal() {
       res.end('{}')
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'headwaters-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check', HEADWATERS_TOKEN: ''}
   const ask = ['maestro:decide', '--state', 'A colleague asks you to sign a proposal you have not read.', '--question', 'Does the speaker sign?', '--option', 'yes=signs it', '--option', 'no=declines']
@@ -3038,7 +3038,7 @@ async function feedDisable() {
       send(200, {})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check',
     HWAI_CLAUDE_PROJECTS: home, HWAI_CODEX_SESSIONS: home}
@@ -3139,7 +3139,7 @@ async function feedSeries() {
       send(200, {})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const {HwClient} = await import('../dist/client.js')
   const client = new HwClient(`http://127.0.0.1:${srv.address().port}`, undefined, 'sk-check')
   // a message is [who, text, minute it was sent]: a re-read brings the same message back with the same time
@@ -3293,7 +3293,7 @@ async function feedDisconnectKeeps() {
       send(200, {})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const base = `http://127.0.0.1:${srv.address().port}`
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: base, HEADWATERS_API_KEY: 'sk-check', HWAI_CLAUDE_PROJECTS: home, HWAI_CODEX_SESSIONS: home}
@@ -3434,7 +3434,7 @@ async function feedPlanApply() {
       send(200, {})
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   // three made-up sessions: one with a secret and a planted instruction, one long enough for a batch of its own
   const proj = path.join(home, 'claude', 'p')
@@ -3656,7 +3656,7 @@ await feedPlanApply()
       res.end(JSON.stringify(req.url.includes('type=thread') ? {thread_id: 'thr_9', label: 'talk.txt'} : {document_id: 'doc_9', label: 'e.txt'}))
     })
   })
-  await new Promise((r) => srv.listen(0, r))
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'faces-check-'))
   const env = {...process.env, HOME: home, HEADWATERS_BASE_URL: `http://127.0.0.1:${srv.address().port}`, HEADWATERS_API_KEY: 'sk-check'}
   const run = (args) => new Promise((r) => {
