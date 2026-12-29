@@ -240,7 +240,9 @@ function mainAddresses(boxes: Box[], addresses: Map<string, string[]>): Map<stri
 
 /** What a person chooses among: each account with its address, or followed by its addresses when it has several. */
 function accounts(): FeedAccount[] {
-  const boxes = mailboxes()
+  // Mail always has an outbox outside any account: On My Mac is offered only when there is mail in it
+  const held = new Set(sql(envelope(), 'select distinct mailbox box from messages where deleted = 0').map((r) => Number(r.box)))
+  const boxes = mailboxes().filter((b) => !/^local:/i.test(b.url) || held.has(b.id))
   const addresses = addressesOf(boxes)
   // with nobody it went to on record an address cannot be left out, so none is offered
   const told = !!sentTo()
