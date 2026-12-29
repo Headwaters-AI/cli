@@ -20,6 +20,8 @@ export interface Outgoing {
   to?: string
   body: string
   subject?: string
+  /** the address it is sent from, one of the person's own (Apple Mail); left out, the app's own choice */
+  from?: string
   /** the feed's own conversation id (as hwai feed:search names it): the message is a reply there */
   thread?: string
 }

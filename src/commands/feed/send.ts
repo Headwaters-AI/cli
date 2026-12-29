@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
-import {hold, modeOf} from '../../feeds/outbox.js'
+import {hold, modeOf, type Outgoing} from '../../feeds/outbox.js'
 import {BUILT_IN, feedType} from '../../feeds/registry.js'
 
 export default class FeedSend extends BaseCommand {
@@ -22,6 +22,7 @@ export default class FeedSend extends BaseCommand {
     ...BaseCommand.baseFlags,
     to: Flags.string({description: 'Who it goes to: an address, a number, or a name in Contacts (Messages). Left out in a thread: its other side.'}),
     thread: Flags.string({description: 'The conversation it answers, as hwai feed:search names it.'}),
+    from: Flags.string({description: 'The address to send from, one of your own (Apple Mail). Left out: in a thread, the one of yours it was written to; else Mail\'s own choice.'}),
     subject: Flags.string({description: 'The subject (mail). Left out in a thread: Re: its subject.'}),
     body: Flags.string({description: 'The text.'}),
     'body-file': Flags.string({description: 'Read the text from this file.'}),
@@ -39,18 +40,22 @@ export default class FeedSend extends BaseCommand {
     const body = flags.body ?? (flags['body-file'] ? fs.readFileSync(flags['body-file'], 'utf8') : undefined)
     if (!body?.trim()) this.error('Give the text: --body or --body-file.')
     if (!flags.to && !flags.thread) this.error('Say who it goes to (--to), or the conversation it answers (--thread).')
-    const o = {body, ...(flags.to ? {to: flags.to} : {}), ...(flags.thread ? {thread: flags.thread} : {}), ...(flags.subject ? {subject: flags.subject} : {})}
+    if (flags.from && !t.sender) this.error(`${t.title} sends from its one account: leave out --from.`)
+    const o: Outgoing = {body, ...(flags.to ? {to: flags.to} : {}), ...(flags.thread ? {thread: flags.thread} : {}), ...(flags.subject ? {subject: flags.subject} : {})}
     const mode = modeOf(t.id)
     if (mode === 'read') this.error(`${t.title} is read-only on this machine, so nothing was written. Only you can change that: hwai feed:mode ${t.id} drafts.`)
     try {
+      // settled now, so the draft shows the address it will go from
+      const from = t.sender?.({...o, ...(flags.from ? {from: flags.from} : {})})
+      if (from) o.from = from
       if (mode === 'full') {
         const id = await t.send(o)
         if (!this.jsonEnabled()) this.log(`Sent through ${t.title}.`)
-        return {feed: t.id, mode, sent: true, id}
+        return {feed: t.id, mode, sent: true, id, ...(from ? {from} : {})}
       }
       const draft = t.draft ? await t.draft(o) : hold(t.id, o)
       if (!this.jsonEnabled()) this.log(`Drafted in ${t.draft ? `your ${t.title} drafts` : 'this machine\'s outbox'}: ${draft}. It is sent when you send it (hwai feed:release ${draft}).`)
-      return {feed: t.id, mode, sent: false, draft}
+      return {feed: t.id, mode, sent: false, draft, ...(from ? {from} : {})}
     } catch (err) {
       // the error itself, so --json keeps its reason
       this.error(err as Error)

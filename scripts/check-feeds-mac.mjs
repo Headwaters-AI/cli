@@ -147,6 +147,11 @@ await area('mail', async () => {
     insert into ZACCOUNT values (1, 'acct1', '${ME}', 'Work', null);`)
   eq('mail: an account that writes from several addresses is followed by them, its own first', mail.accounts(),
     [{id: ME, name: 'Work'}, {id: `${ME}/${ME}`, name: ME, in: ME, main: true}, {id: HELP_ID, name: HELP, in: ME}])
+  // --from: one of their own, and in a conversation the address of theirs it was sent to
+  eq('mail: a reply goes from the address of theirs in the conversation, a new message from the one asked for, else Mail chooses',
+    [mail.sender({body: 'x', thread: '3'}), mail.sender({body: 'x', thread: '5'}), mail.sender({body: 'x', to: BEN, from: HELP.toUpperCase()}), mail.sender({body: 'x', to: BEN})], [ME, HELP, HELP, undefined])
+  let notMine; try { mail.sender({body: 'x', to: BEN, from: 'ceo@example.com'}) } catch (e) { notMine = e.message }
+  eq('mail: an address that is not theirs is refused, and theirs are named', /not an address you send from/.test(notMine) && notMine.includes(HELP), true)
   // the account's own address never writes: the one that writes most is the person's
   const mains = () => mail.accounts().filter((a) => a.main).map((a) => a.name)
   const OTHER = 'ada.b@example.com'

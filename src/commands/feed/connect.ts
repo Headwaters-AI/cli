@@ -54,18 +54,22 @@ export default class FeedConnect extends BaseCommand {
     const parts = flags.trust ? trustParts(flags.trust as Trust) : undefined
     // a feed that can only be read takes its trust from the goals setting alone
     const asked = parts && !t.takesPaths ? (modesFor(t).includes(parts.mode) ? parts.mode : 'read') : flags.mode
-    const mode = (t.takesPaths ? modeOf(t.id) : asked ?? modeOf(t.id)) as Mode
+    let mode = (t.takesPaths ? modeOf(t.id) : asked ?? modeOf(t.id)) as Mode
     if (!modesFor(t).includes(mode)) this.error(`${t.title} can only be read.`)
     let every: number | undefined
     if (flags.every) {
       every = parseEvery(flags.every)
       if (every === undefined || every < SYNC_MIN || every > SYNC_MAX) this.error('--every is from 5m to 7d, like 4h.')
     }
+    let readOnly: string | undefined
     if (t.signIn) {
       try {
         await t.signIn(asked ? mode !== 'read' : undefined)
       } catch (err) {
-        this.error((err as Error).message)
+        // it can be read, and only writing failed: connected to be read, said plainly, never half done
+        if (!asked || mode === 'read' || !t.readsAlone || t.problem()) this.error((err as Error).message)
+        readOnly = `${t.title} is connected to be read only. Writing was not set up: ${(err as Error).message} Then: hwai feed:mode ${t.id} ${mode}`
+        mode = 'read'
       }
     }
     const problem = t.problem()
@@ -128,9 +132,10 @@ export default class FeedConnect extends BaseCommand {
     const settings: FeedSettings = {...kept, feed: t.id, window: flags.window ?? was?.window ?? '365d', mode,
       exclude: [...new Set([...(was?.exclude ?? []), ...(flags.exclude ?? []).map((e) => e.toLowerCase())])], ...(paths ? {paths} : {}), ...(accounts ? {accounts} : {}), ...(goal ? {goal} : {})}
     await connect(client, face.stateId, t, settings, every ?? old?.every)
-    const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, ...(t.replaces ? {replaces: t.replaces} : {}), readable: !problem}
+    const out = {feed: t.id, face: face.alias, state: face.stateId, premise: feedKey(t), settings, ...(t.replaces ? {replaces: t.replaces} : {}), readable: !problem, ...(readOnly ? {read_only: readOnly} : {})}
     if (!this.jsonEnabled()) {
       this.log(`${was ? 'Updated' : 'Connected'} ${t.title} to ${face.alias}. Its ledger is "${feedKey(t)}" on ${face.stateId}.`)
+      if (readOnly) this.log(readOnly)
       this.log(`Next: hwai feed:pull ${t.id} --face ${face.alias} --stock (counts only), then without --stock.`)
     }
     return out

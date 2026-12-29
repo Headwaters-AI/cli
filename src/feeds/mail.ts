@@ -479,6 +479,23 @@ export const mail: FeedType = {
   accounts,
   heldBy,
   search: searchMail,
+  // the address asked for, one of the person's own; in a conversation, the one of theirs it was written from or sent to
+  sender(o: Outgoing) {
+    const mine = ownAddresses(mailboxes())
+    const asked = o.from?.toLowerCase()
+    if (asked) {
+      if (!mine.has(asked)) throw new Error(`${o.from} is not an address you send from in Mail. Yours: ${[...mine].sort().join(', ')}.`)
+      return asked
+    }
+    if (!o.thread || !/^\d+$/.test(o.thread)) return undefined
+    const thread = metas(`m.conversation_id = ${o.thread}`).sort((a, b) => b.ms - a.ms)
+    const wrote = thread.find((m) => m.addr && mine.has(m.addr))?.addr
+    if (wrote) return wrote
+    const to = sentTo()
+    if (!to || !thread.length) return undefined
+    return sql(envelope(), `select lower(a.address) addr from recipients r join addresses a on a.ROWID = r.${to.address}
+      where r.${to.message} in (${thread.map((m) => m.id).join(',')}) order by r.${to.message} desc`).map((r) => String(r.addr)).find((a) => mine.has(a))
+  },
   async send(o: Outgoing) {
     let to = o.to
     let subject = o.subject
@@ -492,7 +509,7 @@ export const mail: FeedType = {
     }
     if (!to) throw new Error('Say who it goes to (--to), or the conversation it answers (--thread).')
     if (!to.includes('@')) throw new Error(`Mail needs an email address, not "${to}".`)
-    osascript(MAIL_SEND, [to, subject ?? '', o.body])
+    osascript(MAIL_SEND, [to, subject ?? '', o.body, o.from ?? ''])
     return to
   },
   async read(opts: ReadOptions): Promise<ReadResult> {

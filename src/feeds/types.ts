@@ -118,8 +118,12 @@ export interface FeedType {
   /** a sign-in this feed needs before it can read (connect runs it); drops nothing and asks for nothing when already signed in.
    * With write true it must also be able to write (a mode other than read); with write false, read only. */
   signIn?(write?: boolean): Promise<void>
+  /** it can be read when only the writing half of signIn failed: connect then connects it to be read, and says so */
+  readsAlone?: boolean
   /** send one message now, from the person's own account; the channel's id for it */
   send?(o: Outgoing): Promise<string>
+  /** the address a message goes from, for a feed with several; undefined leaves it to the app. Refuses one that is not theirs */
+  sender?(o: Outgoing): string | undefined
   /** keep one message in the channel's own drafts, for feeds that have them; its pointer (<feed>-draft:<id>) */
   draft?(o: Outgoing): Promise<string>
   /** a draft from draft(): what it says */

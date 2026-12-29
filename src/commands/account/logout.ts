@@ -14,7 +14,9 @@ export default class AuthLogout extends BaseCommand {
     // a browser or device sign-in is ended where it was made, not only forgotten here
     const revoked = await revokeSaved(resolveBaseUrl(flags['base-url']))
     clearConfig()
+    const kept = ['HEADWATERS_TOKEN', 'HEADWATERS_API_KEY'].filter((k) => process.env[k])
     this.log(revoked ? 'Logged out. The sign-in was ended and credentials cleared.' : 'Logged out. Credentials cleared.')
-    return {status: 'logged_out', revoked}
+    if (kept.length) this.log(`You are still signed in here: ${kept.join(' and ')} ${kept.length > 1 ? 'are' : 'is'} set in your shell. Unset ${kept.length > 1 ? 'them' : 'it'}, and take ${kept.length > 1 ? 'them' : 'it'} out of your shell profile.`)
+    return {status: 'logged_out', revoked, ...(kept.length ? {still_set: kept} : {})}
   }
 }

@@ -35,7 +35,7 @@ export default class FeedOutbox extends BaseCommand {
     try {
       if (r.kind === 'outbox') {
         const h = heldAt(r)
-        if (!this.jsonEnabled()) this.log(`${h.feed}, to ${h.to ?? `conversation ${h.thread}`}${h.subject ? `, "${h.subject}"` : ''}:\n\n${h.body}`)
+        if (!this.jsonEnabled()) this.log(`${h.feed}${h.from ? `, from ${h.from}` : ''}, to ${h.to ?? `conversation ${h.thread}`}${h.subject ? `, "${h.subject}"` : ''}:\n\n${h.body}`)
         return {ref: args.ref, ...h}
       }
       const t = feedType(r.feed)
