@@ -146,7 +146,15 @@ await area('mail', async () => {
   db(at('Accounts4.sqlite'), `create table ZACCOUNT (Z_PK integer primary key, ZIDENTIFIER text, ZUSERNAME text, ZACCOUNTDESCRIPTION text, ZPARENTACCOUNT int);
     insert into ZACCOUNT values (1, 'acct1', '${ME}', 'Work', null);`)
   eq('mail: an account that writes from several addresses is followed by them, its own first', mail.accounts(),
-    [{id: ME, name: 'Work'}, {id: `${ME}/${ME}`, name: ME, in: ME}, {id: HELP_ID, name: HELP, in: ME}])
+    [{id: ME, name: 'Work'}, {id: `${ME}/${ME}`, name: ME, in: ME, main: true}, {id: HELP_ID, name: HELP, in: ME}])
+  // the account's own address never writes: the one that writes most is the person's
+  const mains = () => mail.accounts().filter((a) => a.main).map((a) => a.name)
+  const OTHER = 'ada.b@example.com'
+  mailbox([...rows.map((r) => r.from === ME ? {...r, from: OTHER} : r), {id: 9, box: 'Sent Messages', from: OTHER, to: [BEN], at: ago(1), body: 'More', conv: 6}])
+  eq('mail: the address that is surely theirs is the one that writes most, when the account\'s own never does', mains(), [OTHER])
+  mailbox([...rows, ...[9, 10, 11].map((id) => ({id, box: 'Sent Messages', from: HELP, to: [BEN], at: ago(1), body: 'Fixed', conv: id}))])
+  eq('mail: ...and its own as soon as it does, however much another writes', mains(), [ME])
+  mailbox(rows)
   const only = {accounts: [ME, `${ME}/${ME}`]}
   // a teammate writes from the address left out, in a conversation they are both in
   mailbox([...rows, {id: 9, box: 'INBOX', from: HELP, to: [BEN, ME], at: ago(4.5), body: 'I will handle it', conv: 3}])

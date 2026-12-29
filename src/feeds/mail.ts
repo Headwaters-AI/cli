@@ -218,14 +218,35 @@ function addressesOf(boxes: Box[]): Map<string, string[]> {
   return new Map([...out].map(([id, s]) => [id, [...s]]))
 }
 
+/** The one address of each account that is surely the person's: its own if it has written, else the one that has written most (an
+ *  Apple Account's own address often never writes). The others may be a team's. */
+function mainAddresses(boxes: Box[], addresses: Map<string, string[]>): Map<string, string> {
+  const of = accountsByPart(boxes)
+  const account = new Map(boxes.map((b) => [b.id, of.get(mailboxParts(b.url)[0])!.id]))
+  const wrote = new Map<string, number>()
+  for (const r of sql(envelope(), `select m.mailbox box, lower(a.address) addr, count(*) n from messages m join addresses a on a.ROWID = m.sender
+    where m.deleted = 0 and m.mailbox in (${list(boxes.filter((b) => b.kind === 'sent').map((b) => b.id))}) group by 1, 2`)) {
+    const k = `${account.get(Number(r.box))}/${r.addr}`
+    wrote.set(k, (wrote.get(k) ?? 0) + Number(r.n))
+  }
+  const own = new Map(mailAccounts(boxes).map((a) => [of.get(a.id)!.id, a.address]))
+  return new Map([...addresses].flatMap(([id, all]) => {
+    const n = (a: string) => wrote.get(`${id}/${a}`) ?? 0
+    const mine = own.get(id)
+    const main = mine && n(mine) ? mine : [...all].sort((a, b) => n(b) - n(a))[0]
+    return main ? [[id, main] as const] : []
+  }))
+}
+
 /** What a person chooses among: each account with its address, or followed by its addresses when it has several. */
 function accounts(): FeedAccount[] {
   const boxes = mailboxes()
   const addresses = addressesOf(boxes)
   // with nobody it went to on record an address cannot be left out, so none is offered
   const told = !!sentTo()
+  const mains = mainAddresses(boxes, addresses)
   return [...new Map([...accountsByPart(boxes).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)).flatMap((a) => {
-    const own = addresses.get(a.id)!.map((name) => ({id: `${a.id}/${name}`, name, in: a.id}))
+    const own = addresses.get(a.id)!.map((name) => ({id: `${a.id}/${name}`, name, in: a.id, ...(mains.get(a.id) === name ? {main: true} : {})}))
     if (own.length > 1) return told ? [a, ...own] : [a]
     return [own.length ? {id: a.id, name: a.name.toLowerCase().includes(own[0].name) ? a.name : `${a.name} ${own[0].name}`, sole: own[0].id} : a]
   })

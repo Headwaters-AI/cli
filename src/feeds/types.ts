@@ -84,8 +84,9 @@ export interface ReadResult {
  * One account of a feed that holds several. Its id is its address, or its name: the same on every machine. An account
  * that writes from several addresses is followed by them, each with the account's id in `in`; `sole` is the id of the
  * only one, kept with the choice so that a second one found later is not read by itself.
+ * `main` marks the one of several that is surely the person's: another may be a team's.
  */
-export interface FeedAccount {id: string; name: string; in?: string; sole?: string}
+export interface FeedAccount {id: string; name: string; in?: string; sole?: string; main?: boolean}
 
 export interface FeedType {
   id: string
