@@ -3328,6 +3328,30 @@ async function feedDisconnectKeeps() {
     r = await run(['feed:connect', 'sessions', '--json'])
     eq('reconnect: resumes from the cursor', [json(r)?.settings?.imported_through, json(r)?.settings?.position, 'disconnected' in (json(r)?.settings ?? {})], ['2026-12-02T10:00:00Z', 42, false])
     eq('reconnect: stored with the cursor, no longer disconnected, a TTL again', [items.get(KEY).value.position, items.get(KEY).value.disconnected, items.get(KEY).ttl], [42, undefined, 86400])  // the interval the premise holds stays, though the settings given to finish named none
+    // a feed that reads, whose writing half fails to be set up: connected to be read, and it says so
+    const {default: Connect} = await import('../dist/commands/feed/connect.js')
+    const fake = feedType('sessions'), was = {signIn: fake.signIn, send: fake.send, readsAlone: fake.readsAlone, problem: fake.problem}
+    const connectAs = async (extra) => {
+      Object.assign(fake, {problem: () => undefined, send: async () => 'x', signIn: async (write) => { if (write) throw new Error('The phone refused the code.') }}, extra)
+      const kept = {...process.env}
+      Object.assign(process.env, env)
+      const lines = [], log = Connect.prototype.log
+      Connect.prototype.log = (l) => { lines.push(l) }
+      try {
+        return {out: await Connect.run(['sessions', '--trust', 'some'], new URL('..', import.meta.url).pathname), lines}
+      } catch (e) {
+        return {error: e.message}
+      } finally {
+        Connect.prototype.log = log
+        for (const k of Object.keys(process.env)) if (!(k in kept)) delete process.env[k]
+        Object.assign(process.env, kept)
+        Object.assign(fake, was)
+      }
+    }
+    const some = await connectAs({readsAlone: true})
+    eq('connect: when only writing could not be set up, it is connected to be read, and says why and what to run',
+      [some.error, some.out?.settings?.mode, /read only.*The phone refused the code\..*hwai feed:mode sessions drafts/.test(some.out?.read_only ?? ''), some.lines?.some((l) => /read only/.test(l))], [undefined, 'read', true, true])
+    eq('connect: a feed whose sign-in is needed to read at all still fails', (await connectAs({readsAlone: false})).error, 'The phone refused the code.')
     eq('reconnect: the feed is found again', json(await run(['feed:status', '--json']))?.feeds?.length, 1)
   } finally {
     srv.close()

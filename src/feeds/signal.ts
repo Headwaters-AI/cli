@@ -48,8 +48,7 @@ function sender(): {cli: string; account: string} {
 /** Link signal-cli to the phone as one more device: the code opens on screen, the person scans it, and the link
  * ends when the phone confirms (or after five minutes). The code and its picture never leave this Mac. */
 async function link(cli: string): Promise<void> {
-  const qr = brew('qrencode')
-  if (!qr) throw new Error('Linking Signal shows a code to scan, made on this Mac with qrencode: brew install qrencode.')
+  const qr = brew('qrencode')!
   const png = path.join(os.tmpdir(), `hwai-signal-link-${process.pid}.png`)
   await new Promise<void>((resolve, reject) => {
     const p = spawn(cli, ['link', '-n', `hwai on ${os.hostname().replace(/\.local$/i, '')}`], {stdio: ['ignore', 'pipe', 'pipe']})
@@ -64,7 +63,7 @@ async function link(cli: string): Promise<void> {
         shown = true
         execFileSync(qr, ['-o', png, '-s', '8', uri])
         fs.chmodSync(png, 0o600)
-        process.stderr.write('Scan the code that opened, in Signal on your phone: Settings > Linked devices > Link new device.\n')
+        process.stderr.write('Scan the code that opened, in Signal on your phone: Settings > Linked devices > Link new device. It works for a short time only.\n')
         execFileSync(process.env.HWAI_OPEN || '/usr/bin/open', [png])
       }
     })
@@ -260,14 +259,17 @@ export const signal: FeedType = {
     return undefined
   },
   search: searchSignal,
+  readsAlone: true,
   // connecting opens Signal's key; a mode other than read also links signal-cli, once
   async signIn(write?: boolean) {
     if (!storedKey()) await openSignal()
     if (!write) return
     const cli = brew('signal-cli')
-    if (!cli) throw new Error('Writing to Signal needs signal-cli: brew install signal-cli.')
-    if (!linkedAccount(cli)) await link(cli)
-    if (!linkedAccount(cli)) throw new Error('signal-cli did not link: try again.')
+    const linked = cli && linkedAccount(cli)
+    const missing = [!cli && 'signal-cli', !linked && !brew('qrencode') && 'qrencode'].filter(Boolean).join(' ')
+    if (missing) throw new Error(`Writing to Signal links this Mac to your phone with a code to scan, which needs: brew install ${missing}.`)
+    if (!linked) await link(cli!)
+    if (!linkedAccount(cli!)) throw new Error('signal-cli did not link: try again.')
   },
   signOut() {
     try {

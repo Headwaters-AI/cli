@@ -36,10 +36,11 @@ export const MESSAGES_SEND = `on run argv
   return "sent"
 end run`
 
-/** A message sent in Mail, from its default account. */
+/** A message sent in Mail, from the address given, else from its default account. */
 export const MAIL_SEND = `on run argv
   tell application "Mail"
     set m to make new outgoing message with properties {subject:item 2 of argv, content:item 3 of argv, visible:false}
+    if item 4 of argv is not "" then set sender of m to item 4 of argv
     tell m to make new to recipient at end of to recipients with properties {address:item 1 of argv}
     send m
   end tell
