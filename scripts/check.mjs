@@ -906,7 +906,7 @@ async function loginOnlyCommands() {
   const srv = http.createServer((req, res) => {
     req.on('data', () => {})
     req.on('end', () => {
-      seen.push({auth: req.headers.authorization, call: `${req.method} ${req.url.split('?')[0]}`})
+      seen.push({auth: req.headers.authorization, call: `${req.method} ${req.url.split('?')[0]}`, url: req.url})
       const send = (body) => { res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify(body)) }
       if (req.method === 'GET' && req.url.startsWith('/v1/faces/alice')) return send({id: 'f1', username: 'alice', shared_with: ['bob']})
       if (req.method === 'GET' && req.url === '/v1/billing/subscription') return send({plan: 'pro', status: 'active', cancel_at_period_end: true})
@@ -925,13 +925,14 @@ async function loginOnlyCommands() {
       ['face:delete', 'alice', '--yes', '--json'], ['account:connections', '--json'],
       ['account:topup', '--amount', '10', '--yes', '--json'], ['account:card-remove', 'pm_1', '--yes', '--json'],
       ['account:card-add', '--json'], ['account:card-default', 'pm_1', '--json'],
-      ['account:activate', '--json'],
+      ['account:activate', '--json'], ['account:activate', '--plan', 'direct', '--json'],
     ]) await run(args)
+    eq('payment links say they come from the CLI', seen.map((s) => s.url).filter((u) => /card-setup|activate/.test(u) && !u.includes('reactivate')).sort(), ['/v1/billing/activate?source=cli', '/v1/billing/card-setup?source=cli'])
     const loginOnly = seen.filter((s) => s.call !== 'GET /auth/me' && (s.call.startsWith('GET /v1/oauth') || !s.call.startsWith('GET ')))
     eq('login-only commands: each one reached the API', [...new Set(loginOnly.map((s) => s.call))].sort(), [
       'DELETE /v1/billing/payment-methods/pm_1', 'DELETE /v1/faces/alice', 'GET /v1/oauth',
       'PATCH /v1/faces/alice/publish', 'PATCH /v1/faces/alice/share',
-      'POST /v1/billing/card-setup', 'POST /v1/billing/payment-methods/pm_1/default',
+      'POST /v1/billing/activate', 'POST /v1/billing/card-setup', 'POST /v1/billing/payment-methods/pm_1/default',
       'POST /v1/billing/subscription/reactivate', 'POST /v1/billing/topup',
     ])
     eq('login-only commands: none sent the API key', loginOnly.filter((s) => s.auth !== 'Bearer jwt-check').map((s) => s.call), [])
