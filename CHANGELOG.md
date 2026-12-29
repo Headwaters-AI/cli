@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.42
+
+- `feed:send` takes `--from`: the address an Apple Mail message goes from, one of your own. Left out, a reply goes from the address of yours the conversation used. The answer and `feed:outbox` say which address it is.
+- Connecting Signal to draft or send names everything it needs at once. When the link to your phone cannot be made, Signal is connected to be read only, and the reason is given.
+- `account:logout` says when `HEADWATERS_TOKEN` or `HEADWATERS_API_KEY` in your shell keeps you signed in.
+
 ## 0.3.41
 
 - `feed:status` and `feed:accounts` mark the main address of a mail account that writes from several, so an app can tell it from a shared one.
