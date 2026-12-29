@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.41
+
+- `feed:status` and `feed:accounts` mark the main address of a mail account that writes from several, so an app can tell it from a shared one.
+
 ## 0.3.40
 
 - Apple Mail: only the addresses you chose to have read count as you. A message from an address you left out, such as a shared team address, is shown under its sender's name in a conversation you are both in, and is never taken as your own writing.
