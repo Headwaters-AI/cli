@@ -100,7 +100,10 @@ export function choose(all: FeedAccount[], chosen: string[] | undefined, add: st
   for (const id of add) {
     const up = all.find((x) => x.id === id)?.in
     // an account named together with some of its addresses is those
-    for (const x of up ? [up, id] : add.some(under(id)) ? [id] : whole(id)) on.add(x)
+    const some = !up && add.some(under(id))
+    // taken back whole, an address of it that is gone does not go on narrowing it
+    if (!up && !some) for (const c of [...on]) if (under(id)(c)) on.delete(c)
+    for (const x of up ? [up, id] : some ? [id] : whole(id)) on.add(x)
   }
   for (const id of drop) {
     for (const c of [...on]) if (c === id || under(id)(c)) on.delete(c)

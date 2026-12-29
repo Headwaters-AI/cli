@@ -222,9 +222,11 @@ function addressesOf(boxes: Box[]): Map<string, string[]> {
 function accounts(): FeedAccount[] {
   const boxes = mailboxes()
   const addresses = addressesOf(boxes)
+  // with nobody it went to on record an address cannot be left out, so none is offered
+  const told = !!sentTo()
   return [...new Map([...accountsByPart(boxes).values()].map((a) => [a.id, a])).values()].sort((a, b) => a.name.localeCompare(b.name)).flatMap((a) => {
     const own = addresses.get(a.id)!.map((name) => ({id: `${a.id}/${name}`, name, in: a.id}))
-    if (own.length > 1) return [a, ...own]
+    if (own.length > 1) return told ? [a, ...own] : [a]
     return [own.length ? {id: a.id, name: a.name.toLowerCase().includes(own[0].name) ? a.name : `${a.name} ${own[0].name}`, sole: own[0].id} : a]
   })
 }
@@ -250,17 +252,21 @@ function chosen(boxes: Box[], accounts: string[] | undefined): Box[] {
 function heldBy(accounts: string[]): (uri: string, label: string) => boolean | undefined {
   const boxes = mailboxes()
   const of = accountsByPart(boxes)
-  // an address of an account: what the account holds alone, and only that address is in
-  const addresses = [...addressesOf(boxes)].flatMap(([id, all]) => all.filter((a) => accounts.includes(`${id}/${a}`)).map((a) => ({id, a})))
-  const its = boxes.filter((b) => accounts.includes(of.get(mailboxParts(b.url)[0])!.id) || addresses.some((x) => x.id === of.get(mailboxParts(b.url)[0])!.id))
-  const theirs = new Set(its.map((b) => b.id))
+  const part = (b: Box) => of.get(mailboxParts(b.url)[0])!.id
+  const theirs = new Set(boxes.filter((b) => accounts.includes(part(b))).map((b) => b.id))
   const only = new Map<string, boolean>()
   for (const r of sql(envelope(), `select distinct m.conversation_id conv, m.mailbox box from messages m where m.deleted = 0 and ${skipped(boxes)}`)) {
     only.set(String(r.conv), (only.get(String(r.conv)) ?? true) && theirs.has(Number(r.box)))
   }
-  if (addresses.length) {
-    const named = new Set(sql(envelope(), onlyTo(its.filter((b) => b.kind !== 'skip'), addresses.map((x) => x.a), ownAddresses(boxes))).map((r) => String(r.conv)))
-    for (const conv of only.keys()) if (!named.has(conv)) only.set(conv, false)
+  // an address: what is hidden once it is left out. One that two accounts write from holds only what lies in its own alone
+  const addresses = addressesOf(boxes)
+  const open = boxes.filter((b) => b.kind !== 'skip')
+  for (const [id, all] of addresses) for (const a of all.filter((x) => accounts.includes(`${id}/${x}`))) {
+    const shared = [...addresses].some(([o, xs]) => o !== id && xs.includes(a))
+    const own = shared ? open.filter((b) => part(b) === id) : open
+    const elsewhere = list(open.filter((b) => !own.includes(b)).map((b) => b.id))
+    for (const r of sql(envelope(), `select distinct m.conversation_id conv from messages m where m.conversation_id > 0 and ${onlyTo(own, [a], ownAddresses(boxes))}
+      and m.conversation_id not in (select conversation_id from messages where deleted = 0 and conversation_id is not null and mailbox in (${elsewhere}))`)) only.set(String(r.conv), true)
   }
   const convs = new Map([...only].filter(([, yes]) => yes).map(([conv]) => [sourceUri({feed: 'mail', key: `mail:${conv}`}), conv]))
   const labels = new Map<string, Set<string>>()
@@ -289,30 +295,45 @@ function ownAddresses(boxes: Box[]): Set<string> {
 const skipped = (boxes: Box[]) => `m.mailbox not in (${list(boxes.filter((b) => b.kind === 'skip').map((b) => b.id))})`
 const from = (mine: Set<string>) => `m.sender in (select ROWID from addresses where lower(address) in (${quoted(mine)}))`
 
-/** The conversations in these mailboxes sent to or written from these addresses, with nothing in them the person wrote from another. */
-function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
-  const here = (m: string) => `${m}.deleted = 0 and ${m}.conversation_id is not null and ${m}.mailbox in (${list(boxes.map((b) => b.id))})`
-  const ids = (a: Iterable<string>) => `(select ROWID from addresses where lower(address) in (${quoted(a)}))`
-  // an earlier Mail names these columns otherwise
+/** The columns that say who a message was sent to (an earlier Mail names them otherwise), or undefined when Mail does not say. */
+function sentTo(): {message: string; address: string} | undefined {
   const cols = new Set(sql(envelope(), "select name from pragma_table_info('recipients')").map((r) => String(r.name)))
-  const [msg, addr] = cols.has('message') ? ['message', 'address'] : ['message_id', 'address_id']
-  const to = cols.has(msg) && cols.has(addr) ? ` or l.ROWID in (select ${msg} from recipients where ${addr} in ${ids(addresses)})` : ''
-  return `select l.conversation_id conv from messages l where ${here('l')} and (l.sender in ${ids(addresses)}${to})
-    except select w.conversation_id from messages w where ${here('w')} and w.sender in ${ids([...mine].filter((a) => !addresses.includes(a)))}`
+  return cols.has('message') && cols.has('address') ? {message: 'message', address: 'address'} :
+    cols.has('message_id') && cols.has('address_id') ? {message: 'message_id', address: 'address_id'} : undefined
 }
 
-/** What may be read of the mailboxes chosen: not the conversations of an address left out. */
+/**
+ * A condition: the message is in a conversation, in these mailboxes, sent to or written from these addresses, with
+ * nothing in it the person wrote from another. Refused when it cannot be told: a guess would read what was left out.
+ */
+function onlyTo(boxes: Box[], addresses: string[], mine: Set<string>): string {
+  const to = sentTo()
+  if (!to) throw new FeedError('Mail does not say here who a message was sent to, so one address cannot be left out. Choose whole accounts: ' +
+    'hwai feed:accounts mail --add <account>, or --remove <account>.', 'not_set_up')
+  const ids = (a: Iterable<string>) => `(select ROWID from addresses where lower(address) in (${quoted(a)}))`
+  const here = (m: string) => `${m}.deleted = 0 and ${m}.mailbox in (${list(boxes.map((b) => b.id))})`
+  const named = (m: string) => `(${m}.sender in ${ids(addresses)} or ${m}.ROWID in (select ${to.message} from recipients where ${to.address} in ${ids(addresses)}))`
+  const convs = `select l.conversation_id from messages l where ${here('l')} and l.conversation_id > 0 and ${named('l')}
+    except select w.conversation_id from messages w where ${here('w')} and w.sender in ${ids([...mine].filter((a) => !addresses.includes(a)))}`
+  // one Mail put in no conversation stands alone
+  return `(${here('m')} and (coalesce(m.conversation_id, 0) in (${convs}) or (coalesce(m.conversation_id, 0) = 0 and ${named('m')})))`
+}
+
+/** What may be read of the mailboxes chosen: nothing of an address left out, in whichever account its mail landed. */
 function mayRead(boxes: Box[], accounts: string[] | undefined, mine: Set<string>): string {
-  const parts = [skipped(boxes)]
   const of = accountsByPart(boxes)
-  for (const [id, all] of accounts ? addressesOf(boxes) : []) {
-    // an account chosen as a whole names none of its addresses
-    if (!accounts!.includes(id) || !accounts!.some((c) => c.startsWith(`${id}/`))) continue
-    const left = all.filter((a) => !accounts!.includes(`${id}/${a}`))
-    const its = boxes.filter((b) => b.kind !== 'skip' && of.get(mailboxParts(b.url)[0])!.id === id)
-    if (left.length) parts.push(`(m.mailbox not in (${list(its.map((b) => b.id))}) or coalesce(m.conversation_id, -1) not in (${onlyTo(its, left, mine)}))`)
-  }
-  return parts.join(' and ')
+  const open = boxes.filter((b) => b.kind !== 'skip')
+  // an account chosen as a whole names none of its addresses
+  const chosen = !accounts ? [] : [...addressesOf(boxes)].filter(([id]) => accounts.includes(id)).map(([id, all]) => {
+    const whole = !accounts.some((c) => c.startsWith(`${id}/`))
+    return {id, read: all.filter((a) => whole || accounts.includes(`${id}/${a}`)), left: all.filter((a) => !whole && !accounts.includes(`${id}/${a}`))}
+  })
+  const read = new Set(chosen.flatMap((c) => c.read))
+  const out = [...new Set(chosen.flatMap((c) => c.left))].filter((a) => !read.has(a))
+  // an address two accounts write from, left out of one and read in the other: only the one's mailboxes are without it
+  const parts = chosen.map((c) => ({c, both: c.left.filter((a) => read.has(a))})).filter((x) => x.both.length)
+    .map(({c, both}) => onlyTo(open.filter((b) => of.get(mailboxParts(b.url)[0])!.id === c.id), both, mine))
+  return [skipped(boxes), ...[...(out.length ? [onlyTo(open, out, mine)] : []), ...parts].map((x) => `not ${x}`)].join(' and ')
 }
 
 /** The message in a file, or undefined when it is not on this Mac or cannot be read. */

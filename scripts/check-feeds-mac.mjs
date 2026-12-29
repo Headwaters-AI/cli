@@ -165,8 +165,33 @@ await area('mail', async () => {
   const index = path.join(root, 'MailData', 'Envelope Index')
   db(index, 'alter table recipients rename column message to message_id; alter table recipients rename column address to address_id;')
   eq('mail: the same in an index laid out as earlier', await found(only), ['2', '3', '4'])
-  db(index, 'drop table recipients;')
-  eq('mail: with nobody it went to on record, who wrote decides', texts(await read(mail, {}, only)), ['Lunch?', 'Yes.', 'Are you there?', 'I am.'])
+  db(index, 'alter table recipients rename column message_id to other;')
+  eq('mail: with nobody it went to on record, an address left out is refused, never guessed', [await read(mail, {}, only).then(texts, (e) => [e.reason, /whole accounts/.test(e.message)]), await found(only).catch((e) => e.reason)], [['not_set_up', true], 'not_set_up'])
+  eq('mail: ...no address is offered, and whole accounts are read', [mail.accounts(), texts(await read(mail, {}, {accounts: [ME]})).length], [[{id: ME, name: 'Work'}], 8])
+
+  // mail to the address left out that landed in another account that is read
+  const HOME = 'home@example.com'
+  const two = [...rows, {id: 20, box: 'Archive', from: BEN, to: [HELP], at: ago(12), body: 'Forwarded to home', conv: 20}, {id: 21, box: 'Home sent', from: HOME, to: [BEN], at: ago(11), body: 'From home', conv: 21},
+    {id: 22, box: 'Archive', from: BEN, to: [HELP, HOME], at: ago(11), body: 'To both', conv: 22}, {id: 23, box: 'Home sent', from: HOME, to: [BEN], at: ago(10), body: 'Answered from home', conv: 22},
+    {id: 24, box: 'Archive', from: BEN, to: [HELP], at: ago(10), body: 'In no conversation', conv: 0}, {id: 25, box: 'Archive', from: BEN, to: [HOME], at: ago(10), body: 'For home', conv: 0}]
+  const lay = (all) => {
+    mailbox(all, {...BOXES, 'Home sent': 5})
+    db(index, `update mailboxes set url = 'imap://acct2/' || case ROWID when 4 then 'INBOX' else 'Sent%20Messages' end where ROWID in (4, 5)`)
+    fs.mkdirSync(path.join(root, 'acct2'), {recursive: true})
+    fs.renameSync(path.join(root, 'acct1', 'Archive.mbox'), path.join(root, 'acct2', 'INBOX.mbox'))
+    fs.renameSync(path.join(root, 'acct1', 'Home sent.mbox'), path.join(root, 'acct2', 'Sent Messages.mbox'))
+  }
+  lay(two)
+  db(at('Accounts4.sqlite'), `insert into ZACCOUNT values (2, 'acct2', '${HOME}', 'Home', null);`)
+  const both = {accounts: [ME, `${ME}/${ME}`, HOME, `${HOME}/${HOME}`]}
+  const of = async (o) => { const t = JSON.stringify(await mail.search({words: [], limit: 99, ...o}, 'Me')); return ['Forwarded to home', 'From home', 'To both', 'In no conversation', 'For home', 'It broke', 'Lunch?'].filter((x) => t.includes(x)) }
+  eq('mail: mail to an address left out is hidden in every account, but not what was answered from another address', await of(both), ['From home', 'To both', 'For home', 'Lunch?'])
+  eq('mail: with it ticked again, all of it is there', (await of({accounts: [ME, HOME]})).length, 7)
+  eq('mail: the texts of an address count what landed in another account', [mail.heldBy([HELP_ID])('mail://20', 'x'), mail.heldBy([HELP_ID])('mail://22', 'x'), mail.heldBy([HELP_ID])('mail://1', 'x')], [undefined, false, undefined])
+  // an address both accounts write from, left out of one of them only
+  lay([...two, {id: 30, box: 'Home sent', from: HELP, to: [BEN], at: ago(9), body: 'Helped from home', conv: 30}])
+  const shared = {accounts: [ME, `${ME}/${ME}`, HOME, `${HOME}/${HOME}`, `${HOME}/${HELP}`]}
+  eq('mail: an address read in one account and left out of another is hidden in the other only', await of(shared), ['Forwarded to home', 'From home', 'To both', 'In no conversation', 'For home', 'Lunch?'])
 
   fs.rmSync(at('Accounts4.sqlite'))
   db(at('Accounts4.sqlite'), 'create table ZACCOUNT (Z_PK integer primary key);')
@@ -383,6 +408,7 @@ await area('choosing accounts', async () => {
   eq('choosing: the account goes with its last address, and comes back whole or with one', [choose(tree, ['w', 'w/a', 'h'], [], ['w/a']), choose(tree, ['h', 'h/h'], ['w']), choose(tree, ['h', 'h/h'], ['w/b'])], [['h', 'h/h'], ['h', 'h/h', 'w', 'w/a', 'w/b'], ['h', 'h/h', 'w', 'w/b']])
   eq('choosing: an account named with some of its addresses is those', [choose(tree, [], ['w', 'w/a', 'h']), choose(tree, ['w', 'w/a', 'h', 'h/h'], [], ['w'])], [['w', 'w/a', 'h', 'h/h'], ['h', 'h/h']])
   eq('choosing: what each choice reads', [reading(undefined), reading(['w']), reading(['w', 'w/b']), reading(['h']), reading(['w/a'])], ['w w/a w/b h', 'w w/a w/b', 'w w/b', 'h', ''])
+  eq('choosing: an account taken back whole forgets an address that is gone', choose([{id: 'w', name: 'Work'}], ['w', 'w/gone'], ['w']), ['w'])
   const later = [...tree.slice(0, 3), {id: 'h', name: 'Home'}, {id: 'h/h', name: 'h', in: 'h'}, {id: 'h/new', name: 'new', in: 'h'}]
   eq('choosing: a second address found later is not read by itself', [isRead(later, ['h', 'h/h'], 'h/h'), isRead(later, ['h', 'h/h'], 'h/new')], [true, false])
 })
