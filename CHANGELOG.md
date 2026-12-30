@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.45
+
+- Agent sessions holds an account for each agent found on your machine (Claude Code, Codex). `feed:accounts sessions` chooses which are read, and `feed:connect sessions --account claude` starts with one.
+- Agent sessions keeps only what you typed. The summary a long session starts over from, interruption markers and messages from other agents were taken as yours. A message you sent with a screenshot was left out, and now counts.
+
 ## 0.3.44
 
 - When Headwaters has a problem of its own (HTTP 500), `hwai` says so and to try again. It used to ask you to check the base URL.
