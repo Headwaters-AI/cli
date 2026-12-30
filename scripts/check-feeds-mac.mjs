@@ -430,6 +430,22 @@ await area('sessions', async () => {
   const r1 = await read(sessions, {}, {limit: 2})
   const r2 = await read(sessions, r1.next, {limit: 2})
   eq('sessions: a limit never stops between two turns of one moment', [...texts(r1), ...texts(r2)], ['first', 'second', 'third'])
+  eq('sessions: one agent on this machine, one account', sessions.accounts(), [{id: 'claude', name: 'Claude Code'}])
+
+  // what stands where a person's words go, and is not theirs
+  const turn = (content, more = {}) => JSON.stringify({type: 'user', timestamp: ago(1), message: {content}, ...more})
+  fs.writeFileSync(at('claude', 'p', 's.jsonl'), [
+    turn('This session is being continued from a previous conversation. Summary: a lot'), turn('A summary in other words', {isCompactSummary: true}),
+    turn([{type: 'text', text: '[Request interrupted by user]'}]), turn('<teammate-message from="x">do it</teammate-message>'),
+    turn('Sent by an app', {origin: {kind: 'plugin', name: 'x'}}), turn([{type: 'tool_result', content: 'ok'}, {type: 'text', text: 'and a note'}]),
+    turn([{type: 'image', source: {}}, {type: 'text', text: 'Make the button wider'}]), turn('Rename the map page', {origin: {kind: 'human'}}),
+    turn('[3rdI unblock] I want to discuss "the lease is signed".\n===\nask for a longer lease'), turn('[3rdI unblock] Nothing added.\n===')].join('\n'))
+  eq('sessions: only what the person typed', texts(await read(sessions)), ['Make the button wider', 'Rename the map page', 'ask for a longer lease'])
+
+  fs.mkdirSync(at('codex'), {recursive: true})
+  fs.writeFileSync(at('codex', 'r.jsonl'), JSON.stringify({type: 'response_item', timestamp: ago(1), payload: {type: 'message', role: 'user', content: [{type: 'input_text', text: 'said to Codex'}]}}))
+  eq('sessions: two agents', sessions.accounts().map((x) => x.id), ['claude', 'codex'])
+  eq('sessions: an agent left out is not read', [texts(await read(sessions, {}, {accounts: ['codex']})), texts(await read(sessions, {}, {accounts: ['claude']})).length, texts(await read(sessions)).length], [['said to Codex'], 3, 4])
 })
 
 // after Signal's: the registry loads every feed, and Signal finds its sqlcipher as it loads

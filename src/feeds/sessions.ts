@@ -10,9 +10,14 @@ import type {FeedChunk, FeedType, ReadOptions, ReadResult} from './types.js'
 
 const HOME = os.homedir()
 const ROOTS = [
-  {harness: 'claude', dir: process.env.HWAI_CLAUDE_PROJECTS || path.join(HOME, '.claude', 'projects')},
-  {harness: 'codex', dir: process.env.HWAI_CODEX_SESSIONS || path.join(HOME, '.codex', 'sessions')},
+  {harness: 'claude', name: 'Claude Code', dir: process.env.HWAI_CLAUDE_PROJECTS || path.join(HOME, '.claude', 'projects')},
+  {harness: 'codex', name: 'Codex', dir: process.env.HWAI_CODEX_SESSIONS || path.join(HOME, '.codex', 'sessions')},
 ]
+const here = () => ROOTS.filter((r) => fs.existsSync(r.dir))
+/** what a harness puts where a person's words go: its own tags and markers, another agent's message, the summary a model wrote */
+const NOT_TYPED = /^\s*(<(command-|local-command|system-reminder|user-memory|bash-|task-notification|teammate-message|channel|ide_|user-prompt-submit-hook)|\[Request interrupted by user|This session is being continued from a previous conversation|Caveat: The messages below were generated)/
+/** a message an app drafted and the person added to: theirs is what stands under its line of === */
+const DRAFTED = /^\[3rdI [^\]]*\][\s\S]*?\n===(\n|$)/
 /** runs started by a script in a temporary folder are not the person typing */
 const SCRIPTED = /\/(tmp|private\/tmp|var\/folders)\//
 
@@ -33,12 +38,15 @@ function* jsonlFiles(dir: string, depth = 0): Generator<string> {
 /** The person's own words in one session line, or undefined for anything else. */
 function typed(harness: string, line: Record<string, unknown>): {text: string; at: string; cwd?: string} | undefined {
   if (harness === 'claude') {
-    if (line.type !== 'user' || line.isMeta || line.isSidechain) return undefined
+    if (line.type !== 'user' || line.isMeta || line.isSidechain || line.isCompactSummary || line.isVisibleInTranscriptOnly) return undefined
+    // newer logs say who wrote it
+    const by = (line.origin as {kind?: string} | undefined)?.kind
+    if (by && by !== 'human') return undefined
     const m = line.message as {content?: unknown} | undefined
     const c = m?.content
     const text = typeof c === 'string' ? c
-      : Array.isArray(c) && c.every((p) => (p as {type?: string}).type === 'text') ? c.map((p) => (p as {text?: string}).text ?? '').join('\n') : ''
-    if (!text || /^\s*<(command-|local-command|system-reminder|user-memory|bash-|task-notification)/.test(text)) return undefined
+      : Array.isArray(c) && !c.some((p) => (p as {type?: string}).type === 'tool_result') ? c.filter((p) => (p as {type?: string}).type === 'text').map((p) => (p as {text?: string}).text ?? '').join('\n') : ''
+    if (!text.trim() || NOT_TYPED.test(text)) return undefined
     return {text, at: String(line.timestamp ?? ''), cwd: typeof line.cwd === 'string' ? line.cwd : undefined}
   }
   const p = line.payload as {type?: string; role?: string; content?: Array<{type?: string; text?: string}>} | undefined
@@ -102,7 +110,11 @@ export const sessions: FeedType = {
   from: 'what you typed to Claude Code and Codex on this machine',
   medium: 'other',
   problem() {
-    return ROOTS.some((r) => fs.existsSync(r.dir)) ? undefined : 'No Claude Code or Codex sessions on this machine.'
+    return here().length ? undefined : 'No Claude Code or Codex sessions on this machine.'
+  },
+  /** each agent found on this machine, so any one can be left out */
+  accounts() {
+    return here().map((r) => ({id: r.harness, name: r.name}))
   },
   async read(opts: ReadOptions): Promise<ReadResult> {
     const after = opts.cursor.imported_through ?? opts.since ?? ''
@@ -111,6 +123,7 @@ export const sessions: FeedType = {
     let last = opts.cursor.imported_through
     let read = 0
     for (const root of ROOTS) {
+      if (opts.accounts && !opts.accounts.includes(root.harness)) continue
       for (const file of jsonlFiles(root.dir)) {
         let st: fs.Stats
         try {
@@ -134,6 +147,8 @@ export const sessions: FeedType = {
           if (headless(line)) break
           const t = typed(root.harness, line)
           if (!t || !t.at || t.at <= after) continue
+          t.text = t.text.replace(DRAFTED, '')
+          if (!t.text.trim()) continue
           if (t.cwd && (SCRIPTED.test(t.cwd + '/') || excluded(opts, t.cwd))) continue
           read++
           if (!last || t.at > last) last = t.at
@@ -141,7 +156,7 @@ export const sessions: FeedType = {
           let c = chunks.get(key)
           if (!c) {
             const where = t.cwd ? path.basename(t.cwd) : root.harness
-            chunks.set(key, c = {feed: 'sessions', key, title: `${root.harness === 'claude' ? 'Claude Code' : 'Codex'} in ${where}, ${t.at.slice(0, 10)}`,
+            chunks.set(key, c = {feed: 'sessions', key, title: `${root.name} in ${where}, ${t.at.slice(0, 10)}`,
               medium: 'other', solo: true, messages: []})
           }
           c.messages.push({id: `${key}:${n}`, at: t.at, self: true, who: opts.self, text: t.text.trim()})
