@@ -213,6 +213,7 @@ await group('the client', async () => {
     }
     if (mode === '503' && n < 3) return send(503, '<html>busy</html>', 'text/html')
     if (mode === 'down') return send(503, '<html>busy</html>', 'text/html')
+    if (mode === 'broke') return send(500, 'Internal Server Error', 'text/plain')
     if (mode === 'portal') return send(200, '<html>Sign in to the wifi</html>', 'text/html')
     send(200, {ok: true})
   })
@@ -225,6 +226,8 @@ await group('the client', async () => {
     eq('502, 503, 504 on a read: asked again', await run('503', () => client.get('/v1/x')), [{ok: true}, 3])
     ;[err, count] = await run('down', () => client.get('/v1/x'))
     eq('still down: says so, not a wrong address', [/temporarily unavailable/.test(err.message), count], [true, 3])
+    ;[err, count] = await run('broke', () => client.get('/v1/x'))
+    eq('a plain 500: ours, not a wrong address, asked once', [/temporarily unavailable \(HTTP 500\)/.test(err.message), count], [true, 1])
     eq('a write is not repeated on 503', (await run('down', () => client.post('/v1/x', {body: {}})))[1], 1)
     ;[err] = await run('portal', () => client.get('/v1/x'))
     eq('a sign-in page is named', [/Something other than Headwaters answered/.test(err.message), err.reason], [true, 'network'])
