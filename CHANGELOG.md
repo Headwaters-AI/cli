@@ -1,9 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- When Headwaters has a problem of its own (HTTP 500), `hwai` says so and to try again. It used to ask you to check the base URL.
-
 ## 0.3.43
 
 - Apple Mail lists On My Mac among your accounts only when mail is saved there. Empty, it is left out.
