@@ -457,7 +457,7 @@ export class HwClient {
     // some other server, and an "update the CLI" hint would send people the
     // wrong way.
     const type = resp.headers.get('content-type') ?? ''
-    if (!type.includes('json') && [502, 503, 504].includes(resp.status)) {
+    if (!type.includes('json') && resp.status >= 500) {
       const error = new HwAPIError(resp.status, `Headwaters is temporarily unavailable (HTTP ${resp.status}). Try again in a moment.`)
       this.lastError = error
       return error
