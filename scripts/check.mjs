@@ -1232,6 +1232,39 @@ await keyFallback()
   fs.rmSync(home, {recursive: true, force: true})
 }
 
+// --- account:token: the sign-in's token, renewed when it is due, and never a key ---
+{
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hwai-token-'))
+  fs.mkdirSync(path.join(home, '.headwaters'))
+  const file = path.join(home, '.headwaters', 'config.json')
+  const asked = []
+  const server = http.createServer((req, res) => {
+    asked.push(req.url)
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({access_token: 'hwo_at_new', refresh_token: 'hwo_rt_new', expires_in: 3600}))
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const run = (cfg, args = [], extra = {}) => new Promise((resolve) => {
+    fs.writeFileSync(file, JSON.stringify({base_url: base, credentials_base_url: base, ...cfg}))
+    execFile(process.execPath, ['bin/run.js', 'account:token', ...args],
+      {env: {...process.env, HOME: home, HEADWATERS_TOKEN: '', HEADWATERS_API_KEY: '', HEADWATERS_BASE_URL: '', ...extra}, encoding: 'utf8'},
+      (err, stdout, stderr) => resolve({code: err?.code ?? 0, out: stdout.trim(), err: stderr}))
+  })
+  const oauth = (ms) => ({token: 'hwo_at_old', oauth_refresh_token: 'hwo_rt_old', oauth_client_id: 'c', oauth_expires_at: String(Date.now() + ms)})
+
+  eq('account:token: prints a good token alone, asking nothing', [(await run(oauth(3_600_000))).out, asked.length], ['hwo_at_old', 0])
+  eq('account:token: renews one that has run out', (await run(oauth(-1000))).out, 'hwo_at_new')
+  eq('account:token: the renewed token is saved', [asked, JSON.parse(fs.readFileSync(file, 'utf8')).token], [['/oauth/token'], 'hwo_at_new'])
+  eq('account:token --json: the token and its API', JSON.parse((await run({token: 'jwt'}, ['--json'])).out), {token: 'jwt', base_url: base})
+  const key = await run({api_key: 'secret-key'})
+  eq('account:token: an API key is not a sign-in, and is not shown', [key.code !== 0, /account:login/.test(key.err), /secret-key/.test(key.out + key.err)], [true, true, false])
+  const other = await run({token: 'jwt', credentials_base_url: 'https://elsewhere.example'})
+  eq('account:token: a token saved for another API is held back', [other.code !== 0, /elsewhere/.test(other.err), /jwt/.test(other.out)], [true, true, false])
+  server.close()
+  fs.rmSync(home, {recursive: true, force: true})
+}
+
 // --- a failed style job is a failed wait --------------------------------------
 async function failedStyleJob() {
   const srv = http.createServer((req, res) => {

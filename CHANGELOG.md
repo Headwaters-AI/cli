@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `hwai account:token` prints the token of your sign-in, renewed if it is about to run out, for a program on your machine that calls the API as you. It never prints an API key.
+
 ## 0.3.45
 
 - Agent sessions holds an account for each agent found on your machine (Claude Code, Codex). `feed:accounts sessions` chooses which are read, and `feed:connect sessions --account claude` starts with one.
