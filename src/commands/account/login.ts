@@ -67,9 +67,8 @@ export default class AuthLogin extends BaseCommand {
     const {placeHere, serveLogin} = await import('../../login-page.js')
     const then = next === undefined ? undefined : placeHere(next)
     if (next !== undefined && !then) this.error('--then takes a page on this computer, such as http://localhost:4747/')
-    // Headwaters Local open here: go on to its dashboard once signed in, not to a page that only says so
-    const local = next === undefined ? await localDashboard() : undefined
-    const page = await serveLogin(resolveBaseUrl(baseFlag), {then: then ?? local})
+    // on its own, it goes on into Headwaters Local, not to a page that only says so
+    const page = await serveLogin(resolveBaseUrl(baseFlag), then ? {then} : {into: openingLocal()})
     // stderr, so --json output stays a single JSON value on stdout
     process.stderr.write(`\nTo sign in, use the page in your browser. If it does not open, open this link on this computer. It works once:\n\n    ${page.url}\n\n` +
       'Waiting for you to sign in...\n')
@@ -141,11 +140,18 @@ export default class AuthLogin extends BaseCommand {
   }
 }
 
-/** A fresh link to the dashboard of the Headwaters Local running here, if one is. */
-async function localDashboard(): Promise<string | undefined> {
-  const {link, runningDir} = await import('../../local.js')
-  const dir = await runningDir().catch(() => undefined)
-  if (!dir) return undefined
-  const got = await link(dir, '/dashboard').catch(() => undefined)
-  return got && 'url' in got ? got.url : undefined
+/**
+ * Headwaters Local, opening while the person signs in: gives a fresh link to its
+ * dashboard when asked, or nothing where it cannot open here or takes too long.
+ */
+function openingLocal(): () => Promise<string | undefined> {
+  const opening = import('../../local.js').then(async (L) => ({L, dir: (await L.open()).dir})).catch(() => undefined)
+  return async () => {
+    const late = new Promise<undefined>((ok) => {
+      setTimeout(() => ok(undefined), 45_000).unref()
+    })
+    const local = await Promise.race([opening, late])
+    const got = await local?.L.link(local.dir, '/dashboard').catch(() => undefined)
+    return got && 'url' in got ? got.url : undefined
+  }
 }

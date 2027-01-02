@@ -145,6 +145,20 @@ const cookieOf = (r) => r.headers['set-cookie']?.[0].split(';')[0] ?? ''
   await page.signedIn
 }
 
+// --- signing in on its own goes on into Headwaters Local ---------------------------
+for (const [said, place] of [['it goes on into Local, asked for once signed in', 'http://localhost:4747/open?key=x'], ['where Local cannot open, it ends here', undefined]]) {
+  let asked = 0
+  const page = await serveLogin(BASE, {into: async () => { asked++; return place }})
+  const shown = await call(page.url)
+  eq('no other page may show it', [shown.headers['content-security-policy'].match(/frame-ancestors (.*)/)[1], shown.headers['x-frame-options'], asked], ["'none'", 'DENY', 0])
+  eq('its typefaces come from ours and nowhere else', shown.headers['content-security-policy'].match(/font-src ([^;]*)/)[1], 'https://studio.headwaters.ai')
+  const wrong = JSON.parse((await post(page, 'login', cookieOf(shown), {login: 'ada', password: 'no'})).text)
+  eq('a wrong password asks for nothing', [!!wrong.error, asked], [true, 0])
+  const {then} = JSON.parse((await post(page, 'login', cookieOf(shown), {login: 'ada', password: 'Right-horse9'})).text)
+  eq(said, [then, asked], [place, 1])
+  await page.signedIn
+}
+
 // --- another program on the port --------------------------------------------------
 {
   const other = http.createServer()
@@ -153,7 +167,11 @@ const cookieOf = (r) => r.headers['set-cookie']?.[0].split(';')[0] ?? ''
   const held = await holdPort('localhost', (req, res) => res.end(), taken)
   eq('a port whose ::1 another program holds is not used', [held.port === taken, held.servers.length], [false, 2])
   eq('and both of ours are the same port', held.servers.map((s) => [s.address().address, s.address().port]), [['127.0.0.1', held.port], ['::1', held.port]])
-  for (const s of [other, ...held.servers]) s.close()
+  const main = http.createServer()
+  await new Promise((r) => main.listen(0, '127.0.0.1', r))
+  const next = await holdPort('localhost', (req, res) => res.end(), main.address().port)
+  eq('nor one whose 127.0.0.1 is held', next.port === main.address().port, false)
+  for (const s of [main, other, ...held.servers, ...next.servers]) s.close()
 }
 
 // --- an account is made --------------------------------------------------------

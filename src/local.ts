@@ -173,6 +173,44 @@ export async function start(dir: string, {port, to}: {port?: number; to?: string
   throw new Error(`Headwaters Local did not start in time. Its log is ${path.join(dir, 'local.log')}`)
 }
 
+/** Local's own port, or any free one where another program has it. */
+async function freePort(): Promise<number> {
+  const {hold} = await import('./login-page.js')
+  const {port, servers} = await hold('localhost', (_req, res) => res.end(), 4747)
+  await Promise.all(servers.map((s) => new Promise((done) => {
+    s.close(done)
+  })))
+  return port
+}
+
+/** The folder a version was unpacked in, without its path. */
+const versionOf = (dir: string): string => path.basename(dir)
+
+/** Open Local: the one running, or else the newest version, installed first if need be. */
+export async function open({port, update, say = () => {}}: {port?: number; update?: boolean; say?: (line: string) => void} = {}): Promise<{dir: string; url: string; version: string; started: boolean}> {
+  // one already running is used as it is: restarting it would end any call in it
+  const running = await runningDir()
+  if (running) {
+    const got = await link(running, '/dashboard')
+    if ('url' in got) return {dir: running, url: got.url, version: versionOf(running), started: false}
+  }
+
+  const have = installed()
+  let dir = have[0] && path.join(LOCAL_DIR, have[0])
+  try {
+    const release = await latest(update)
+    if (!have.includes(release.tag)) say(`Installing Headwaters Local ${release.tag}...`)
+    dir = await install(release)
+  } catch (error) {
+    // offline, or the download failed: run what is here
+    if (!dir) throw error
+    say(`${(error as Error).message} Opening ${versionOf(dir)} for now.`)
+  }
+
+  say('Starting Headwaters Local...')
+  return {dir, url: await start(dir, {port: port ?? await freePort(), to: '/dashboard'}), version: versionOf(dir), started: true}
+}
+
 /** Close every Local started here. Returns how many were running. */
 export async function stopAll(): Promise<number> {
   let closed = 0
