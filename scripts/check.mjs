@@ -2671,7 +2671,8 @@ async function cleanStart() {
   const config = await Config.load(path.resolve('.'))
   const ids = config.commands.map((c) => c.id).sort()
   eq('clean start: every command is tool:verb, none under an old topic',
-    ids.filter((id) => id !== 'help' && (!id.includes(':') || OLD_TOPICS.includes(id.split(':')[0]))), [])
+    // `hwai local` is the one command that is a place, not a tool's verb: it opens Headwaters Local (--kill closes it)
+    ids.filter((id) => !['help', 'local'].includes(id) && (!id.includes(':') || OLD_TOPICS.includes(id.split(':')[0]))), [])
   for (const id of ['face:create', 'face:list', 'face:compile', 'face:publish', 'face:share', 'face:edit', 'face:delete',
     'maestro:choices', 'maestro:decide', 'maestro:chat',
     'state:create', 'state:use', 'state:get', 'state:add', 'state:edit', 'state:delete', 'state:task', 'state:share', 'state:publish',
