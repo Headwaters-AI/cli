@@ -65,7 +65,8 @@ export async function latest(fresh = false): Promise<Release> {
 
 async function download(url: string): Promise<Buffer> {
   const res = await fetch(url, {headers: {'User-Agent': 'hwai'}, redirect: 'follow'})
-  if (!res.ok) throw new Error(`Headwaters Local did not download (${res.status}). Try again.`)
+  // a release just published can list its files a minute before they download
+  if (!res.ok) throw new Error(res.status === 404 ? 'Headwaters Local is not ready to download yet. Try again in a minute.' : `Headwaters Local did not download (${res.status}). Try again.`)
   return Buffer.from(await res.arrayBuffer())
 }
 

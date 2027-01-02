@@ -51,12 +51,23 @@ export default class Local extends BaseCommand {
         if (!have.length) throw error
       }
 
+      let fresh: string | undefined
       if (release && !have.includes(release.tag)) {
         if (!this.jsonEnabled()) process.stderr.write(`Installing Headwaters Local ${release.tag}...\n`)
-        dir = await L.install(release)
+        try {
+          fresh = await L.install(release)
+        } catch (error) {
+          // the version already here still runs
+          if (!have.length) throw error
+          if (!this.jsonEnabled()) process.stderr.write(`${(error as Error).message} Opening ${have[0]} for now.\n`)
+        }
+      }
+
+      if (fresh && release) {
+        dir = fresh
         version = release.tag
       } else {
-        version = release?.tag ?? have[0]
+        version = release && have.includes(release.tag) ? release.tag : have[0]
         dir = `${L.LOCAL_DIR}/${version}`
       }
 
