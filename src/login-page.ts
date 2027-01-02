@@ -102,7 +102,13 @@ const listen = (server: http.Server, port: number, host: string): Promise<void> 
 export async function hold(host: string, answer: http.RequestListener, first = 0): Promise<{port: number; servers: http.Server[]}> {
   for (let tries = 0; tries < 20; tries++) {
     const four = http.createServer(answer)
-    await listen(four, tries === 0 ? first : 0, '127.0.0.1')
+    try {
+      await listen(four, tries === 0 ? first : 0, '127.0.0.1')
+    } catch (err) {
+      if (tries === 0 && first && (err as NodeJS.ErrnoException).code === 'EADDRINUSE') continue
+      throw err
+    }
+
     const {port} = four.address() as {port: number}
     if (host !== 'localhost') return {port, servers: [four]}
     const six = http.createServer(answer)
@@ -124,10 +130,11 @@ export async function hold(host: string, answer: http.RequestListener, first = 0
  * `then` is the page that asked and is gone back to once signed in (see
  * placeHere). It may show this one inside itself, so this is served under the
  * same name for this computer as it is: to a browser, one site. Left out, the
- * page stands alone and says to go back to the agent.
+ * page stands alone. `into` is then asked for a place to go on to, once signed
+ * in; with none, the page says to go back to the agent.
  */
-export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}: {waitMs?: number; then?: string} = {}): Promise<LoginPage> {
-  const host = then ? new URL(then).hostname : '127.0.0.1'
+export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then, into}: {waitMs?: number; then?: string; into?: () => Promise<string | undefined>} = {}): Promise<LoginPage> {
+  const host = then ? new URL(then).hostname : into ? 'localhost' : '127.0.0.1'
   const key = secret()
   const cookie = secret()
   const at = `/${crypto.randomBytes(9).toString('base64url')}/`
@@ -141,7 +148,7 @@ export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}
 
   const headers = (nonce = ''): Record<string, string> => ({
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; ` : ''}` +
+    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; font-src https://studio.headwaters.ai; connect-src 'self'; ` : ''}` +
       `base-uri 'none'; form-action 'none'; frame-ancestors ${then ? new URL(then).origin : "'none'"}`,
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
@@ -234,7 +241,7 @@ export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}
         res.once('close', () => settle.ok(who))
       }
 
-      json(res, 200, who ? {...said, then} : said)
+      json(res, 200, who ? {...said, then: then ?? await into?.()} : said)
     } catch (err) {
       const words = err instanceof Say || err instanceof HwAPIError ? err.message.split('\n')[0] : 'Something went wrong here. Try again.'
       json(res, 400, {error: words})

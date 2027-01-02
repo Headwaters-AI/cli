@@ -31,50 +31,11 @@ export default class Local extends BaseCommand {
       return result
     }
 
-    // one already running is used as it is: restarting it would end any call in it
-    let dir = await L.runningDir()
-    let url: string | undefined
-    let started = false
-    if (dir) {
-      const got = await L.link(dir, '/dashboard')
-      if ('url' in got) url = got.url
+    const say = (line: string): void => {
+      if (!this.jsonEnabled()) process.stderr.write(`${line}\n`)
     }
 
-    let version = dir ? dir.split(/[\\/]/).pop() : undefined
-    if (!url) {
-      const have = L.installed()
-      let release
-      try {
-        release = await L.latest(flags.update)
-      } catch (error) {
-        // offline, or the releases did not answer: run what is here
-        if (!have.length) throw error
-      }
-
-      let fresh: string | undefined
-      if (release && !have.includes(release.tag)) {
-        if (!this.jsonEnabled()) process.stderr.write(`Installing Headwaters Local ${release.tag}...\n`)
-        try {
-          fresh = await L.install(release)
-        } catch (error) {
-          // the version already here still runs
-          if (!have.length) throw error
-          if (!this.jsonEnabled()) process.stderr.write(`${(error as Error).message} Opening ${have[0]} for now.\n`)
-        }
-      }
-
-      if (fresh && release) {
-        dir = fresh
-        version = release.tag
-      } else {
-        version = release && have.includes(release.tag) ? release.tag : have[0]
-        dir = `${L.LOCAL_DIR}/${version}`
-      }
-
-      if (!this.jsonEnabled()) process.stderr.write('Starting Headwaters Local...\n')
-      url = await L.start(dir, {port: flags.port, to: '/dashboard'})
-      started = true
-    }
+    const {url, version, started} = await L.open({port: flags.port, update: flags.update, say})
 
     if (!flags['no-browser']) {
       const {openInBrowser} = await import('../../open.js')
