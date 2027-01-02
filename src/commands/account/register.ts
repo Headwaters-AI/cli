@@ -1,8 +1,9 @@
 import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
-import {saveCredentials, resolveBaseUrl} from '../../config.js'
-import {rememberUsername} from '../../me.js'
+import {resolveBaseUrl} from '../../config.js'
+import {readInput} from '../../utils.js'
+import {createAccount, passwordNeeds, usernameFits} from '../../sign-in.js'
 
 export default class AuthRegister extends BaseCommand {
   static description = 'Create a new Headwaters account'
@@ -13,7 +14,8 @@ export default class AuthRegister extends BaseCommand {
     password: Flags.string({
       description:
         'Password: 8 to 64 characters, with an uppercase letter, a lowercase letter, a digit and a special character. ' +
-        'Leave it out to be asked for it, without it showing as you type',
+        'Leave it out to be asked for it, without it showing as you type, or "-" to read it from stdin. ' +
+        'Written here, other programs on this computer can see it',
     }),
     username: Flags.string({
       description: 'Username: 3 to 32 characters, starting with a lowercase letter, then lowercase letters, numbers or underscores (no dashes). It can never be changed',
@@ -31,45 +33,26 @@ export default class AuthRegister extends BaseCommand {
   async run(): Promise<unknown> {
     const {flags} = await this.parse(AuthRegister)
     // The server's rules, checked first so a typo is not a validator error.
-    if (!/^[a-z][a-z0-9_]{2,31}$/.test(flags.username)) {
+    if (!usernameFits(flags.username)) {
       this.error('--username must be 3 to 32 characters, start with a lowercase letter, and use only lowercase letters, numbers or underscores (no dashes).')
     }
-    const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
-    const missing = [
-      password.length < 8 || password.length > 64 ? '8 to 64 characters' : '',
-      /[A-Z]/.test(password) ? '' : 'an uppercase letter',
-      /[a-z]/.test(password) ? '' : 'a lowercase letter',
-      /\d/.test(password) ? '' : 'a digit',
-      /[!@#$%^&*()_+\-=[\]{}|;:,.<>?/~`]/.test(password) ? '' : 'a special character (!@#$%^&* and the like)',
-    ].filter(Boolean)
+    const password = flags.password === '-'
+      ? (await readInput('-')).replace(/\r?\n$/, '')
+      : await this.secretOrPrompt(flags.password, 'password', 'Password')
+    const missing = passwordNeeds(password)
     if (missing.length > 0) this.error(`The password needs ${missing.join(', ')}.`)
 
     const baseUrl = resolveBaseUrl(flags['base-url'])
-    const client = new HwClient(baseUrl)
-
-    const payload: Record<string, unknown> = {
-      email: flags.email,
-      password,
-      username: flags.username,
-      source: 'cli',
-    }
-
-    let data: Record<string, unknown>
+    let inner: Record<string, unknown>
+    let token: string
     try {
-      data = (await client.postNoAuth('/auth/register-email', payload)) as Record<string, unknown>
+      ({data: inner, token} = await createAccount(baseUrl, {username: flags.username, email: flags.email, password}))
     } catch (err) {
       if (err instanceof HwAPIError) {
         this.error(`Registration failed (${err.statusCode}): ${err.message}`)
       }
-      throw err
-    }
 
-    // Unwrap StandardResponse envelope if present
-    const inner = (data.data ?? data) as Record<string, unknown>
-    const token = (inner.access_token ?? inner.token) as string | undefined
-    if (token) {
-      saveCredentials({token}, baseUrl)
-      rememberUsername(flags.username)
+      throw err
     }
 
     const result: Record<string, unknown> = {

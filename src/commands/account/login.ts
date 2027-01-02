@@ -3,24 +3,25 @@ import {randomBytes} from 'node:crypto'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
-import {saveConfig, saveCredentials, resolveBaseUrl} from '../../config.js'
+import {saveConfig, resolveBaseUrl} from '../../config.js'
 import {myUsername} from '../../me.js'
 
 export default class AuthLogin extends BaseCommand {
-  static description = 'Sign in and save the session. With no account, opens the website in your browser to approve the sign-in ' +
-    '(the whole account, as with a password). Or give your username or email to type the password here, ' +
-    'or use --device to approve a short code from another device (for subscribers).'
+  static description = 'Sign in and save the session. On its own, opens a sign-in page in your browser, served by hwai on this computer, ' +
+    'where you can also create an account. Or give your username or email to type the password here, ' +
+    'use --website to approve it on the website, or use --device to approve a short code from another device (for subscribers).'
 
   static examples = [
     '<%= config.bin %> <%= command.id %>',
     '<%= config.bin %> <%= command.id %> alice',
     '<%= config.bin %> <%= command.id %> alice@example.com',
+    '<%= config.bin %> <%= command.id %> --website',
     '<%= config.bin %> <%= command.id %> --device',
   ]
 
   // a username never contains "@", so the server tells the two apart; both go in the one field
   static args = {
-    account: Args.string({description: 'Your username, or your email, to sign in with a password. Leave it out to sign in in the browser'}),
+    account: Args.string({description: 'Your username, or your email, to sign in with a password. Leave it out to sign in on a page in your browser'}),
   }
 
   static flags = {
@@ -29,59 +30,56 @@ export default class AuthLogin extends BaseCommand {
     device: Flags.boolean({
       description: 'Sign in by approving a short code on the website, with no password typed here. ' +
         'For subscribers: this sign-in spends your plan\'s allowance only, never credits, and cannot reach billing or API keys.',
-      exclusive: ['password'],
+      exclusive: ['password', 'website'],
     }),
+    website: Flags.boolean({description: 'Approve the sign-in on the website, where you may be signed in already, with no password typed here', exclusive: ['password']}),
+    then: Flags.string({description: 'A page on this computer to go to once signed in, for a program that opens the sign-in page', exclusive: ['password', 'device', 'website'], hidden: true}),
     'no-browser': Flags.boolean({description: 'Print the sign-in link instead of opening it'}),
   }
 
   async run(): Promise<unknown> {
     const {args, flags} = await this.parse(AuthLogin)
+    if ((flags.device || flags.website) && args.account) this.error(`Leave out the account with --${flags.device ? 'device' : 'website'}: you choose it on the website.`)
     if (flags.device) {
-      if (args.account) this.error('Leave out the account with --device: you choose it on the website.')
       return this.device(flags['base-url'], flags['no-browser'])
     }
 
     if (!args.account) {
-      if (flags.password) this.error('Give your username or your email with --password, or leave both out to sign in in the browser.')
-      return this.browser(flags['base-url'], flags['no-browser'])
+      if (flags.password) this.error('Give your username or your email with --password, or leave both out to sign in on a page in your browser.')
+      return flags.website ? this.website(flags['base-url'], flags['no-browser']) : this.page(flags['base-url'], flags['no-browser'], flags.then)
     }
 
     const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
-    const baseUrl = resolveBaseUrl(flags['base-url'])
-    const {HwClient} = await import('../../client.js')
-    const client = new HwClient(baseUrl)
-
-    let data: Record<string, unknown>
+    const {passwordSignIn} = await import('../../sign-in.js')
     try {
-      data = (await client.postNoAuth('/auth/login', {
-        login: args.account.trim(),
-        password,
-      })) as Record<string, unknown>
+      const {userId} = await passwordSignIn(resolveBaseUrl(flags['base-url']), args.account, password)
+      const result = {status: 'logged_in', user_id: userId}
+      if (!this.jsonEnabled()) this.printHuman(result)
+      return result
     } catch (err) {
-      if (err instanceof HwAPIError) {
-        this.error(`Login failed (${err.statusCode}): ${err.message}`)
-      }
-
+      if (err instanceof HwAPIError) this.error(`Login failed (${err.statusCode}): ${err.message}`)
       throw err
     }
+  }
 
-    // Unwrap StandardResponse envelope if present
-    const inner = (data.data ?? data) as Record<string, unknown>
-    const token = (inner.access_token ?? inner.token) as string | undefined
-    const userId = inner.user_id ?? inner.id ?? (inner.user as Record<string, unknown> | undefined)?.id
-
-    if (!token) this.error(`Unexpected response: ${JSON.stringify(data)}`)
-
-    saveCredentials({token, user_id: userId ? String(userId) : undefined}, baseUrl)
-    // your username, for writing your own faces with their owner (@you~alice)
-    await myUsername(new HwClient(baseUrl, token, undefined, undefined, false, true))
-    const result = {status: 'logged_in', user_id: userId}
+  /** Sign in, or make an account, on a page hwai serves on this computer. */
+  private async page(baseFlag: string | undefined, noBrowser: boolean, next?: string): Promise<unknown> {
+    const {placeHere, serveLogin} = await import('../../login-page.js')
+    const then = next === undefined ? undefined : placeHere(next)
+    if (next !== undefined && !then) this.error('--then takes a page on this computer, such as http://localhost:4747/')
+    const page = await serveLogin(resolveBaseUrl(baseFlag), {then})
+    // stderr, so --json output stays a single JSON value on stdout
+    process.stderr.write(`\nTo sign in, use the page in your browser. If it does not open, open this link on this computer. It works once:\n\n    ${page.url}\n\n` +
+      'Waiting for you to sign in...\n')
+    if (!noBrowser) openInBrowser(page.url)
+    const {userId, created} = await page.signedIn
+    const result = {status: created ? 'registered' : 'logged_in', method: 'page', user_id: userId}
     if (!this.jsonEnabled()) this.printHuman(result)
     return result
   }
 
-  /** Sign in in the browser: a listener here, PKCE, the whole account. */
-  private async browser(baseFlag: string | undefined, noBrowser: boolean): Promise<unknown> {
+  /** Approve on the website: a listener here, PKCE, the whole account. */
+  private async website(baseFlag: string | undefined, noBrowser: boolean): Promise<unknown> {
     const baseUrl = resolveBaseUrl(baseFlag)
     const O = await import('../../oauth.js')
     const {verifier, challenge} = O.pkcePair()
