@@ -33,6 +33,7 @@ export default class AuthLogin extends BaseCommand {
       exclusive: ['password', 'website'],
     }),
     website: Flags.boolean({description: 'Approve the sign-in on the website, where you may be signed in already, with no password typed here', exclusive: ['password']}),
+    then: Flags.string({description: 'A page on this computer to go to once signed in, for a program that opens the sign-in page', exclusive: ['password', 'device', 'website'], hidden: true}),
     'no-browser': Flags.boolean({description: 'Print the sign-in link instead of opening it'}),
   }
 
@@ -45,7 +46,7 @@ export default class AuthLogin extends BaseCommand {
 
     if (!args.account) {
       if (flags.password) this.error('Give your username or your email with --password, or leave both out to sign in on a page in your browser.')
-      return flags.website ? this.website(flags['base-url'], flags['no-browser']) : this.page(flags['base-url'], flags['no-browser'])
+      return flags.website ? this.website(flags['base-url'], flags['no-browser']) : this.page(flags['base-url'], flags['no-browser'], flags.then)
     }
 
     const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
@@ -62,9 +63,11 @@ export default class AuthLogin extends BaseCommand {
   }
 
   /** Sign in, or make an account, on a page hwai serves on this computer. */
-  private async page(baseFlag: string | undefined, noBrowser: boolean): Promise<unknown> {
-    const {serveLogin} = await import('../../login-page.js')
-    const page = await serveLogin(resolveBaseUrl(baseFlag))
+  private async page(baseFlag: string | undefined, noBrowser: boolean, next?: string): Promise<unknown> {
+    const {placeHere, serveLogin} = await import('../../login-page.js')
+    const then = next === undefined ? undefined : placeHere(next)
+    if (next !== undefined && !then) this.error('--then takes a page on this computer, such as http://localhost:4747/')
+    const page = await serveLogin(resolveBaseUrl(baseFlag), {then})
     // stderr, so --json output stays a single JSON value on stdout
     process.stderr.write(`\nTo sign in, use the page in your browser. If it does not open, open this link on this computer. It works once:\n\n    ${page.url}\n\n` +
       'Waiting for you to sign in...\n')

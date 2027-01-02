@@ -15,7 +15,7 @@ if (!os.homedir().includes('headwaters-check-')) {
   process.exit(2)
 }
 
-const {serveLogin} = await import('../dist/login-page.js')
+const {placeHere, serveLogin} = await import('../dist/login-page.js')
 const C = await import('../dist/config.js')
 
 let failed = 0
@@ -129,6 +129,19 @@ const cookieOf = (r) => r.headers['set-cookie']?.[0].split(';')[0] ?? ''
   eq('and the page is gone', await call(bare, {headers: {Cookie: cookie}}).then(() => 'answered', () => 'gone'), 'gone')
 }
 
+// --- where the browser goes next ------------------------------------------------
+{
+  eq('only a page on this computer', ['http://localhost:4747/', 'http://127.0.0.1:1/x', 'https://evil.test/', 'http://localhost.evil.test/', 'http://localhost@evil.test/', '//evil.test', 'javascript:alert(1)', ''].map(placeHere),
+    ['http://localhost:4747/', 'http://127.0.0.1:1/x', null, null, null, null, null, null])
+  const page = await serveLogin(BASE, {then: 'http://localhost:4747/'})
+  const shown = await call(page.url)
+  const cookie = cookieOf(shown)
+  eq('it is served under the name of the page that asked', new URL(page.url).hostname, 'localhost')
+  eq('only the page that asked may show it inside itself', [shown.headers['content-security-policy'].match(/frame-ancestors (.*)/)[1], shown.headers['x-frame-options']], ['http://localhost:4747', null])
+  eq('it is told once signed in', JSON.parse((await post(page, 'login', cookie, {login: 'ada', password: 'Right-horse9'})).text), {username: 'ada', then: 'http://localhost:4747/'})
+  await page.signedIn
+}
+
 // --- an account is made --------------------------------------------------------
 {
   C.clearConfig()
@@ -147,7 +160,7 @@ const cookieOf = (r) => r.headers['set-cookie']?.[0].split(';')[0] ?? ''
 
 // --- nobody came ---------------------------------------------------------------
 {
-  const page = await serveLogin(BASE, 300)
+  const page = await serveLogin(BASE, {waitMs: 300})
   const cookie = cookieOf(await call(page.url))
   const open = call(page.url.replace(/\?.*/, 'open'), {headers: {Cookie: cookie}}).then(() => 'ended', () => 'ended')
   eq('it gives up', await page.signedIn.catch((e) => e.message), 'The sign-in was not approved in time. Run it again.')

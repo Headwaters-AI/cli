@@ -20,7 +20,7 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
 import {HwAPIError, HwClient} from './client.js'
-import {loginHtml, noticeHtml} from './login-html.js'
+import {loginHtml, noteHtml} from './login-html.js'
 import {createAccount, passwordNeeds, passwordSignIn, usernameFits} from './sign-in.js'
 
 /** How long the page waits for someone to sign in. */
@@ -75,7 +75,24 @@ async function bodyOf(req: http.IncomingMessage): Promise<Record<string, string>
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promise<LoginPage> {
+/** Where the browser may go once signed in: a page on this computer, never another site. */
+export function placeHere(url: string): string | undefined {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname) && !u.username && !u.password ? u.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * `then` is the page that asked and is gone back to once signed in (see
+ * placeHere). It may show this one inside itself, so this is served under the
+ * same name for this computer as it is: to a browser, one site. Left out, the
+ * page stands alone and says to go back to the agent.
+ */
+export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}: {waitMs?: number; then?: string} = {}): Promise<LoginPage> {
+  const host = then ? new URL(then).hostname : '127.0.0.1'
   const key = secret()
   const cookie = secret()
   const at = `/${crypto.randomBytes(9).toString('base64url')}/`
@@ -89,13 +106,13 @@ export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promi
 
   const headers = (nonce = ''): Record<string, string> => ({
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; ` : ''}` +
-      "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'Content-Security-Policy': `default-src 'none'; ${nonce ? `script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; ` : ''}` +
+      `base-uri 'none'; form-action 'none'; frame-ancestors ${then ? new URL(then).origin : "'none'"}`,
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': 'DENY',
+    ...(then ? {} : {'X-Frame-Options': 'DENY'}),
   })
   const html = (res: http.ServerResponse, status: number, page: (nonce: string) => string, more: Record<string, string> = {}): void => {
     const nonce = crypto.randomBytes(16).toString('base64url')
@@ -103,6 +120,7 @@ export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promi
     res.end(page(nonce))
   }
 
+  const page = (nonce: string): string => loginHtml(nonce, then)
   const json = (res: http.ServerResponse, status: number, body: unknown): void => {
     res.writeHead(status, {...headers(), 'Content-Type': 'application/json'})
     res.end(JSON.stringify(body))
@@ -139,26 +157,25 @@ export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promi
 
   const server = http.createServer(async (req, res) => {
     const {port} = server.address() as {port: number}
-    const origin = `http://127.0.0.1:${port}`
+    const origin = `http://${host}:${port}`
     // another name for this computer is another website's doing
-    if (done || req.headers.host !== `127.0.0.1:${port}` || !req.url?.startsWith('/')) return no(res)
+    if (done || req.headers.host !== `${host}:${port}` || !req.url?.startsWith('/')) return no(res)
     const u = new URL(req.url, origin)
     if (!u.pathname.startsWith(at)) return no(res)
     const what = u.pathname.slice(at.length)
     const known = (req.headers.cookie ?? '').split(/;\s*/).some((c) => c.startsWith(`${COOKIE}=`) && same(c.slice(COOKIE.length + 1), cookie))
 
     if (req.method === 'GET' && what === '') {
-      if (known) return html(res, 200, loginHtml)
+      if (known) return html(res, 200, page)
       if (!same(u.searchParams.get('key'), key)) return no(res)
       // a browser fetching the link ahead of a press must not use it up
       if (/prefetch|preview|prerender/i.test(`${req.headers['sec-purpose'] ?? ''} ${req.headers.purpose ?? ''}`)) return no(res, 503)
       if (opened) {
-        return html(res, 403, (n) => noticeHtml(n, 'This link was already used',
-          'It works once, in the first browser that opens it. Go back to where you started and log in again for a new one. If you did not open it before, do that now: the old link stops working.'))
+        return html(res, 403, (n) => noteHtml(n, 'This link was already used', 'Log in again for a new one.'))
       }
 
       opened = true
-      return html(res, 200, loginHtml, {
+      return html(res, 200, page, {
         'Set-Cookie': `${COOKIE}=${cookie}; Path=${at}; Max-Age=${Math.ceil(waitMs / 1000)}; HttpOnly; SameSite=Strict`,
       })
     }
@@ -183,7 +200,7 @@ export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promi
         res.once('close', () => settle.ok(who))
       }
 
-      json(res, 200, said)
+      json(res, 200, who ? {...said, then} : said)
     } catch (err) {
       const words = err instanceof Say || err instanceof HwAPIError ? err.message.split('\n')[0] : 'Something went wrong here. Try again.'
       json(res, 400, {error: words})
@@ -208,5 +225,5 @@ export async function serveLogin(baseUrl: string, waitMs = LOGIN_WAIT_MS): Promi
 
   signedIn.then(close, close)
   const {port} = server.address() as {port: number}
-  return {url: `http://127.0.0.1:${port}${at}?key=${key}`, signedIn, close}
+  return {url: `http://${host}:${port}${at}?key=${key}`, signedIn, close}
 }
