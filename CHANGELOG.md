@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.47
 
 - `hwai local` opens Headwaters Local, the Headwaters app run on your computer and signed in through hwai. The first time, it downloads Local from its public releases and checks it against their checksum; it looks for a newer version once a day (`--update` looks now). Signed out, Local opens on the log-in page and goes on to your dashboard. `hwai local --kill` closes it.
 - `hwai account:login` goes on to Local's dashboard once you are signed in, when Local is open.
