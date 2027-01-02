@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.46
 
 - `hwai account:login` opens a sign-in page that hwai serves on your own computer, where you can log in or create an account. The page is for one sign-in, closes when it is done or after ten minutes, and never receives your key. Approving on the website is now `hwai account:login --website`.
 - `hwai account:register --password -` reads the password from stdin, so other programs on your computer cannot see it.
