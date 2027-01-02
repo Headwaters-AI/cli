@@ -1,10 +1,10 @@
-import {spawn} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {Args, Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {saveConfig, resolveBaseUrl} from '../../config.js'
 import {myUsername} from '../../me.js'
+import {openInBrowser} from '../../open.js'
 
 export default class AuthLogin extends BaseCommand {
   static description = 'Sign in and save the session. On its own, opens a sign-in page in your browser, served by hwai on this computer, ' +
@@ -67,7 +67,9 @@ export default class AuthLogin extends BaseCommand {
     const {placeHere, serveLogin} = await import('../../login-page.js')
     const then = next === undefined ? undefined : placeHere(next)
     if (next !== undefined && !then) this.error('--then takes a page on this computer, such as http://localhost:4747/')
-    const page = await serveLogin(resolveBaseUrl(baseFlag), {then})
+    // Headwaters Local open here: go on to its dashboard once signed in, not to a page that only says so
+    const local = next === undefined ? await localDashboard() : undefined
+    const page = await serveLogin(resolveBaseUrl(baseFlag), {then: then ?? local})
     // stderr, so --json output stays a single JSON value on stdout
     process.stderr.write(`\nTo sign in, use the page in your browser. If it does not open, open this link on this computer. It works once:\n\n    ${page.url}\n\n` +
       'Waiting for you to sign in...\n')
@@ -139,16 +141,11 @@ export default class AuthLogin extends BaseCommand {
   }
 }
 
-/** Open a link already checked by browserUrl. Never through a shell: on Windows
- * `cmd /c start` would read & and | in the link as commands. */
-function openInBrowser(url: string): void {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'rundll32' : 'xdg-open'
-  const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
-  try {
-    const child = spawn(cmd, args, {stdio: 'ignore', detached: true})
-    child.on('error', () => { /* no browser here: the link is printed above */ })
-    child.unref()
-  } catch {
-    // the link is printed above
-  }
+/** A fresh link to the dashboard of the Headwaters Local running here, if one is. */
+async function localDashboard(): Promise<string | undefined> {
+  const {link, runningDir} = await import('../../local.js')
+  const dir = await runningDir().catch(() => undefined)
+  if (!dir) return undefined
+  const got = await link(dir, '/dashboard').catch(() => undefined)
+  return got && 'url' in got ? got.url : undefined
 }

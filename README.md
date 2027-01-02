@@ -25,6 +25,10 @@ hwai account:login --website      # or approve it on the website
 hwai account:login you            # or your username or email, and type the password
 hwai account:login --device       # subscribers: approve a code from another device
 
+# Headwaters Local: the Headwaters app on this computer, signed in through hwai
+hwai local                        # install if needed, start, open your dashboard
+hwai local --kill                 # close it
+
 # Create a face
 hwai face:create --name "Alice" --alias alice \
   --attr gender=woman --attr age=29 --attr occupation="Works as a product designer."
