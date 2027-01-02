@@ -6,7 +6,7 @@
  * that comes back is saved where every sign-in is. The page is told only that
  * it worked.
  *
- * Who may use it. Listening on 127.0.0.1 keeps other computers out, but not
+ * Who may use it. Listening on this computer only keeps other computers out, but not
  * other programs and accounts on this one, which can send any header. So the
  * link carries a secret that works once, for the first browser that opens it;
  * that browser gets a second secret as a cookie no page can read, and nothing
@@ -85,6 +85,41 @@ export function placeHere(url: string): string | undefined {
   }
 }
 
+const listen = (server: http.Server, port: number, host: string): Promise<void> => new Promise((ok, fail) => {
+  server.once('error', fail)
+  server.listen(port, host, () => {
+    server.off('error', fail)
+    ok()
+  })
+})
+
+/**
+ * One port on this computer, for `host`. A browser takes localhost to be ::1 as
+ * well as 127.0.0.1, so both are held: on the one left free, another program
+ * could be sent the link and then the password. Only where this computer has no
+ * ::1 at all, and so nobody can hold it, is 127.0.0.1 enough.
+ */
+export async function hold(host: string, answer: http.RequestListener, first = 0): Promise<{port: number; servers: http.Server[]}> {
+  for (let tries = 0; tries < 20; tries++) {
+    const four = http.createServer(answer)
+    await listen(four, tries === 0 ? first : 0, '127.0.0.1')
+    const {port} = four.address() as {port: number}
+    if (host !== 'localhost') return {port, servers: [four]}
+    const six = http.createServer(answer)
+    try {
+      await listen(six, port, '::1')
+      return {port, servers: [four, six]}
+    } catch (err) {
+      const {code} = err as NodeJS.ErrnoException
+      if (code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT') return {port, servers: [four]}
+      four.close()
+      if (code !== 'EADDRINUSE') throw err
+    }
+  }
+
+  throw new Error('No port on this computer is free for the sign-in page. Try again.')
+}
+
 /**
  * `then` is the page that asked and is gone back to once signed in (see
  * placeHere). It may show this one inside itself, so this is served under the
@@ -155,8 +190,7 @@ export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}
       who: {userId: data.user_id ? String(data.user_id) : undefined, username: f.username, created: true}}
   }
 
-  const server = http.createServer(async (req, res) => {
-    const {port} = server.address() as {port: number}
+  const answer: http.RequestListener = async (req, res) => {
     const origin = `http://${host}:${port}`
     // another name for this computer is another website's doing
     if (done || req.headers.host !== `${host}:${port}` || !req.url?.startsWith('/')) return no(res)
@@ -207,11 +241,9 @@ export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}
     } finally {
       busy = false
     }
-  })
-  await new Promise<void>((ok, fail) => {
-    server.once('error', fail)
-    server.listen(0, '127.0.0.1', () => ok())
-  })
+  }
+
+  const {port, servers} = await hold(host, answer)
   const timer = setTimeout(() => {
     done = true
     settle.fail(new Error('The sign-in was not approved in time. Run it again.'))
@@ -219,11 +251,12 @@ export async function serveLogin(baseUrl: string, {waitMs = LOGIN_WAIT_MS, then}
   const close = (): void => {
     done = true
     clearTimeout(timer)
-    server.closeAllConnections?.()
-    server.close()
+    for (const server of servers) {
+      server.closeAllConnections?.()
+      server.close()
+    }
   }
 
   signedIn.then(close, close)
-  const {port} = server.address() as {port: number}
   return {url: `http://${host}:${port}${at}?key=${key}`, signedIn, close}
 }

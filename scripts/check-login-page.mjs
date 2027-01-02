@@ -15,7 +15,7 @@ if (!os.homedir().includes('headwaters-check-')) {
   process.exit(2)
 }
 
-const {placeHere, serveLogin} = await import('../dist/login-page.js')
+const {hold: holdPort, placeHere, serveLogin} = await import('../dist/login-page.js')
 const C = await import('../dist/config.js')
 
 let failed = 0
@@ -138,8 +138,22 @@ const cookieOf = (r) => r.headers['set-cookie']?.[0].split(';')[0] ?? ''
   const cookie = cookieOf(shown)
   eq('it is served under the name of the page that asked', new URL(page.url).hostname, 'localhost')
   eq('only the page that asked may show it inside itself', [shown.headers['content-security-policy'].match(/frame-ancestors (.*)/)[1], shown.headers['x-frame-options']], ['http://localhost:4747', null])
+  const six = new URL(page.url)
+  const onSix = await new Promise((done) => http.get({host: '::1', port: six.port, path: '/', headers: {Host: six.host}}, (r) => { r.resume(); done(r.statusCode) }).on('error', (e) => done(e.code)))
+  eq('the other address localhost has is held too, and answers as this does', onSix, 404)
   eq('it is told once signed in', JSON.parse((await post(page, 'login', cookie, {login: 'ada', password: 'Right-horse9'})).text), {username: 'ada', then: 'http://localhost:4747/'})
   await page.signedIn
+}
+
+// --- another program on the port --------------------------------------------------
+{
+  const other = http.createServer()
+  await new Promise((r) => other.listen(0, '::1', r))
+  const taken = other.address().port
+  const held = await holdPort('localhost', (req, res) => res.end(), taken)
+  eq('a port whose ::1 another program holds is not used', [held.port === taken, held.servers.length], [false, 2])
+  eq('and both of ours are the same port', held.servers.map((s) => [s.address().address, s.address().port]), [['127.0.0.1', held.port], ['::1', held.port]])
+  for (const s of [other, ...held.servers]) s.close()
 }
 
 // --- an account is made --------------------------------------------------------

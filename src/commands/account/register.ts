@@ -2,6 +2,7 @@ import {Flags} from '@oclif/core'
 import {BaseCommand} from '../../base.js'
 import {HwAPIError, HwClient} from '../../client.js'
 import {resolveBaseUrl} from '../../config.js'
+import {readInput} from '../../utils.js'
 import {createAccount, passwordNeeds, usernameFits} from '../../sign-in.js'
 
 export default class AuthRegister extends BaseCommand {
@@ -13,7 +14,8 @@ export default class AuthRegister extends BaseCommand {
     password: Flags.string({
       description:
         'Password: 8 to 64 characters, with an uppercase letter, a lowercase letter, a digit and a special character. ' +
-        'Leave it out to be asked for it, without it showing as you type',
+        'Leave it out to be asked for it, without it showing as you type, or "-" to read it from stdin. ' +
+        'Written here, other programs on this computer can see it',
     }),
     username: Flags.string({
       description: 'Username: 3 to 32 characters, starting with a lowercase letter, then lowercase letters, numbers or underscores (no dashes). It can never be changed',
@@ -34,7 +36,9 @@ export default class AuthRegister extends BaseCommand {
     if (!usernameFits(flags.username)) {
       this.error('--username must be 3 to 32 characters, start with a lowercase letter, and use only lowercase letters, numbers or underscores (no dashes).')
     }
-    const password = await this.secretOrPrompt(flags.password, 'password', 'Password')
+    const password = flags.password === '-'
+      ? (await readInput('-')).replace(/\r?\n$/, '')
+      : await this.secretOrPrompt(flags.password, 'password', 'Password')
     const missing = passwordNeeds(password)
     if (missing.length > 0) this.error(`The password needs ${missing.join(', ')}.`)
 
