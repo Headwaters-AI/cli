@@ -1,7 +1,7 @@
 /**
  * Signing in through the website, two ways:
  *
- * - In the browser (`hwai account:login` with no account): the CLI listens on
+ * - On the website (`hwai account:login --website`): the CLI listens on
  *   this computer (127.0.0.1, a free port), opens the website, and the person
  *   approves there; the website sends the browser back to the listener with a
  *   one-time code, which only this run can redeem (PKCE). It asks for the whole

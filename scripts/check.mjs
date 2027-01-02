@@ -3009,14 +3009,15 @@ async function decideWithoutTerminal() {
 
 await decideWithoutTerminal()
 
-// --- signing in by browser and by device code: its own process, HOME in a temporary folder
-{
+// --- signing in on our page, on the website and by device code: each its own process, HOME in a temporary folder
+for (const file of ['check-oauth.mjs', 'check-login-page.mjs']) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'headwaters-check-'))
-  const r = spawnSync(process.execPath, [new URL('./check-oauth.mjs', import.meta.url).pathname],
-    {env: {...process.env, HOME: home, USERPROFILE: home, HEADWATERS_OAUTH_TIMEOUT_MS: '1500'}, encoding: 'utf8'})
+  const env = {...process.env, HOME: home, USERPROFILE: home, HEADWATERS_OAUTH_TIMEOUT_MS: '1500'}
+  for (const k of ['HEADWATERS_TOKEN', 'HEADWATERS_API_KEY', 'HEADWATERS_BASE_URL']) delete env[k]
+  const r = spawnSync(process.execPath, [new URL(`./${file}`, import.meta.url).pathname], {env, encoding: 'utf8'})
   process.stdout.write(r.stdout)
   process.stderr.write(r.stderr)
-  eq('sign-in checks', r.status, 0)
+  eq(`sign-in checks: ${file}`, r.status, 0)
   fs.rmSync(home, {recursive: true, force: true})
 }
 
